@@ -37,7 +37,7 @@ import (
 // archInit). SIMD_DISABLE=avx clears AVX2 and the AVX-512 flags with AVX
 // (clearAVX calls clearAVX2 calls clearAVX512 in cpu/cpu.go). The cpu package
 // defines AVXVNNI as X86.AVX2 plus the VNNI bit, and F16C as X86.AVX plus its
-// bit (init in cpu/cpu_amd64.go).
+// bit (detectX86 in cpu/cpu_amd64.go).
 //
 // FMA is deliberately absent. x/sys sets HasFMA from the CPUID bit alone, with
 // none of the OS-support check HasAVX gets, so cpu.X86.FMA can be true while
