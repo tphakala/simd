@@ -28,8 +28,8 @@
 //     for its slice conversions only (every other f16 op is pure Go on amd64).
 //     SSE2 is part of the amd64 baseline, so f32/f64/c128 always get SIMD on
 //     amd64, as do i16's interleave/dot/xcorr kernels; i16's element-wise ops
-//     (Abs, MulQ15) and its MaxAbs reduction are AVX2-or-Go, like i8 and the
-//     i32 arithmetic.
+//     (Abs, MulQ15) and its other reductions (DotProductShifted, MaxAbs, Sum,
+//     MinMax) are AVX2-or-Go, like i8 and the i32 arithmetic.
 //   - ARM64: NEON/ASIMD throughout (2x float64, 4x float32), with an FP16
 //     (FEAT_FP16) fast path in the f16 package and an SDOT (FEAT_DotProd) fast
 //     path for i8.DotProduct, and SMLAL/SMLAL2 widening multiply-accumulate

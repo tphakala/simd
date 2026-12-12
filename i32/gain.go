@@ -26,9 +26,10 @@ package i32
 //   - MULT32_32_Q31 forms the product in int64 and arithmetically shifts right by
 //     31, truncating toward -inf (no rounding); the int32 cast wraps.
 //   - PSHR32(_, postShift) adds the rounding bias (int32(1)<<postShift)>>1 and
-//     arithmetically shifts right by postShift (round half up). postShift == 0
-//     adds no bias and leaves the value unchanged. The bias addition is int32 and
-//     wraps, exactly as libopus PSHR32 does.
+//     arithmetically shifts right by postShift (round half up at shifts of 1 to
+//     30; at 31 the bias is -2^30 and nothing is rounded). postShift == 0 adds no
+//     bias and leaves the value unchanged. The bias addition is int32 and wraps,
+//     exactly as libopus PSHR32 does.
 //
 // preShift and postShift must each be in [0, 31]; GainQ31 panics otherwise, since
 // an out-of-range count would otherwise diverge across backends (the NEON SSHL

@@ -20,9 +20,9 @@ const (
 //
 // SSE2 is part of the amd64 baseline, so for the ops that ship an SSE2 tier
 // (interleave, dot, xcorr) the pure-Go fallback is effectively a non-amd64
-// safety net. That is not true package-wide: the tier-3 ops below (MulQ15, Abs,
-// MaxAbs) are AVX2-or-Go, so on a pre-AVX2 amd64 host their Go reference is a
-// live, reachable path rather than a formality.
+// safety net. That is not true package-wide: DotProductShifted and the tier-3 ops
+// below (MulQ15, Abs, MaxAbs, Sum, MinMax) are AVX2-or-Go, so on a pre-AVX2 amd64
+// host their Go reference is a live, reachable path rather than a formality.
 var (
 	hasAVXVNNI = cpu.X86.AVXVNNI
 	hasAVX2    = cpu.X86.AVX2

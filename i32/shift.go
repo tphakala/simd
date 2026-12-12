@@ -18,11 +18,13 @@ func ShiftRight(dst, a []int32, shift int) {
 }
 
 // ShiftRightRound writes dst[i] = (a[i] + bias) >> shift for i in [0, n),
-// n = min(len(dst), len(a)), with bias = (int32(1)<<shift)>>1. It rounds half up and is
-// the integer PSHR32, the output stage of [GainQ31]. A shift of 0 copies a to dst.
+// n = min(len(dst), len(a)), with bias = (int32(1)<<shift)>>1. This is the integer
+// PSHR32, the output stage of [GainQ31]. A shift of 0 copies a to dst, and shifts of 1 to
+// 30 round half up.
 //
-// The int32 addition wraps, so a value within bias of MaxInt32 gives a negative result.
-// At a shift of 31, int32(1)<<shift is MinInt32 and bias is -2^30.
+// The int32 addition wraps, so at those shifts a sum past MaxInt32 gives a negative
+// result. At a shift of 31, int32(1)<<shift is MinInt32 and bias is -2^30: the result is
+// -1 for a[i] in [-2^30, 2^30) and 0 for any other value.
 //
 // shift must be in [0, 31]; ShiftRightRound panics otherwise. The aliasing rule is that
 // of [ShiftRight].
