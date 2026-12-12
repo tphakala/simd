@@ -592,7 +592,7 @@ func BenchmarkAutocorrelate(b *testing.B) {
 	for _, n := range blockSizes {
 		x := make([]float64, n)
 		for i := range x {
-			x[i] = (float64((i*2654435761)%65536) - 32768) * 0.7
+			x[i] = (float64((int64(i)*2654435761)%65536) - 32768) * 0.7
 		}
 		for _, maxLag := range maxLags {
 			autoc := make([]float64, maxLag+1)
