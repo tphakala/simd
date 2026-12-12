@@ -49,3 +49,24 @@ func TestButterflyStages_GuardPages(t *testing.T) {
 		}
 	}
 }
+
+// TestRotations_GuardPages runs every rotation with each of its slices against an
+// unreadable page. Twiddles and indices are zero, so the kernels run on every target. The
+// low end matters for the rotations that read or write a slice from its end.
+func TestRotations_GuardPages(t *testing.T) {
+	for _, atEnd := range []bool{false, true} {
+		for _, rot := range allRotations {
+			for _, n := range []int{1, 3, 4, 8, 12, 13, 16} {
+				for _, stride := range rot.strides(1, 3) {
+					lenDst, lenA := rot.lens(2*n, stride)
+					rot.run(guarded[int32](t, lenDst, atEnd), &rotArgs{
+						a:      guarded[int32](t, lenA, atEnd),
+						tw:     guarded[int16](t, 2*n, atEnd),
+						perm:   guarded[int16](t, n, atEnd),
+						stride: stride,
+					})
+				}
+			}
+		}
+	}
+}

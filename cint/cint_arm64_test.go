@@ -204,7 +204,7 @@ func TestDispatchReachesSIMD_NEON(t *testing.T) {
 	for name, th := range map[string]int{
 		"minNEONAdd": minNEONAdd, "minNEONSub": minNEONSub,
 		"minNEONMulByScalar": minNEONMulByScalar, "minNEONMul": minNEONMul,
-		"minNEONMulConj": minNEONMulConj,
+		"minNEONMulConj": minNEONMulConj, "minNEONRotate": lanesPerComplex * minNEONRotate,
 	} {
 		if th > 16 {
 			t.Fatalf("%s = %d exceeds two vector blocks: the op would not vectorize at the lengths it was written for", name, th)
@@ -247,4 +247,22 @@ func TestHasMinInt16NEON(t *testing.T) {
 			tw[i] = -math.MaxInt16
 		}
 	}
+}
+
+// TestRotationsNEON_Parity covers none to three passes of the two pre-rotations, the
+// columns they leave to Go, and the post-rotation with and without its middle group.
+func TestRotationsNEON_Parity(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	k := &rotationKernels{
+		name: "NEON", group: 4, pre: mdctPreRotateNEON,
+		invPre: func(dst, a []int32, tw, perm []int16, _, shift int) int {
+			return imdctPreRotateNEON(dst, a, tw, perm, shift)
+		},
+		post: func(dst, a []int32, tw []int16, _, shift int, inverse bool) {
+			postRotateNEON(dst, a, tw, shift, inverse)
+		},
+	}
+	k.check(t, []int{4, 5, 6, 7, 8, 12, 13, 16, 20}, []int{1})
 }

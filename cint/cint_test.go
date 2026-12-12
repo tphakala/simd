@@ -486,6 +486,28 @@ func TestAllocFree(t *testing.T) {
 		var tw [8 * 8]int16
 		Butterfly5(x[:], tw[:])
 	})
+	check("MDCTPreRotate", func() {
+		var a, dst [2 * 8]int32
+		var tw [2 * 8]int16
+		var perm [8]int16
+		MDCTPreRotate(dst[:], a[:], tw[:], perm[:], 17476)
+	})
+	check("MDCTPostRotate", func() {
+		var a, dst [2 * 8]int32
+		var tw [2 * 8]int16
+		MDCTPostRotate(dst[:], a[:], tw[:], 1, 3)
+	})
+	check("IMDCTPreRotate", func() {
+		var a, dst [2 * 8]int32
+		var tw [2 * 8]int16
+		var perm [8]int16
+		IMDCTPreRotate(dst[:], a[:], tw[:], perm[:], 1, 3)
+	})
+	check("IMDCTPostRotate", func() {
+		var a, dst [2 * 8]int32
+		var tw [2 * 8]int16
+		IMDCTPostRotate(dst[:], a[:], tw[:], 3)
+	})
 }
 
 // --- Differential fuzzing over data + twiddle bytes ---

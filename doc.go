@@ -12,7 +12,7 @@
 //   - [github.com/tphakala/simd/i8] - int8 SIMD operations (saturating arithmetic, int32-accumulated reductions, quantized DSP)
 //   - [github.com/tphakala/simd/c64] - complex64 SIMD operations (FFT-pipeline helpers)
 //   - [github.com/tphakala/simd/c128] - complex128 SIMD operations (FFT-pipeline helpers)
-//   - [github.com/tphakala/simd/cint] - fixed-point complex SIMD operations (int32 data x int16 Q15 twiddle; integer FFT butterflies)
+//   - [github.com/tphakala/simd/cint] - fixed-point complex SIMD operations (int32 data x int16 Q15 twiddle; integer FFT butterflies and MDCT rotations)
 //   - [github.com/tphakala/simd/crc] - CRC checksums (carry-less-multiply folding)
 //
 // # Architecture Support
@@ -38,8 +38,9 @@
 //   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct
 //     and i16.XCorr (SMLAD), i16.DotProductShifted (SMULBB, SMULTT),
 //     i32.ScaleQ31 and i32.GainQ31 (SMMUL), i32.DotProduct (SMLAL), cint.Mul
-//     (SMULL), the cint FFT stages (SMULW, SMMUL), i16.MaxAbs (SSUB16, SEL),
-//     i32.ShiftRight, i32.ShiftRightRound and i32.MaxAbs; pure Go for the rest.
+//     (SMULL), the cint FFT stages (SMULW, SMMUL) and MDCT rotations (SMULW),
+//     i16.MaxAbs (SSUB16, SEL), i32.ShiftRight, i32.ShiftRightRound and
+//     i32.MaxAbs; pure Go for the rest.
 //   - Other: Pure Go fallback
 //
 // f16 is a storage type: SIMD acceleration is ARM64-only for compute (NEON+FP16),
@@ -117,7 +118,7 @@
 //
 // Complex (c64/c128): Add, Sub, Mul, MulConj, DotProduct, DotProductConj, Conj, Abs, AbsSq, Scale
 //
-// Fixed-point complex (cint): Add, Sub, Mul, MulConj, MulByScalar (int32 data x int16 Q15 twiddle, truncating C_MUL; for integer FFT butterflies); Butterfly4x1, Butterfly2x4, Butterfly3, Butterfly4, Butterfly5 (one whole in-place stage of a fixed-point forward FFT each, bit-exact with the libopus kiss_fft)
+// Fixed-point complex (cint): Add, Sub, Mul, MulConj, MulByScalar (int32 data x int16 Q15 twiddle, truncating C_MUL; for integer FFT butterflies); Butterfly4x1, Butterfly2x4, Butterfly3, Butterfly4, Butterfly5 (one whole in-place stage of a fixed-point forward FFT each, bit-exact with the libopus kiss_fft); MDCTPreRotate, MDCTPostRotate, IMDCTPreRotate, IMDCTPostRotate (the rotations before and after the FFT of a fixed-point MDCT, bit-exact with clt_mdct_forward and clt_mdct_backward)
 //
 // CRC (crc): Checksum16 (CRC-16, poly 0x8005, MSB-first, no reflection; used by FLAC among others, PCLMULQDQ/PMULL carry-less-multiply fold)
 //

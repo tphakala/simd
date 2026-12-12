@@ -2,6 +2,8 @@ package cint
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"testing"
 )
 
@@ -151,5 +153,32 @@ func BenchmarkTransform(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// BenchmarkRotation runs the MDCT rotations at the sizes of the shortest and the longest
+// transform of the codec, at stride 8 for the two that take one, and on one to eight
+// columns, where a kernel has the least to gain.
+func BenchmarkRotation(b *testing.B) {
+	for _, rot := range allRotations {
+		for _, c := range []struct{ n, stride int }{{1, 1}, {2, 1}, {4, 1}, {8, 1}, {60, 1}, {60, 8}, {480, 1}} {
+			if !slices.Contains(rot.strides(1, 8), c.stride) {
+				continue
+			}
+			r := rot.genRotArgs(c.n, c.stride, 3, rotScales[0], -math.MaxInt16, 1)
+			lenDst, _ := rot.lens(2*c.n, c.stride)
+			dst := make([]int32, lenDst)
+			name := fmt.Sprintf("%s/n%dx%d", rot.name, c.n, c.stride)
+			b.Run(name, func(b *testing.B) {
+				for b.Loop() {
+					rot.run(dst, r)
+				}
+			})
+			b.Run(name+"/Go", func(b *testing.B) {
+				for b.Loop() {
+					rot.goRef(dst, r)
+				}
+			})
+		}
 	}
 }

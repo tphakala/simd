@@ -278,3 +278,65 @@ func butterfly5Go(x []int32, tw []int16, m int) {
 		}
 	}
 }
+
+// The MDCT rotations. The public functions check the arguments and pass slices of exact
+// length. The two pre-rotations start at column k, so that they can finish what a kernel
+// left: the columns after its last whole group, or an index out of range, where the store
+// panics. Indices that run along are up to 1.4 times faster than ones computed from k.
+
+// scaleShift is the shift of S_MUL2, the product by the scale of the forward pre-rotation.
+const scaleShift = 16
+
+// mdctPreRotateGo is the forward pre-rotation. The shift leaves every value within 2^30,
+// so the negations for the peak do not wrap.
+func mdctPreRotateGo(dst, a []int32, tw, perm []int16, scale int16, k int) (peak int32) {
+	a, tw = a[lanesPerComplex*k:], tw[lanesPerComplex*k:]
+	for _, r := range perm[k:] {
+		if len(a) < lanesPerComplex || len(tw) < lanesPerComplex {
+			break // never taken, it stands in for the bounds checks
+		}
+		re := int32(int64(mulRe(a[0], a[1], tw[0], tw[1])) * int64(scale) >> scaleShift)
+		im := int32(int64(mulIm(a[0], a[1], tw[0], tw[1])) * int64(scale) >> scaleShift)
+		i := lanesPerComplex * int(r)
+		dst[i], dst[i+1] = re, im
+		peak = max(peak, re, -re, im, -im)
+		a, tw = a[lanesPerComplex:], tw[lanesPerComplex:]
+	}
+	return peak
+}
+
+// imdctPreRotateGo is the inverse pre-rotation.
+func imdctPreRotateGo(dst, a []int32, tw, perm []int16, stride, shift, k int) {
+	s := uint(shift) & maxRotateShift
+	step := lanesPerComplex * stride
+	p, q := k*step, (len(tw)-1)*stride-k*step
+	tw = tw[lanesPerComplex*k:]
+	for _, r := range perm[k:] {
+		if len(tw) < lanesPerComplex {
+			break // never taken, see mdctPreRotateGo
+		}
+		re, im := a[p]<<s, a[q]<<s
+		i := lanesPerComplex * int(r)
+		dst[i], dst[i+1] = mulRe(re, im, tw[0], tw[1]), mulIm(re, im, tw[0], tw[1])
+		tw = tw[lanesPerComplex:]
+		p, q = p+step, q-step
+	}
+}
+
+// postRotateGo is the post-rotation of both directions. p takes -re w and q takes im w.
+// They start at the two ends of dst and the inverse swaps them. The minus sign is applied
+// before the rounding: -(x rounded) is not (-x rounded).
+func postRotateGo(dst, a []int32, tw []int16, stride, shift int, inverse bool) {
+	s := uint(shift) & maxRotateShift
+	bias := int32(1) << s >> 1 // -2^30 for a shift of 31
+	p, q, step := 0, (len(tw)-1)*stride, lanesPerComplex*stride
+	if inverse {
+		p, q, step = q, p, -step
+	}
+	for len(tw) >= lanesPerComplex && len(a) >= lanesPerComplex {
+		re, im := mulRe(a[0], a[1], tw[0], tw[1]), mulIm(a[0], a[1], tw[0], tw[1])
+		dst[p], dst[q] = (bias-re)>>s, (bias+im)>>s
+		a, tw = a[lanesPerComplex:], tw[lanesPerComplex:]
+		p, q = p+step, q-step
+	}
+}
