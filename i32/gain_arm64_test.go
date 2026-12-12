@@ -14,7 +14,7 @@ import (
 // sweep, over lengths the dispatcher would never route to it, so a threshold
 // change cannot quietly reduce this to a test of the Go reference against itself.
 // MinInt32 rides index 0 and MaxInt32 the last index so the SHL32/MULT32_32_Q31/
-// PSHR32 wraps are exercised at every length; the SSHL/SMULL/SHRN lane order is
+// PSHR32 wraps are exercised at every length; the lane order is
 // checked against the oracle at every position via the value-matrix test in
 // gain_test.go.
 //
@@ -50,12 +50,12 @@ func TestGainQ31NEON_ParityWithGo(t *testing.T) {
 }
 
 // TestGainQ31NEON_NoOverwrite guards the scalar tail: the kernel may not write past
-// n when n is not a multiple of the 4-lane block.
+// n. n=15 runs the 8-lane loop, the block of 4 and 3 tail elements.
 func TestGainQ31NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const n = 11
+	const n = 15
 	a := genI32(n, 62)
 	dst := make([]int32, n+8)
 	for i := range dst {

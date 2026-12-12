@@ -14,9 +14,10 @@ import "github.com/tphakala/simd/cpu"
 // zero-allocation.
 var hasNEON = cpu.ARM64.NEON
 
-// Tier thresholds: one vector block each. Add, Sub and MulByScalar step 4 int32
-// (one .4S register) per block, so they gate at 4. Mul and MulConj deinterleave 4
-// complex (8 int32) per block via LD2/ST2, so they gate at 8. Each of the five is
+// Tier thresholds: the smallest vector block of each kernel. Add and Sub step 4 int32
+// (one .4S register) per block. MulByScalar loops over 8 and has one block of 4 after
+// the loop, so it gates at 4 too. Mul and MulConj deinterleave 4 complex (8 int32) of
+// a per block via LD2 and store with ST2, so they gate at 8. Each of the five is
 // correct at any length (it falls through to a scalar tail), so these are
 // performance cuts, never a safety requirement, and are independent literals so
 // retuning one cannot move another.

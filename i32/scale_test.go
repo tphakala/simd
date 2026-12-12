@@ -100,7 +100,7 @@ func TestScaleQ15(t *testing.T) {
 func TestScaleQ31_ValueMatrix(t *testing.T) {
 	as := []int32{math.MinInt32, math.MaxInt32, 0, -1, 1, 2, 0x12345678, -0x12345678, 0x7FFFFFFE}
 	ks := []int32{math.MinInt32, math.MaxInt32, 0, 1, -1, 2, 0x40000000, -0x40000000, 0x2BADF00D}
-	const n = 11 // one 8-wide AVX2 block + 3 tail; two 4-wide NEON blocks + 3 tail
+	const n = 11 // one 8-wide block + 3 tail on AVX2 and NEON
 	filler := genI32(n, 24)
 	for _, k := range ks {
 		for _, av := range as {
@@ -146,7 +146,8 @@ func TestScaleQ15_ValueMatrix(t *testing.T) {
 
 // TestScale_Wrap pins the two extreme contracts in isolation: MinInt32 * MinInt32
 // wraps to MinInt32 (a saturating build would return MaxInt32), and k=0 zeroes
-// every lane. n=11 forces both the vector body and the scalar tail on both arches.
+// every lane. n=11 forces both the vector body and the scalar tail, except that arm64
+// runs the scalar tail alone for a coefficient of MinInt32 (MinInt16 in Q15).
 func TestScale_Wrap(t *testing.T) {
 	const n = 11
 	minInts := make([]int32, n)
@@ -199,8 +200,8 @@ func TestScale_Wrap(t *testing.T) {
 }
 
 // TestScale_TailUntouched plants sentinels past the clamp point at n=11 (one
-// 8-wide AVX2 block + 3 tail, two 4-wide NEON blocks + the same tail), so both
-// vector bodies run and both scalar tails must stop exactly at n.
+// 8-wide block + 3 tail on AVX2 and NEON), so the vector body runs and the scalar
+// tail must stop exactly at n.
 func TestScale_TailUntouched(t *testing.T) {
 	const n = 11
 	a := genI32(n, 26)

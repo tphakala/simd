@@ -13,7 +13,7 @@ import (
 // sweep, over lengths the dispatcher would never route to it, so a threshold
 // change cannot quietly reduce this to a test of the Go reference against itself.
 // MinInt32 rides index 0 under k=MinInt32 so the wrap is exercised at every
-// length; the SMULL/SHRN lane order is checked against the oracle at every position
+// length; the lane order is checked against the oracle at every position
 // via the value-matrix test in scale_test.go.
 //
 //nolint:dupl // The Q31/Q15 parity sweep is intentionally identical bar the kernel, ref and coefficient type.
@@ -77,12 +77,12 @@ func TestScaleQ15NEON_ParityWithGo(t *testing.T) {
 }
 
 // TestScaleNEON_NoOverwrite guards the scalar tails: neither kernel may write past
-// n when n is not a multiple of the 4-lane block.
+// n. n=15 runs the 8-lane loop, the block of 4 and 3 tail elements.
 func TestScaleNEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const n = 11
+	const n = 15
 	a := genI32(n, 43)
 	dst := make([]int32, n+8)
 

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/big"
+	"slices"
 	"testing"
 )
 
@@ -179,7 +180,7 @@ func TestMulValueMatrix(t *testing.T) {
 		{math.MinInt16, math.MaxInt16}, {math.MaxInt16, math.MinInt16},
 		{math.MinInt16, math.MinInt16}, {-1, 1}, {0x4000, -0x4000}, {1, -1},
 	}
-	const nc = 6 // 6 complex = 12 int32: one 8-int32 block + 2-complex tail
+	const nc = 14 // 14 complex = 28 int32: three 8-int32 blocks + 2-complex tail
 	const n = nc * 2
 	fillerA := genI32(n, 21)
 	fillerTw := genI16(n, 22)
@@ -190,11 +191,12 @@ func TestMulValueMatrix(t *testing.T) {
 				tw := append([]int16(nil), fillerTw...)
 				a[2*pos], a[2*pos+1] = dp[0], dp[1]
 				tw[2*pos], tw[2*pos+1] = tp[0], tp[1]
-				dst := make([]int32, n)
-				Mul(dst, a, tw)
-				checkMul(t, "Mul", false, dst, a, tw)
-				MulConj(dst, a, tw)
-				checkMul(t, "MulConj", true, dst, a, tw)
+				got := slices.Clone(a)
+				Mul(got, got, tw)
+				checkMul(t, "Mul", false, got, a, tw)
+				got = slices.Clone(a)
+				MulConj(got, got, tw)
+				checkMul(t, "MulConj", true, got, a, tw)
 			}
 		}
 	}

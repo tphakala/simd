@@ -18,7 +18,7 @@ import (
 
 // kernelEvenLengthsNEON drives the kernels at whole-pair lengths spanning zero,
 // sub-block, single-block, block+tail and multi-block sizes on the 4-complex
-// (8 int32) Mul blocks and the 4-int32 Add/Sub/MulByScalar blocks.
+// (8 int32) Mul blocks, the 4-int32 Add/Sub blocks and the 8 and 4 of MulByScalar.
 var kernelEvenLengthsNEON = []int{2, 4, 6, 8, 10, 12, 14, 16, 18, 22, 24, 30, 32, 34, 64, 66, 128, 130}
 
 func TestMulNEON_ParityWithGo(t *testing.T) {
@@ -147,12 +147,12 @@ func testMulOverReadNEON(t *testing.T, name string, conj bool, kernel func(dst, 
 }
 
 // TestMulByScalarNEON_NoOverwrite guards the in-place scalar tail: it may not write
-// past n when n is not a multiple of the 4-lane block.
+// past n. n=15 runs the 8-lane loop, the block of 4 and 3 tail elements.
 func TestMulByScalarNEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const n = 10
+	const n = 15
 	a := make([]int32, n+8)
 	for i := range a {
 		a[i] = math.MaxInt32

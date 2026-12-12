@@ -3,6 +3,7 @@
 package i32
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -10,10 +11,11 @@ import (
 )
 
 // TestFIRValidQ15NEON_ParityWithGo drives the kernel directly across output
-// lengths that force the 4-wide vector body plus every scalar-output-tail
-// remainder, over the combFilterConst tap count (5) and neighbors. MinInt16/
-// MaxInt16 ride the ends of taps and MinInt32/MaxInt32 the ends of x, so the
-// sign-extension into SMULL and the wrap are exercised at every length.
+// lengths that force the 8-wide and 4-wide vector blocks plus every scalar-output-tail
+// remainder, over the combFilterConst tap count (5) and neighbors. -MaxInt16/MaxInt16
+// ride the ends of taps and the extremes of int32 are in x. A tap of -32768 sends the
+// call to the scalar-output tail, so it is planted at each position in turn, over a
+// MinInt32 sample, and left out once for the vector blocks.
 func TestFIRValidQ15NEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
@@ -21,22 +23,23 @@ func TestFIRValidQ15NEON_ParityWithGo(t *testing.T) {
 	tapCounts := []int{1, 2, 3, 5, 8, 16}
 	outLens := []int{4, 5, 6, 7, 8, 9, 11, 13, 16, 17, 23, 24, 31, 32, 33, 40}
 	for _, kl := range tapCounts {
-		taps := genI16(kl, uint32(kl)*17+3)
-		taps[0] = math.MinInt16
-		taps[kl-1] = math.MaxInt16
-		for _, outLen := range outLens {
-			xl := outLen + kl - 1
-			x := genI32(xl, uint32(xl)*7+uint32(kl))
-			x[0] = math.MinInt32
-			x[xl-1] = math.MaxInt32
-			got := make([]int32, outLen)
-			want := make([]int32, outLen)
-			firValidQ15NEON(got, x, taps)
-			firValidQ15Go(want, x, taps)
-			for i := range got {
-				if got[i] != want[i] {
-					t.Fatalf("firValidQ15NEON kl=%d outLen=%d: dst[%d] = %d, want %d", kl, outLen, i, got[i], want[i])
-				}
+		for bad := -1; bad < kl; bad++ { // the tap that is -32768, or none
+			taps := genI16(kl, uint32(kl)*17+3)
+			taps[0] = -math.MaxInt16
+			taps[kl-1] = math.MaxInt16
+			if bad >= 0 {
+				taps[bad] = math.MinInt16
+			}
+			for _, outLen := range outLens {
+				xl := outLen + kl - 1
+				x := genI32(xl, uint32(xl)*7+uint32(kl))
+				x[xl-1] = math.MaxInt32
+				x[max(bad, 0)] = math.MinInt32 // meets taps[bad] in output 0
+				got := make([]int32, outLen)
+				want := make([]int32, outLen)
+				firValidQ15NEON(got, x, taps)
+				firValidQ15Go(want, x, taps)
+				equalI32(t, fmt.Sprintf("firValidQ15NEON kl=%d bad=%d", kl, bad), got, want)
 			}
 		}
 	}
@@ -88,12 +91,12 @@ func TestFIRValidQ15NEON_OverRead(t *testing.T) {
 }
 
 // TestFIRValidQ15NEON_NoOverwrite guards the scalar-output tail: the kernel may
-// not write past n when n is not a multiple of the 4-output block.
+// not write past n. outLen=15 runs the 8-output loop, the block of 4 and 3 tail outputs.
 func TestFIRValidQ15NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const outLen = 11
+	const outLen = 15
 	taps := genI16(5, 81)
 	x := genI32(outLen+len(taps)-1, 82)
 	dst := make([]int32, outLen+8)
@@ -137,11 +140,12 @@ func TestFIRValidQ15Dispatch_ReachesNEON(t *testing.T) {
 }
 
 // TestFIRSymValidQ15NEON_ParityWithGo drives the kernel directly across output
-// lengths that force the 4-wide vector body plus every scalar-output-tail
+// lengths that force the 8-wide and 4-wide vector blocks plus every scalar-output-tail
 // remainder, over the combFilterConst pair count (2) and neighbors including K=0.
-// MinInt16/MaxInt16 ride the center and pair extremes and MinInt32/MaxInt32 the
-// ends of x, so the sign-extension into SMULL, the mirror fold and the wrap are
-// exercised at every length.
+// -MaxInt16/MaxInt16 ride the center and pair extremes and the extremes of int32 are in
+// x. A coefficient of -32768 sends the call to the scalar-output tail, so it is planted
+// as the center and as each pair in turn, over a sample or a fold of MinInt32, and left
+// out once for the vector blocks.
 func TestFIRSymValidQ15NEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
@@ -149,25 +153,35 @@ func TestFIRSymValidQ15NEON_ParityWithGo(t *testing.T) {
 	pairCounts := []int{0, 1, 2, 3, 5, 8}
 	outLens := []int{4, 5, 6, 7, 8, 9, 11, 12, 15, 16, 17, 23, 24, 31, 32, 33, 40}
 	for _, k := range pairCounts {
-		center := int16(math.MinInt16)
-		pairs := genI16(k, uint32(k)*19+5)
-		if k > 0 {
-			pairs[0] = math.MinInt16
-			pairs[k-1] = math.MaxInt16
-		}
-		for _, outLen := range outLens {
-			xl := outLen + 2*k
-			x := genI32(xl, uint32(xl)*7+uint32(k))
-			x[0] = math.MinInt32
-			x[xl-1] = math.MaxInt32
-			got := make([]int32, outLen)
-			want := make([]int32, outLen)
-			firSymValidQ15NEON(got, x, center, pairs)
-			firSymValidQ15Go(want, x, center, pairs)
-			for i := range got {
-				if got[i] != want[i] {
-					t.Fatalf("firSymValidQ15NEON k=%d outLen=%d: dst[%d] = %d, want %d", k, outLen, i, got[i], want[i])
+		for bad := -1; bad <= k; bad++ { // what is -32768: nothing, the center (0) or pair bad
+			center := int16(-math.MaxInt16)
+			pairs := genI16(k, uint32(k)*19+5)
+			if k > 0 {
+				pairs[0] = -math.MaxInt16
+				pairs[k-1] = math.MaxInt16
+			}
+			switch {
+			case bad == 0:
+				center = math.MinInt16
+			case bad > 0:
+				pairs[bad-1] = math.MinInt16
+			}
+			for _, outLen := range outLens {
+				xl := outLen + 2*k
+				x := genI32(xl, uint32(xl)*7+uint32(k))
+				x[0] = math.MinInt32
+				x[xl-1] = math.MaxInt32
+				switch {
+				case bad == 0:
+					x[k] = math.MinInt32
+				case bad > 0: // the fold of output 0 wraps to MinInt32
+					x[k-bad], x[k+bad] = 1<<30, 1<<30
 				}
+				got := make([]int32, outLen)
+				want := make([]int32, outLen)
+				firSymValidQ15NEON(got, x, center, pairs)
+				firSymValidQ15Go(want, x, center, pairs)
+				equalI32(t, fmt.Sprintf("firSymValidQ15NEON k=%d bad=%d", k, bad), got, want)
 			}
 		}
 	}
@@ -218,12 +232,12 @@ func TestFIRSymValidQ15NEON_OverRead(t *testing.T) {
 }
 
 // TestFIRSymValidQ15NEON_NoOverwrite guards the scalar-output tail: the kernel may
-// not write past n when n is not a multiple of the 4-output block.
+// not write past n. outLen=15 runs the 8-output loop, the block of 4 and 3 tail outputs.
 func TestFIRSymValidQ15NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const outLen = 7
+	const outLen = 15
 	center := int16(0x1111)
 	pairs := genI16(2, 81)
 	x := genI32(outLen+2*len(pairs), 82)

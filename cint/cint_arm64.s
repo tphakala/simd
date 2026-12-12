@@ -4,35 +4,22 @@
 
 // Fixed-point complex arithmetic kernels (NEON / ASIMD).
 //
-// Add and Sub are flat wrapping int32 lane ops (ADD / SUB .4S), 4 int32 per
-// iteration with a scalar tail. MulByScalar is the truncating Q15 scale-by-scalar
-// (MULT16_32_Q15) applied in place over the flat lane view, reusing the i32
-// ScaleQ15 widen-shift-narrow. Mul and MulConj are the C_MUL / conjugated complex
-// multiply, deinterleaved with LD2 and re-interleaved with ST2.
+// Add and Sub are flat wrapping int32 lane ops (ADD / SUB .4S), 4 int32 per iteration
+// with a scalar tail. MulByScalar is i32 ScaleQ15 applied in place over the flat lane
+// view. Mul and MulConj are the C_MUL / conjugated complex multiply, deinterleaved with
+// LD2 and re-interleaved with ST2. dst may alias a exactly: each block reads its whole a
+// and tw block before it stores dst.
 //
-// The truncating Q15 product is a clean widen-shift-narrow: SMULL/SMULL2 multiply
-// the int32 lanes into int64 products, then SHRN/SHRN2 #15 shift each product
-// right by 15 and narrow the low 32 bits back to int32 in one op (the narrowing
-// is the int32 wrap, so MinInt32 * MinInt16 = 2^46 >> 15 = 2^31 lands as
-// MinInt32). SHRN's shift is logical, but the result is bit-exact with the
-// arithmetic SSHR .2D #15 + XTN/XTN2 it replaces, which truncates toward -inf
-// with no rounding: a 2D -> 2S narrow at #15 keeps product bits [15:46], and a
-// logical and an arithmetic shift by 15 differ only at and above bit 49, which
-// the narrow discards. The complex kernels
-// deinterleave a into V_ar/V_ai with LD2 .4S and the int16 twiddle into V_br/V_bi
-// with LD2 .4H, sign-extend the twiddle to int32 with SXTL (the #0 shift alias of
-// SSHLL), form the four half-products, combine with ADD/SUB .4S, and ST2 the
-// [re, im] pair back to interleaved [r0,i0,r1,i1,...]. dst may alias a exactly:
-// each block deinterleaves its whole a and tw block before it stores dst.
+// S_MUL(x, c) is SQDMULH(x, c<<16): the doubled product 2*x*c<<16 has x*c >> 15 in its high
+// half, truncated. The instruction saturates for x = MinInt32 and c = -32768 alone, where
+// S_MUL wraps. Mul, MulConj and MulByScalar send a -32768 to their scalar loops, which
+// multiply in 64 bits and keep the low 32, so they wrap. The kernels of the FFT stages and
+// the MDCT rotations must not get one.
 //
-// SXTL/SMULL/SMULL2/SHRN/SHRN2/DUP have no Go assembler mnemonic, and the
-// standalone Add/Sub kernels pin ADD/SUB .4S as verified WORD encodings (matching
-// i32); all are hand-encoded WORD directives with the decoded GNU form in the
-// trailing comment, cross-checked against golang.org/x/arch/arm64asm by
-// TestArm64WordEncodings. The Mul/MulConj re/im combines use the Go VADD/VSUB
-// mnemonics, and LD2/ST2 use VLD2/VST2. Reserved registers (g in R28, R27/R18/R16/R17) are
-// untouched. The scalar tails use the W-register (32-bit) ALU forms so they wrap
-// identically to the vector lanes.
+// SQDMULH, XTN, SSHR, SSHL, SMIN, SMINV, SMOV, ABS and UMAXV are WORDs: the assembler of
+// Go 1.26 has no mnemonic for them. Add and Sub pin ADD/SUB .4S as WORDs too (matching
+// i32). Each has the decoded GNU form in its trailing comment, cross-checked against
+// golang.org/x/arch/arm64asm by TestArm64WordEncodings.
 
 // func addNEON(dst, a, b []int32)
 TEXT ·addNEON(SB), NOSPLIT, $0-72
@@ -107,89 +94,116 @@ sub_neon_done:
     RET
 
 // func mulByScalarNEON(a []int32, s int16)
-// In-place truncating Q15 scale, 4 int32 per iteration: the i32 scaleQ15NEON
-// widen-shift-narrow with the load and store sharing R0 (dst aliases a). s is a
-// signed int16 broadcast with DUP from W2 (MOVH sign-extends it), and int64(s) in
-// R2 also serves the scalar tail. Frame is one slice header plus the int16 scalar:
-// a+0, s+24.
+// The kernel of i32 scaleQ15NEON in place. A scale of -32768 runs in the scalar loop alone.
+// The pointers move by ADD and not by post-increment: a Cortex-A72 mispredicts the branch of
+// a shorter loop in every call that makes two passes.
 TEXT ·mulByScalarNEON(SB), NOSPLIT, $0-26
     MOVD a_base+0(FP), R0
+    MOVD R0, R1                      // R1 loads, R0 stores
     MOVD a_len+8(FP), R3
-    MOVH s+24(FP), R2          // R2 = int64(s), sign-extended int16 (also tail s)
-    WORD $0x4E040C41           // DUP V1.4S, W2   (s in all 4 int32 lanes)
+    MOVH s+24(FP), R2                // int64(s), also for the scalar loop
+    CMNW $32768, R2
+    BEQ  mulbyscalar_neon_tail
+    LSLW $16, R2, R4
+    VDUP R4, V1.S4
+    SUBS $8, R3
+    BLT  mulbyscalar_neon_block4
 
-    LSR  $2, R3, R4            // R4 = n / 4
-    CBZ  R4, mulbyscalar_neon_remainder
+mulbyscalar_neon_loop8:
+    VLD1 (R1), [V2.S4, V3.S4]
+    ADD  $32, R1
+    WORD $0x4EA1B442                 // SQDMULH V2.4S, V2.4S, V1.4S
+    WORD $0x4EA1B463                 // SQDMULH V3.4S, V3.4S, V1.4S
+    VST1 [V2.S4, V3.S4], (R0)
+    ADD  $32, R0
+    SUBS $8, R3
+    BGE  mulbyscalar_neon_loop8
 
-mulbyscalar_neon_loop4:
-    VLD1 (R0), [V0.S4]         // a[i..i+3] (no advance; in-place store reuses R0)
-    WORD $0x0EA1C002           // SMULL V2.2D, V0.2S, V1.2S
-    WORD $0x4EA1C003           // SMULL2 V3.2D, V0.4S, V1.4S
-    WORD $0x0F318444           // SHRN V4.2S, V2.2D, #15   (results 0,1: >>15 then low 32)
-    WORD $0x4F318464           // SHRN2 V4.4S, V3.2D, #15  (results 2,3)
-    VST1 [V4.S4], (R0)         // in place
-    ADD  $16, R0
-    SUB  $1, R4
-    CBNZ R4, mulbyscalar_neon_loop4
+mulbyscalar_neon_block4:
+    TBZ  $2, R3, mulbyscalar_neon_rest // R3 = n % 8 - 8: its low three bits are n % 8
+    VLD1.P 16(R1), [V2.S4]
+    WORD $0x4EA1B442                 // SQDMULH V2.4S, V2.4S, V1.4S
+    VST1.P [V2.S4], 16(R0)
 
-mulbyscalar_neon_remainder:
+mulbyscalar_neon_rest:
     AND  $3, R3
+
+mulbyscalar_neon_tail:
     CBZ  R3, mulbyscalar_neon_done
 
 mulbyscalar_neon_scalar:
-    MOVW (R0), R5              // a[i], sign-extended
-    MUL  R2, R5, R5            // s * a[i] (64-bit, |p| <= 2^46)
-    ASR  $15, R5, R5           // arithmetic shift right 15
-    MOVW.P R5, 4(R0)           // low 32 bits: wraps like int32(); store + advance
+    MOVW.P 4(R1), R5                 // a[i], sign-extended
+    MUL  R2, R5, R5                  // s * a[i] (64-bit, |p| <= 2^46)
+    ASR  $15, R5, R5
+    MOVW.P R5, 4(R0)                 // low 32 bits: wraps like int32()
     SUB  $1, R3
     CBNZ R3, mulbyscalar_neon_scalar
 
 mulbyscalar_neon_done:
     RET
 
+// TWMASK puts the mask of QMUL in V29. Clobbers R5.
+#define TWMASK \
+    MOVD $0xFFFF0000, R5 \
+    VDUP R5, V29.S4
+
+// QMUL forms the four S_MUL products of the data V0 (re), V1 (im) and the four twiddles
+// loaded to V2 as they lie in memory, re | im<<16 in each word: V4 = rr, V5 = ii, V6 = ri,
+// V7 = ir. V29 holds 0xFFFF0000 in each word. Clobbers V2, V3.
+#define QMUL \
+    VSHL $16, V2.S4, V3.S4 \
+    VAND V29.B16, V2.B16, V2.B16 \
+    WORD $0x4EA3B404 \ // SQDMULH V4.4S, V0.4S, V3.4S
+    WORD $0x4EA2B425 \ // SQDMULH V5.4S, V1.4S, V2.4S
+    WORD $0x4EA2B406 \ // SQDMULH V6.4S, V0.4S, V2.4S
+    WORD $0x4EA3B427 // SQDMULH V7.4S, V1.4S, V3.4S
+
+#define RE(dst) VSUB V5.S4, V4.S4, dst.S4
+#define IM(dst) VADD V7.S4, V6.S4, dst.S4
+
+// TWLOAD loads the four twiddles at R2 to V2 as QMUL takes them, or leaves through exact
+// when one of their parts is -32768. V31 holds that value in each halfword; the narrowed
+// comparison leaves one byte per part in R4. R2 does not move, as the scalar loop reads the
+// block again. Clobbers V3, R4.
+#define TWLOAD(exact) \
+    VLD1 (R2), [V2.H8] \
+    VCMEQ V31.H8, V2.H8, V3.H8 \
+    WORD $0x0E212863 \ // XTN V3.8B, V3.8H
+    FMOVD F3, R4 \
+    CBNZ R4, exact
+
 // func mulNEON(dst, a []int32, tw []int16)
-// C_MUL complex multiply, 4 complex (8 int32) per iteration. dst+0, a+24, tw+48.
+// C_MUL, 4 complex (8 int32) per pass. A block that has a -32768 goes through the scalar
+// loop, and the vector loop resumes after it. The test comes before the block is read from
+// a or stored, so dst may be a.
 TEXT ·mulNEON(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
-    MOVD dst_len+8(FP), R3     // n (int32 count, even)
+    MOVD dst_len+8(FP), R3
     MOVD a_base+24(FP), R1
     MOVD tw_base+48(FP), R2
-
-    LSR  $3, R3, R4            // R4 = n / 8 = 4-complex blocks
-    CBZ  R4, mul_neon_tail
-
+    LSR  $1, R3                      // complex values left
+    TWMASK
+    MOVD $0x8000, R5
+    VDUP R5, V31.H8
+mul_neon_block:
+    SUBS $4, R3
+    BLT  mul_neon_tail
 mul_neon_loop:
-    VLD2.P 32(R1), [V0.S4, V1.S4]    // V0=ar[0..3], V1=ai[0..3]
-    VLD2.P 16(R2), [V2.H4, V3.H4]    // V2=br[0..3] int16, V3=bi[0..3] int16
-    WORD $0x0F10A444           // SXTL V4.4S, V2.4H   (br int16 -> int32)
-    WORD $0x0F10A465           // SXTL V5.4S, V3.4H   (bi int16 -> int32)
-    WORD $0x0EA4C010           // SMULL V16.2D, V0.2S, V4.2S    (prr lanes 0,1)
-    WORD $0x4EA4C011           // SMULL2 V17.2D, V0.4S, V4.4S   (prr lanes 2,3)
-    WORD $0x0F318606           // SHRN V6.2S, V16.2D, #15   (prr low 32 of lanes 0,1)
-    WORD $0x4F318626           // SHRN2 V6.4S, V17.2D, #15  (prr low 32 of lanes 2,3)
-    WORD $0x0EA5C030           // SMULL V16.2D, V1.2S, V5.2S    (pii)
-    WORD $0x4EA5C031           // SMULL2 V17.2D, V1.4S, V5.4S
-    WORD $0x0F318607           // SHRN V7.2S, V16.2D, #15   (pii)
-    WORD $0x4F318627           // SHRN2 V7.4S, V17.2D, #15
-    WORD $0x0EA5C010           // SMULL V16.2D, V0.2S, V5.2S    (pri)
-    WORD $0x4EA5C011           // SMULL2 V17.2D, V0.4S, V5.4S
-    WORD $0x0F318608           // SHRN V8.2S, V16.2D, #15   (pri)
-    WORD $0x4F318628           // SHRN2 V8.4S, V17.2D, #15
-    WORD $0x0EA4C030           // SMULL V16.2D, V1.2S, V4.2S    (pir)
-    WORD $0x4EA4C031           // SMULL2 V17.2D, V1.4S, V4.4S
-    WORD $0x0F318609           // SHRN V9.2S, V16.2D, #15   (pir)
-    WORD $0x4F318629           // SHRN2 V9.4S, V17.2D, #15
-    VSUB V7.S4, V6.S4, V10.S4        // re = prr - pii
-    VADD V9.S4, V8.S4, V11.S4        // im = pri + pir
-    VST2.P [V10.S4, V11.S4], 32(R0)  // re-interleave -> dst
-    SUB  $1, R4
-    CBNZ R4, mul_neon_loop
-
+    TWLOAD(mul_neon_exact)
+    ADD  $16, R2
+    VLD2.P 32(R1), [V0.S4, V1.S4]
+    QMUL
+    RE(V16)
+    IM(V17)
+    VST2.P [V16.S4, V17.S4], 32(R0)
+    SUBS $4, R3
+    BGE  mul_neon_loop
 mul_neon_tail:
-    AND  $7, R3, R4            // leftover int32 (even)
-    LSR  $1, R4, R4            // leftover complex count
-    CBZ  R4, mul_neon_done
-
+    ADDS $4, R3, R4                  // 0 to 3 left; R3 stays negative
+    BNE  mul_neon_scalar
+    RET
+mul_neon_exact:
+    MOVD $4, R4
 mul_neon_scalar:
     MOVW.P 4(R1), R5           // ar (sign-extended)
     MOVW.P 4(R1), R6           // ai
@@ -207,56 +221,42 @@ mul_neon_scalar:
     ASR  $15, R13, R13         // pir
     ADDW R13, R12, R11         // im = pri + pir (32-bit)
     MOVW.P R11, 4(R0)          // dst[2k+1] = im
-    SUB  $1, R4
-    CBNZ R4, mul_neon_scalar
-
-mul_neon_done:
+    SUBS $1, R4
+    BNE  mul_neon_scalar
+    TBZ  $63, R3, mul_neon_block          // after the tail R3 is negative
     RET
 
 // func mulConjNEON(dst, a []int32, tw []int16)
-// Conjugated complex multiply: same four half-products as mulNEON, but the real
-// combine adds (prr + pii) and the imaginary combine subtracts (pir - pri).
+// The same four products as mulNEON, but the real combine adds (rr + ii) and the imaginary
+// combine subtracts (ir - ri).
 TEXT ·mulConjNEON(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
-    MOVD dst_len+8(FP), R3     // n (int32 count, even)
+    MOVD dst_len+8(FP), R3
     MOVD a_base+24(FP), R1
     MOVD tw_base+48(FP), R2
-
-    LSR  $3, R3, R4            // R4 = n / 8 = 4-complex blocks
-    CBZ  R4, mulconj_neon_tail
-
+    LSR  $1, R3                      // complex values left
+    TWMASK
+    MOVD $0x8000, R5
+    VDUP R5, V31.H8
+mulconj_neon_block:
+    SUBS $4, R3
+    BLT  mulconj_neon_tail
 mulconj_neon_loop:
-    VLD2.P 32(R1), [V0.S4, V1.S4]    // V0=ar, V1=ai
-    VLD2.P 16(R2), [V2.H4, V3.H4]    // V2=br int16, V3=bi int16
-    WORD $0x0F10A444           // SXTL V4.4S, V2.4H
-    WORD $0x0F10A465           // SXTL V5.4S, V3.4H
-    WORD $0x0EA4C010           // SMULL V16.2D, V0.2S, V4.2S    (prr)
-    WORD $0x4EA4C011           // SMULL2 V17.2D, V0.4S, V4.4S
-    WORD $0x0F318606           // SHRN V6.2S, V16.2D, #15   (prr)
-    WORD $0x4F318626           // SHRN2 V6.4S, V17.2D, #15
-    WORD $0x0EA5C030           // SMULL V16.2D, V1.2S, V5.2S    (pii)
-    WORD $0x4EA5C031           // SMULL2 V17.2D, V1.4S, V5.4S
-    WORD $0x0F318607           // SHRN V7.2S, V16.2D, #15   (pii)
-    WORD $0x4F318627           // SHRN2 V7.4S, V17.2D, #15
-    WORD $0x0EA5C010           // SMULL V16.2D, V0.2S, V5.2S    (pri)
-    WORD $0x4EA5C011           // SMULL2 V17.2D, V0.4S, V5.4S
-    WORD $0x0F318608           // SHRN V8.2S, V16.2D, #15   (pri)
-    WORD $0x4F318628           // SHRN2 V8.4S, V17.2D, #15
-    WORD $0x0EA4C030           // SMULL V16.2D, V1.2S, V4.2S    (pir)
-    WORD $0x4EA4C031           // SMULL2 V17.2D, V1.4S, V4.4S
-    WORD $0x0F318609           // SHRN V9.2S, V16.2D, #15   (pir)
-    WORD $0x4F318629           // SHRN2 V9.4S, V17.2D, #15
-    VADD V7.S4, V6.S4, V10.S4        // re = prr + pii
-    VSUB V8.S4, V9.S4, V11.S4        // im = pir - pri
-    VST2.P [V10.S4, V11.S4], 32(R0)  // re-interleave -> dst
-    SUB  $1, R4
-    CBNZ R4, mulconj_neon_loop
-
+    TWLOAD(mulconj_neon_exact)
+    ADD  $16, R2
+    VLD2.P 32(R1), [V0.S4, V1.S4]
+    QMUL
+    VADD V5.S4, V4.S4, V16.S4        // re = rr + ii
+    VSUB V6.S4, V7.S4, V17.S4        // im = ir - ri
+    VST2.P [V16.S4, V17.S4], 32(R0)
+    SUBS $4, R3
+    BGE  mulconj_neon_loop
 mulconj_neon_tail:
-    AND  $7, R3, R4            // leftover int32 (even)
-    LSR  $1, R4, R4            // leftover complex count
-    CBZ  R4, mulconj_neon_done
-
+    ADDS $4, R3, R4                  // 0 to 3 left; R3 stays negative
+    BNE  mulconj_neon_scalar
+    RET
+mulconj_neon_exact:
+    MOVD $4, R4
 mulconj_neon_scalar:
     MOVW.P 4(R1), R5           // ar
     MOVW.P 4(R1), R6           // ai
@@ -274,10 +274,9 @@ mulconj_neon_scalar:
     ASR  $15, R13, R13         // pir
     SUBW R12, R13, R11         // im = pir - pri (32-bit)
     MOVW.P R11, 4(R0)          // dst[2k+1] = im
-    SUB  $1, R4
-    CBNZ R4, mulconj_neon_scalar
-
-mulconj_neon_done:
+    SUBS $1, R4
+    BNE  mulconj_neon_scalar
+    TBZ  $63, R3, mulconj_neon_block          // after the tail R3 is negative
     RET
 
 // FFT stages (NEON). Four complex values per pass, split into a register of real and one
@@ -285,31 +284,12 @@ mulconj_neon_done:
 // and the preconditions at the declarations in cint_arm64.go. There is one pointer per
 // run, moved on by the post-increment of the stores (x) and of the loads (tw). After a
 // block the pointer of the last run of x is the start of the next block, and the pointers
-// into tw are set back to their runs.
-//
-// S_MUL(x, c) is SQDMULH(x, c<<16): the doubled product 2*x*c<<16 has x*c >> 15 in its high
-// half, truncated. The instruction saturates for x = MinInt32 and c = -32768 alone, where
-// S_MUL wraps, so a table that holds -32768 must not get here. The constants of the stages
-// themselves are all above -32768. SQDMULH, SHLL, SSHR, SMIN, SMINV and SMOV are WORDs:
-// the assembler of Go 1.26 has no mnemonic for them.
-
-// QMUL forms the four S_MUL products of the data V0 (re), V1 (im) and the twiddles
-// loaded to V2.4H (re), V3.4H (im): V4 = rr, V5 = ii, V6 = ri, V7 = ir. Clobbers V2, V3.
-#define QMUL \
-    WORD $0x2E613842 \ // SHLL V2.4S, V2.4H, #16
-    WORD $0x2E613863 \ // SHLL V3.4S, V3.4H, #16
-    WORD $0x4EA2B404 \ // SQDMULH V4.4S, V0.4S, V2.4S
-    WORD $0x4EA3B425 \ // SQDMULH V5.4S, V1.4S, V3.4S
-    WORD $0x4EA3B406 \ // SQDMULH V6.4S, V0.4S, V3.4S
-    WORD $0x4EA2B427 // SQDMULH V7.4S, V1.4S, V2.4S
-
-#define RE(dst) VSUB V5.S4, V4.S4, dst.S4
-#define IM(dst) VADD V7.S4, V6.S4, dst.S4
+// into tw are set back to their runs. The constants of the stages are all above -32768.
 
 // CMUL4: re, im = 4 complex at src times the twiddles at twp, twp += 16.
 #define CMUL4(src, twp, re, im) \
     VLD2 (src), [V0.S4, V1.S4]      \
-    VLD2.P 16(twp), [V2.H4, V3.H4]  \
+    VLD1.P 16(twp), [V2.S4]         \
     QMUL                            \
     RE(re)                          \
     IM(im)
@@ -405,6 +385,7 @@ bf2x4_loop:
 
 // func butterfly3NEON(x []int32, tw []int16, m int)
 TEXT ·butterfly3NEON(SB), NOSPLIT, $0-56
+    TWMASK
     MOVD x_base+0(FP), R0
     MOVD x_len+8(FP), R1
     MOVD tw_base+24(FP), R2
@@ -450,6 +431,7 @@ bf3_loop:
 
 // func butterfly4NEON(x []int32, tw []int16, m int)
 TEXT ·butterfly4NEON(SB), NOSPLIT, $0-56
+    TWMASK
     MOVD x_base+0(FP), R0
     MOVD x_len+8(FP), R1
     MOVD tw_base+24(FP), R2
@@ -499,6 +481,7 @@ bf4_loop:
 // V16 = [ya.r, yb.r, ya.i, yb.i] << 16. s7, s8, s9 and s10 are the sums and differences of
 // the outer runs, named as in kf_bfly5.
 TEXT ·butterfly5NEON(SB), NOSPLIT, $0-56
+    TWMASK
     MOVD x_base+0(FP), R0
     MOVD x_len+8(FP), R1
     MOVD tw_base+24(FP), R2
@@ -582,8 +565,7 @@ bf5_loop:
     RET
 
 // MDCT rotations (NEON). Four columns per pass; the formulas are in mdct.go and the
-// preconditions at the declarations in cint_arm64.go. SSHL, ABS and UMAXV are WORDs, as
-// the assembler of Go 1.26 has no mnemonic for them.
+// preconditions at the declarations in cint_arm64.go.
 
 // SCATTER4 stores the four complex values in V0 (re) and V1 (im) to R0 + 8*index, with the
 // next four indices at R3. When one of them is not below R4, it leaves through bad before
@@ -619,6 +601,7 @@ bf5_loop:
 // SQDMULH by scale<<15 is the product by the scale shifted right by 16. It cannot
 // saturate, since scale<<15 is at least -2^30.
 TEXT ·mdctPreRotateNEON(SB), NOSPLIT, $0-116
+    TWMASK
     MOVD dst_base+0(FP), R0
     MOVD a_base+24(FP), R1
     MOVD tw_base+48(FP), R2
@@ -631,7 +614,7 @@ TEXT ·mdctPreRotateNEON(SB), NOSPLIT, $0-116
     LSR  $2, R4, R10
 mdctpre_loop:
     VLD2.P 32(R1), [V0.S4, V1.S4]
-    VLD2.P 16(R2), [V2.H4, V3.H4]
+    VLD1.P 16(R2), [V2.S4]
     QMUL
     RE(V0)
     IM(V1)
@@ -655,6 +638,7 @@ mdctpre_done:
 
 // func imdctPreRotateNEON(dst, a []int32, tw, perm []int16, shift int) (done int)
 TEXT ·imdctPreRotateNEON(SB), NOSPLIT, $0-112
+    TWMASK
     MOVD dst_base+0(FP), R0
     MOVD a_base+24(FP), R1
     MOVD tw_base+48(FP), R2
@@ -672,7 +656,7 @@ imdctpre_loop:
     REV4(V5, V1)
     WORD $0x4EBE4400 // SSHL V0.4S, V0.4S, V30.4S
     WORD $0x4EBE4421 // SSHL V1.4S, V1.4S, V30.4S
-    VLD2.P 16(R2), [V2.H4, V3.H4]
+    VLD1.P 16(R2), [V2.S4]
     QMUL
     RE(V0)
     IM(V1)
@@ -705,13 +689,13 @@ imdctpre_done:
     BLT  mid                          \
 loop: \
     VLD2.P 32(R1), [V0.S4, V1.S4]     \
-    VLD2.P 16(R2), [V2.H4, V3.H4]     \
+    VLD1.P 16(R2), [V2.S4]            \
     QMUL                              \
     POSTROT4(mre, im)                 \
     WORD $0x4EBF4412                  \ // SSHL V18.4S, V0.4S, V31.4S
     REV4(V1, V21)                     \
     VLD2 (R9), [V0.S4, V1.S4]         \
-    VLD2 (R10), [V2.H4, V3.H4]        \
+    VLD1 (R10), [V2.S4]               \
     SUB  $32, R9                      \
     SUB  $16, R10                     \
     QMUL                              \
@@ -726,7 +710,7 @@ loop: \
 mid: \
     TBZ  $3, R3, post_done            \ // four columns left in the middle
     VLD2 (R1), [V0.S4, V1.S4]         \
-    VLD2 (R2), [V2.H4, V3.H4]         \
+    VLD1 (R2), [V2.S4]                \
     QMUL                              \
     POSTROT4(mre, im)                 \
     WORD $0x4EBF4412                  \ // SSHL V18.4S, V0.4S, V31.4S
@@ -736,6 +720,7 @@ mid: \
 
 // func postRotateNEON(dst, a []int32, tw []int16, shift int, inverse bool)
 TEXT ·postRotateNEON(SB), NOSPLIT, $0-81
+    TWMASK
     MOVD  dst_base+0(FP), R0
     MOVD  a_base+24(FP), R1
     MOVD  tw_base+48(FP), R2

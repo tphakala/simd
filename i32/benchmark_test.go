@@ -209,6 +209,7 @@ func benchmarkScaleQ31(b *testing.B, n int, fn func(dst, a []int32, k int32)) {
 }
 
 func BenchmarkScaleQ31_8(b *testing.B)    { benchmarkScaleQ31(b, 8, ScaleQ31) }
+func BenchmarkScaleQ31_16(b *testing.B)   { benchmarkScaleQ31(b, 16, ScaleQ31) }
 func BenchmarkScaleQ31_25(b *testing.B)   { benchmarkScaleQ31(b, 25, ScaleQ31) }
 func BenchmarkScaleQ31_1000(b *testing.B) { benchmarkScaleQ31(b, 1000, ScaleQ31) }
 func BenchmarkScaleQ31_1003(b *testing.B) { benchmarkScaleQ31(b, 1003, ScaleQ31) }
@@ -262,7 +263,10 @@ func benchmarkGainQ31(b *testing.B, n int, fn func(dst, a []int32, g int32, preS
 	}
 }
 
+func BenchmarkGainQ31_4(b *testing.B)    { benchmarkGainQ31(b, 4, GainQ31) }
 func BenchmarkGainQ31_8(b *testing.B)    { benchmarkGainQ31(b, 8, GainQ31) }
+func BenchmarkGainQ31_16(b *testing.B)   { benchmarkGainQ31(b, 16, GainQ31) }
+func BenchmarkGainQ31_24(b *testing.B)   { benchmarkGainQ31(b, 24, GainQ31) }
 func BenchmarkGainQ31_25(b *testing.B)   { benchmarkGainQ31(b, 25, GainQ31) }
 func BenchmarkGainQ31_1000(b *testing.B) { benchmarkGainQ31(b, 1000, GainQ31) }
 func BenchmarkGainQ31_1003(b *testing.B) { benchmarkGainQ31(b, 1003, GainQ31) }
@@ -362,9 +366,9 @@ func BenchmarkSumSqShiftedQ31Go_1003(b *testing.B) {
 // outputs runs the full kl-tap inner loop, so cost scales with outLen*kl. The
 // 5-tap case is combFilterConst; the 16-tap case stresses a longer kernel.
 // SetBytes counts the outputs written, 4 bytes per int32.
-func benchmarkFIRValidQ15(b *testing.B, kl int, fn func(dst, x []int32, taps []int16)) {
+func benchmarkFIRValidQ15(b *testing.B, kl, outLen int, fn func(dst, x []int32, taps []int16)) {
 	b.Helper()
-	x := make([]int32, benchN)
+	x := make([]int32, outLen+kl-1)
 	taps := make([]int16, kl)
 	for i := range x {
 		x[i] = int32(i*7 - 3000)
@@ -372,27 +376,29 @@ func benchmarkFIRValidQ15(b *testing.B, kl int, fn func(dst, x []int32, taps []i
 	for i := range taps {
 		taps[i] = int16(i*11 - 3)
 	}
-	dst := make([]int32, benchN-kl+1)
-	b.SetBytes(int64(benchN-kl+1) * 4)
+	dst := make([]int32, outLen)
+	b.SetBytes(int64(outLen) * 4)
 	for b.Loop() {
 		fn(dst, x, taps)
 	}
 }
 
-func BenchmarkFIRValidQ15_5(b *testing.B)  { benchmarkFIRValidQ15(b, 5, FIRValidQ15) }
-func BenchmarkFIRValidQ15_16(b *testing.B) { benchmarkFIRValidQ15(b, 16, FIRValidQ15) }
+func BenchmarkFIRValidQ15_5(b *testing.B)    { benchmarkFIRValidQ15(b, 5, benchN-4, FIRValidQ15) }
+func BenchmarkFIRValidQ15_5x8(b *testing.B)  { benchmarkFIRValidQ15(b, 5, 8, FIRValidQ15) }
+func BenchmarkFIRValidQ15_5x15(b *testing.B) { benchmarkFIRValidQ15(b, 5, 15, FIRValidQ15) }
+func BenchmarkFIRValidQ15_16(b *testing.B)   { benchmarkFIRValidQ15(b, 16, benchN-15, FIRValidQ15) }
 
-func BenchmarkFIRValidQ15Go_5(b *testing.B)  { benchmarkFIRValidQ15(b, 5, firValidQ15Go) }
-func BenchmarkFIRValidQ15Go_16(b *testing.B) { benchmarkFIRValidQ15(b, 16, firValidQ15Go) }
+func BenchmarkFIRValidQ15Go_5(b *testing.B)  { benchmarkFIRValidQ15(b, 5, benchN-4, firValidQ15Go) }
+func BenchmarkFIRValidQ15Go_16(b *testing.B) { benchmarkFIRValidQ15(b, 16, benchN-15, firValidQ15Go) }
 
 // FIRSymValidQ15 is a symmetric-pair-folded valid convolution: each of the
 // outLen = n - 2K outputs runs a center tap plus K mirror pairs (window 2K+1),
 // each pair folded before a single Q15 truncation, so cost scales with
 // outLen*(K+1). K=2 is the 5-tap combFilterConst driver; K=8 stresses a longer
 // symmetric kernel. SetBytes counts the outputs written, 4 bytes per int32.
-func benchmarkFIRSymValidQ15(b *testing.B, k int, fn func(dst, x []int32, center int16, pairs []int16)) {
+func benchmarkFIRSymValidQ15(b *testing.B, k, outLen int, fn func(dst, x []int32, center int16, pairs []int16)) {
 	b.Helper()
-	x := make([]int32, benchN)
+	x := make([]int32, outLen+2*k)
 	pairs := make([]int16, k)
 	center := int16(0x4000)
 	for i := range x {
@@ -401,18 +407,27 @@ func benchmarkFIRSymValidQ15(b *testing.B, k int, fn func(dst, x []int32, center
 	for i := range pairs {
 		pairs[i] = int16(i*11 - 3)
 	}
-	dst := make([]int32, benchN-2*k)
-	b.SetBytes(int64(benchN-2*k) * 4)
+	dst := make([]int32, outLen)
+	b.SetBytes(int64(outLen) * 4)
 	for b.Loop() {
 		fn(dst, x, center, pairs)
 	}
 }
 
-func BenchmarkFIRSymValidQ15_2(b *testing.B) { benchmarkFIRSymValidQ15(b, 2, FIRSymValidQ15) }
-func BenchmarkFIRSymValidQ15_8(b *testing.B) { benchmarkFIRSymValidQ15(b, 8, FIRSymValidQ15) }
+func BenchmarkFIRSymValidQ15_2(b *testing.B)     { benchmarkFIRSymValidQ15(b, 2, benchN-4, FIRSymValidQ15) }
+func BenchmarkFIRSymValidQ15_2x8(b *testing.B)   { benchmarkFIRSymValidQ15(b, 2, 8, FIRSymValidQ15) }
+func BenchmarkFIRSymValidQ15_2x15(b *testing.B)  { benchmarkFIRSymValidQ15(b, 2, 15, FIRSymValidQ15) }
+func BenchmarkFIRSymValidQ15_2x120(b *testing.B) { benchmarkFIRSymValidQ15(b, 2, 120, FIRSymValidQ15) }
+func BenchmarkFIRSymValidQ15_8(b *testing.B) {
+	benchmarkFIRSymValidQ15(b, 8, benchN-16, FIRSymValidQ15)
+}
 
-func BenchmarkFIRSymValidQ15Go_2(b *testing.B) { benchmarkFIRSymValidQ15(b, 2, firSymValidQ15Go) }
-func BenchmarkFIRSymValidQ15Go_8(b *testing.B) { benchmarkFIRSymValidQ15(b, 8, firSymValidQ15Go) }
+func BenchmarkFIRSymValidQ15Go_2(b *testing.B) {
+	benchmarkFIRSymValidQ15(b, 2, benchN-4, firSymValidQ15Go)
+}
+func BenchmarkFIRSymValidQ15Go_8(b *testing.B) {
+	benchmarkFIRSymValidQ15(b, 8, benchN-16, firSymValidQ15Go)
+}
 
 // DotProduct and ShiftRightRound run at lengths a fixed-point codec calls them with. 11
 // leaves three elements to the scalar tail of every kernel.
