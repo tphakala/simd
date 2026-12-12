@@ -42,3 +42,29 @@ func TestDetectX86_GatesVEXFeatures(t *testing.T) {
 		})
 	}
 }
+
+// TestX86Features_NetBSDMasksAVX pins the NetBSD override: with every AVX-family
+// flag reported by x/sys, netbsd gets the features clearAVX leaves, linux keeps
+// them all, and SIMD_DISABLE still applies on netbsd.
+//
+// It must not call t.Parallel(): it sets x/sys's package-level flags.
+func TestX86Features_NetBSDMasksAVX(t *testing.T) {
+	saved := cpu.X86
+	t.Cleanup(func() { cpu.X86 = saved })
+	cpu.X86.HasAVX, cpu.X86.HasAVX2, cpu.X86.HasFMA = true, true, true
+	cpu.X86.HasF16C, cpu.X86.HasAVXVNNI = true, true
+	cpu.X86.HasAVX512F, cpu.X86.HasAVX512VL = true, true
+
+	detected := detectX86()
+	if got := x86Features("linux", ""); got != detected {
+		t.Errorf("linux: features = %+v, want %+v", got, detected)
+	}
+	want := detected
+	clearAVX(&want)
+	if got := x86Features("netbsd", ""); got != want {
+		t.Errorf("netbsd: features = %+v, want %+v", got, want)
+	}
+	if got := x86Features("netbsd", "all"); got != (Features{}) {
+		t.Errorf("netbsd, SIMD_DISABLE=all: features = %+v, want none", got)
+	}
+}
