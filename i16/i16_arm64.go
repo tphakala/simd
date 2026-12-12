@@ -48,21 +48,13 @@ func deinterleave2I16(a, b, src []int16) {
 	deinterleave2Go(a, b, src)
 }
 
-// XCorr vectorizes once x is long enough that reusing each x load across four
-// lags pays for the kernel call. Below that the Go reference runs.
+// XCorr vectorizes once x is long enough for the vector width to pay for the
+// kernel call. Below that the Go path runs, which reuses each x load across four
+// lags just as the kernel does.
 //
-// This is set to minNEONDot because the dot product is the per-lag work and the
-// 4-lag amortisation should move the break-even down from there, not up. That
-// is a heuristic rather than an implication: the minNEONDot measurement put
-// both sides behind an indirect call so neither got a call-depth advantage,
-// whereas here the Go side inlines fully while the kernel cannot, so the two
-// break-evens are not directly comparable.
-//
-// Measured at the boundary (public XCorr against xcorrGo, 16 lags): at x=8 the
-// kernel is 3.5x ahead on Apple M (12.5 vs 43.8 ns) and 2.8x on Cortex-A76
-// (58.6 vs 164.3 ns), so 8 is safe and in fact conservative; the lag reuse
-// dominates well before the SIMD width does. The committed benchmarks start at
-// x=240 and do not cover this, so re-measure before moving it.
+// At x=8, the kernel's narrowest block, and 16 lags, the public XCorr is 1.7x
+// ahead of xcorrGo on Cortex-A76 (57.3 vs 94.6 ns). The committed benchmarks
+// start at x=25 and do not cover this, so re-measure before moving it.
 const minNEONXCorr = 8
 
 // The block loop is inlined here rather than shared with amd64 through a driver

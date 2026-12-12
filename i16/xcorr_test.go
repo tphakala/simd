@@ -14,8 +14,8 @@ import (
 // together: a kernel that drifted from the dot product would be caught even if
 // its own reference drifted with it.
 //
-// The lag-blocking is where the bugs live. The SIMD path evaluates 4 lags per
-// call and finishes the remainder with the dot kernel, so lag counts that are
+// The lag-blocking is where the bugs live. Every path evaluates 4 lags per
+// call and finishes the remainder with a dot product, so lag counts that are
 // not multiples of 4 exercise the seam, and each lag reads y at a different
 // offset (only one of which can be even-aligned).
 
@@ -217,6 +217,38 @@ func TestXCorr_UnalignedOperands(t *testing.T) {
 	}
 }
 
+// TestXCorrGo_MatchesPerLagOracle pins the Go 4-lag loop where the parity tests
+// above leave it open: y sized exactly, so a window one element too long panics;
+// dst with room past the computed lags, so a stray store lands on a sentinel;
+// and all-MinInt16 operands, which wrap every accumulator once len(x) > 1. XCorr
+// reaches this loop only below the SIMD cut on amd64 and arm64, hence the direct
+// call.
+func TestXCorrGo_MatchesPerLagOracle(t *testing.T) {
+	const sentinel = int32(-271828)
+	for _, xn := range []int{1, 2, 3, 4, 5, 7, 8, 17, 240} {
+		for _, lags := range []int{1, 3, 4, 5, 7, 8, 13} {
+			x, y := genI16(xn, 107), genI16(xn+lags-1, 108)
+			dst := make([]int32, lags+xcorrLagBlock)
+			for i := range dst {
+				dst[i] = sentinel
+			}
+			want := xcorrOracle(dst, x, y)
+			xcorrGo(dst, x, y)
+			equalI32(t, "xcorrGo", dst, want)
+
+			for i := range x {
+				x[i] = math.MinInt16
+			}
+			for i := range y {
+				y[i] = math.MinInt16
+			}
+			want = xcorrOracle(dst, x, y)
+			xcorrGo(dst, x, y)
+			equalI32(t, "xcorrGo all-MinInt16", dst, want)
+		}
+	}
+}
+
 // TestXCorrGo_DegenerateDirect exercises the reference and its lag count with
 // unguarded inputs, which the public API never delivers: XCorr's own guard
 // rejects them first, so xcorrLags' len(x)==0 / len(y)<len(x) branch is
@@ -257,11 +289,12 @@ func TestXCorrGo_DegenerateDirect(t *testing.T) {
 // full blocks, no remainder) while giving dst room past m, so a kernel that
 // wrote a fifth word per block would corrupt dst[8:].
 //
-// The sentinel tests above cannot catch that: each has m < xcorrLagBlock, so
-// the block loop never executes and only the scalar remainder path runs. Every
-// other test that does reach the kernel passes dst with len(dst) == m exactly,
-// which leaves no room for an over-write to land in. This is the only test
-// where a kernel dst over-write is observable.
+// The sentinel tests above cannot catch that in a SIMD kernel. Those that go
+// through XCorr have m < xcorrLagBlock, so the block loop never executes and
+// only the remainder path runs; TestXCorrGo_MatchesPerLagOracle calls the Go
+// path directly. Every other test that does reach the kernel passes dst with
+// len(dst) == m exactly, which leaves no room for an over-write to land in. This
+// is the only test where a SIMD kernel's dst over-write is observable.
 func TestXCorr_KernelHonoursDstBounds(t *testing.T) {
 	const sentinel = int32(-31337)
 	for _, xn := range []int{8, 16, 17, 32} {

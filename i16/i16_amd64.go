@@ -48,8 +48,8 @@ const (
 	minAVX2Dot = 16 // below this AVX2's fold overhead outweighs its width
 )
 
-// XCorr vectorizes once x is long enough that reusing each x load across four
-// lags pays for the kernel call, and below 8 the Go reference runs.
+// XCorr vectorizes once x is long enough for the vector width to pay for the
+// kernel call, and below 8 the Go reference runs.
 //
 // Both kernels vectorize from 8 (see xcorr4AVX2's 8-wide block), so the cut at
 // 16 is not about AVX2 needing 16 elements to vectorize. It is that AVX2's fold

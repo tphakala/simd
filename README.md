@@ -1177,13 +1177,13 @@ a Raspberry Pi 5):
 
 `DotProduct` at n=8 is dominated by dispatch and call overhead, so the win is small on AMD64 and slightly negative on the Pi 5; the kernels pull away from 64 elements up.
 
-`XCorr` at a 240-element frame, by lag count. The speedup is larger than `DotProduct`'s because the pure-Go baseline re-reads `x` once per lag, which is exactly the work the 4-lag blocking removes:
+`XCorr` at a 240-element frame, by lag count. The pure-Go path evaluates four lags per pass over `x` as the kernels do, so the speedup is the vector width's alone:
 
 | Lags | AMD64 (AVX2)                    | ARM64 (NEON, Pi 5)              |
 | ---- | ------------------------------- | ------------------------------- |
-| 4    | 17 ns vs 460 ns (**26.6x**)     | 122 ns vs 849 ns (**6.9x**)     |
-| 64   | 246 ns vs 7376 ns (**29.9x**)   | 1870 ns vs 13536 ns (**7.2x**)  |
-| 288  | 1058 ns vs 34642 ns (**32.7x**) | 8352 ns vs 60814 ns (**7.3x**)  |
+| 4    | 16 ns vs 212 ns (**13.5x**)     | 121 ns vs 415 ns (**3.4x**)     |
+| 64   | 222 ns vs 3376 ns (**15.2x**)   | 1846 ns vs 6590 ns (**3.6x**)   |
+| 288  | 962 ns vs 15135 ns (**15.7x**)  | 8246 ns vs 29606 ns (**3.6x**)  |
 
 All i16 kernels are zero-allocation and bit-exact against the pure-Go reference. The interleave kernels move whole 16-bit lanes, so the bit pattern of each sample is irrelevant to correctness; `DotProduct` is bit-exact for the opposite reason, because wrapping accumulation is associative, so lane grouping and reduction order cannot change the result even when the accumulator overflows (its tests plant `MinInt16` operands specifically to force that wrap).
 
@@ -1214,7 +1214,9 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
   Variance/StdDev rows were re-measured with #214 under a stricter protocol:
   medians of 9 rounds, one process per point with the order alternated each round,
   pinned to one P-core, and speedups computed from the rounded nanoseconds shown,
-  so for those four rows the division can be checked by hand.
+  so for those four rows the division can be checked by hand. The i16 `XCorr`
+  rows were re-measured under each host's default governor, the AMD64 column with
+  `SIMD_DISABLE=avxvnni` so that it shows the AVX2 tier.
 
 ## Known Limitations
 

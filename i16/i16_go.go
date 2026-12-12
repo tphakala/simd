@@ -38,18 +38,16 @@ func dotGo(a, b []int16) int32 {
 	return s
 }
 
-// xcorrLagBlock is the number of lags the SIMD kernels evaluate per call. Four
+// xcorrLagBlock is the number of lags the xcorr4 kernels evaluate per call. Four
 // is the libopus xcorr_kernel shape: it is the point where each x load is
 // amortised across enough accumulators to hide the multiply-accumulate latency,
 // while still fitting the lag accumulators in registers.
 //
-// This is NOT a tunable. All three kernels hardcode four lags: their
-// accumulator count, their y load offsets (+0/+2/+4/+6 bytes), their
-// len(y)-3 clamp, and their four dst stores. Changing this constant compiles
-// cleanly and then breaks at runtime, in both directions: raising it leaves
-// the extra dst words unwritten, and lowering it makes the assembly store past
-// the end of the dst slice the dispatcher hands it, which is an out-of-bounds
-// write. Moving it means rewriting xcorr4NEON, xcorr4SSE2 and xcorr4AVX2.
+// This is NOT a tunable. Every xcorr4 kernel, the Go one included, hardcodes
+// four accumulators, y offsets and dst stores. Changing this constant compiles
+// cleanly and then breaks at runtime: raising it leaves dst words unwritten, and
+// lowering it makes the assembly write past the dst slice it is handed. Moving
+// it means rewriting every xcorr4 kernel.
 const xcorrLagBlock = 4
 
 // xcorrLags returns the number of lags whose full window fits in y, which is
@@ -62,14 +60,40 @@ func xcorrLags(dst []int32, x, y []int16) int {
 	return min(len(dst), len(y)-len(x)+1)
 }
 
-// xcorrGo is the pure-Go reference: one wrapping int32 dot product per lag. It
-// is the bit-exact source of truth the SIMD XCorr kernels are validated
-// against, and it is defined in terms of dotGo so the two primitives cannot
-// drift apart.
+// xcorrGo is the pure-Go XCorr: the live path on architectures without a kernel
+// and below the SIMD thresholds, and the reference the SIMD kernels are
+// validated against. It evaluates four lags per pass over x, as they do, and
+// finishes the remainder with dotGo.
 func xcorrGo(dst []int32, x, y []int16) {
-	for k := range xcorrLags(dst, x, y) {
+	m := xcorrLags(dst, x, y)
+	k := 0
+	for ; k+xcorrLagBlock <= m; k += xcorrLagBlock {
+		xcorr4Go(dst[k:k+xcorrLagBlock], x, xcorrWindow(x, y, k))
+	}
+	for ; k < m; k++ {
 		dst[k] = dotGo(x, y[k:])
 	}
+}
+
+// xcorr4Go writes the dot products of x against y[0:], y[1:], y[2:] and y[3:] to
+// dst[0:4]. y must hold len(x)+3 elements, the window xcorrWindow returns.
+//
+// The loop is deliberately not unrolled. Unrolling by four to avoid the y0..y2
+// shift, as libopus does, measured slower on the 32-bit targets this path
+// matters most on: 25% on a Cortex-A53 and 17% on 386 (240 samples, 64 lags).
+func xcorr4Go(dst []int32, x, y []int16) {
+	var s0, s1, s2, s3 int32
+	y0, y1, y2 := int32(y[0]), int32(y[1]), int32(y[2])
+	next := y[3 : 3+len(x)] // same length as x, so next[j] needs no bounds check
+	for j, v := range x {
+		xj, y3 := int32(v), int32(next[j])
+		s0 += xj * y0
+		s1 += xj * y1
+		s2 += xj * y2
+		s3 += xj * y3
+		y0, y1, y2 = y1, y2, y3
+	}
+	dst[0], dst[1], dst[2], dst[3] = s0, s1, s2, s3
 }
 
 // Q15 fixed-point rounding constants: the Q15 product of a and b is
