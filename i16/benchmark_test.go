@@ -1,6 +1,10 @@
 package i16
 
-import "testing"
+import (
+	"math"
+	"math/rand"
+	"testing"
+)
 
 // Benchmarks pair the dispatched (SIMD) path with the pure-Go baseline so the
 // speedup is visible directly. SetBytes counts every byte moved: a and b (n
@@ -226,15 +230,21 @@ func BenchmarkAbsGo_25(b *testing.B)   { benchmarkAbs(b, 25, absGo) }
 func BenchmarkAbsGo_1000(b *testing.B) { benchmarkAbs(b, 1000, absGo) }
 func BenchmarkAbsGo_1003(b *testing.B) { benchmarkAbs(b, 1003, absGo) }
 
+// benchmarkMaxAbs slides its window over two tones plus noise. MaxAbs's pure-Go
+// loops branch on the data: on a ramp every branch is predictable, and one fixed
+// window is a pattern the branch predictor learns.
 func benchmarkMaxAbs(b *testing.B, n int, fn func(a []int16) int) {
 	b.Helper()
-	a := make([]int16, n)
-	for i := range a {
-		a[i] = int16(i*7 - 3000)
+	const starts = 1024
+	rng := rand.New(rand.NewSource(1))
+	sig := make([]int16, n+starts)
+	for i := range sig {
+		t := float64(i)
+		sig[i] = int16(16000*math.Sin(t*0.058) + 8000*math.Sin(t*0.31) + 8000*(rng.Float64()-0.5))
 	}
 	b.SetBytes(int64(n) * 2)
-	for b.Loop() {
-		_ = fn(a)
+	for off := 0; b.Loop(); off = (off + 13) % starts {
+		_ = fn(sig[off : off+n])
 	}
 }
 

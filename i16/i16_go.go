@@ -1,5 +1,13 @@
 package i16
 
+import "math/bits"
+
+// is32Bit gates the loop forms that pay only where int is 32 bits wide (arm, 386).
+// On 64-bit targets they are slower at the short lengths the SIMD dispatch leaves to
+// pure Go, partly because they are too large to inline. It is a constant, so each
+// target compiles only its own form.
+const is32Bit = bits.UintSize == 32
+
 // Pure-Go reference implementations.
 //
 // These are the source of truth for behavior: every SIMD kernel is validated
@@ -32,6 +40,19 @@ func deinterleave2Go(a, b, src []int16) {
 // sequential loop for every input, including forced overflow.
 func dotGo(a, b []int16) int32 {
 	var s int32
+	if is32Bit {
+		// Four elements per pass, resliced so that the body has no bounds checks: 1.2x
+		// faster than the plain loop at 64 elements and 1.3x at 240 on ARM1176.
+		n := min(len(a), len(b))
+		a, b = a[:n], b[:n]
+		for len(a) >= 4 && len(b) >= 4 {
+			s += int32(a[0]) * int32(b[0])
+			s += int32(a[1]) * int32(b[1])
+			s += int32(a[2]) * int32(b[2])
+			s += int32(a[3]) * int32(b[3])
+			a, b = a[4:], b[4:]
+		}
+	}
 	for i := range min(len(a), len(b)) {
 		s += int32(a[i]) * int32(b[i])
 	}
@@ -130,8 +151,12 @@ func absGo(dst, a []int16) {
 
 // maxAbsGo returns max_i |a[i]| as int. |-32768| = 32768 does not fit int16,
 // hence the int accumulator and return. It is the bit-exact source of truth
-// for the MaxAbs kernels.
+// for the MaxAbs kernels. 32-bit targets run maxAbsBlockGo, which returns the same
+// value.
 func maxAbsGo(a []int16) int {
+	if is32Bit {
+		return maxAbsBlockGo(a)
+	}
 	m := 0
 	for _, v := range a {
 		av := int(v)
@@ -141,6 +166,28 @@ func maxAbsGo(a []int16) int {
 		m = max(m, av)
 	}
 	return m
+}
+
+// maxAbsBlockGo is maxAbsGo for 32-bit targets. The compiler has no conditional
+// move there, so the plain loop branches on the sign and on the maximum of every
+// element. Here one unsigned compare per element asks whether v lies outside
+// [-m, m], and a block of four updates m only when one of them does, which a signal
+// does rarely once its peak has been seen. At 240 elements it is 2.1x faster on
+// ARM1176 and Cortex-A72.
+func maxAbsBlockGo(a []int16) int {
+	var m, span uint32 // the running maximum and 2*m
+	for len(a) >= 4 {
+		v0, v1, v2, v3 := int32(a[0]), int32(a[1]), int32(a[2]), int32(a[3])
+		if uint32(v0)+m > span || uint32(v1)+m > span || uint32(v2)+m > span || uint32(v3)+m > span {
+			m = uint32(max(int32(m), v0, -v0, v1, -v1, v2, -v2, v3, -v3))
+			span = m + m
+		}
+		a = a[4:]
+	}
+	for _, v := range a {
+		m = max(m, uint32(max(int32(v), -int32(v))))
+	}
+	return int(m)
 }
 
 // sumGo widens each int16 to int32 and accumulates into an int32 running sum

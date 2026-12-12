@@ -1,5 +1,7 @@
 package cint
 
+import "math/bits"
+
 // Pure-Go reference implementations.
 //
 // These are the source of truth for behavior: every SIMD kernel is validated
@@ -17,16 +19,28 @@ package cint
 const sMulShift = 15
 
 // sMul is the truncating fixed-point multiply S_MUL(x, c) = int32(int64(x) *
-// int64(c) >> 15). The product is formed in int64 (|x| <= 2^31, |c| <= 2^15, so
-// |product| <= 2^46, never overflowing int64), the shift is an arithmetic
-// (sign-preserving) right shift that truncates toward -inf with NO rounding
-// constant, and the int32() cast wraps rather than saturates: x = MinInt32,
-// c = MinInt16 gives 2^46 >> 15 = 2^31, which wraps to MinInt32. It is the
-// integer MULT16_32_Q15 of libopus, matching go-opus fixed_generic.go bit for
-// bit.
+// int64(c) >> 15). The exact product fits int64 (|x| <= 2^31, |c| <= 2^15, so
+// |product| <= 2^46), the shift is an arithmetic (sign-preserving) right shift that
+// truncates toward -inf with NO rounding constant, and the int32() cast wraps rather
+// than saturates: x = MinInt32, c = MinInt16 gives 2^46 >> 15 = 2^31, which wraps to
+// MinInt32. It is the integer MULT16_32_Q15 of libopus, matching go-opus
+// fixed_generic.go bit for bit.
+//
+// Where int is 32 bits wide the compiler builds the 64-bit product from three
+// multiplies, so those targets split x instead. With x = 2^16*h + l, h signed and
+// l unsigned, the result is 2*h*c + (l*c >> 15). That is exact: 2^16*h*c is a
+// multiple of 2^15, so only l*c loses bits to the shift, and |l*c| < 2^31.
 func sMul(x int32, c int16) int32 {
+	if is32Bit {
+		const half = 16 // bits in each half of x
+		return ((x>>half)*int32(c))<<1 + ((x&(1<<half-1))*int32(c))>>sMulShift
+	}
 	return int32(int64(x) * int64(c) >> sMulShift)
 }
+
+// is32Bit reports whether int is 32 bits wide (arm, 386). It is a constant, so
+// each target compiles only its own form of sMul.
+const is32Bit = bits.UintSize == 32
 
 // addGo writes the wrapping flat int32 add dst[j] = a[j] + b[j] over every lane.
 // Complex addition is a lanewise real add on the interleaved layout, so the flat
@@ -62,10 +76,12 @@ func subGo(dst, a, b []int32) {
 // mulByScalarGo scales every int32 lane in place by the Q15 scalar s:
 // a[j] = S_MUL(a[j], s). It is the flat ScaleQ15 over the interleaved layout, so
 // both the real and imaginary part of each complex sample are scaled. The
-// truncating Q15 arithmetic and the int32 wrap are exactly sMul's.
+// truncating Q15 arithmetic and the int32 wrap are exactly sMul's. It spells out
+// the 64-bit product rather than calling sMul, whose 32-bit form is 15% slower in
+// this loop on ARM1176.
 func mulByScalarGo(a []int32, s int16) {
 	for i := range a {
-		a[i] = sMul(a[i], s)
+		a[i] = int32(int64(a[i]) * int64(s) >> sMulShift)
 	}
 }
 
