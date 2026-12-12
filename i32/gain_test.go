@@ -124,7 +124,7 @@ func TestGainQ31_Identity(t *testing.T) {
 
 // TestGainQ31_ValueMatrix crosses the load-bearing samples with the gain and shift
 // matrices and plants each sample in every lane position across n=11 (one 8-wide
-// AVX2 block + 3 tail; two 4-wide NEON blocks + 3 tail), so a lane error, an index
+// block + 3 tail on AVX2 and NEON), so a lane error, an index
 // error and a value the even/odd VPMULDQ recombine mishandles are all caught. The
 // samples include the SHL32 sign-flip cases (0x40000001<<1, 0x60000000<<2) and the
 // MULT32_32_Q31 wrap edges.

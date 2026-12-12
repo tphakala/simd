@@ -101,10 +101,10 @@ func negWhereNegI32(dst, mag []int32, sign []float32) {
 //go:noescape
 func negWhereNegNEON(dst, mag []int32, sign []float32)
 
-// minNEONScaleQ31 and minNEONScaleQ15 are one 4-wide (.4S) block each,
-// independent literals like the tier-3 thresholds above. Both kernels are correct
-// at any length (each falls through to a scalar tail), so these are performance
-// cuts only, never a safety requirement.
+// minNEONScaleQ31 and minNEONScaleQ15 are one 4-wide (.4S) block each, the smallest
+// of kernels whose main loop has 8 lanes, and independent literals like the tier-3
+// thresholds above. Both kernels are correct at any length (each falls through to a
+// scalar tail), so these are performance cuts only, never a safety requirement.
 const (
 	minNEONScaleQ31 = 4
 	minNEONScaleQ15 = 4
@@ -137,10 +137,11 @@ func scaleQ15NEON(dst, a []int32, k int16)
 // scalar tail), so this is a performance cut only, never a safety requirement.
 //
 // This stays at one block: MEASURED on a Raspberry Pi 5, the NEON GainQ31 kernel
-// scales cleanly with n and already beats gainQ31Go from the smallest sizes (n=8:
-// ~15.8 vs 16.4 ns; n=16: ~20.4 vs 29.3), with no fixed per-call cost. NEON never had
-// the AVX-SSE transition assist that once pushed the amd64 gain crossover out to 160
-// (removed in #268), so one block has always been the right threshold here. See #251.
+// scales cleanly with n and already beats gainQ31Go from the smallest sizes (n=4:
+// ~8.7 vs 9.4 ns; n=8: ~9.9 vs 15.1; n=16: ~11.7 vs 27.1), with no large fixed per-call
+// cost. NEON never had the AVX-SSE transition assist that once pushed the amd64 gain
+// crossover out to 160 (removed in #268), so one block has always been the right
+// threshold here. See #251.
 const minNEONGainQ31 = 4
 
 func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int) {
@@ -241,11 +242,10 @@ func sumSqShiftedQ31I32(a []int32, shift int) int32 {
 //go:noescape
 func sumSqShiftedQ31NEON(a []int32, shift int) int32
 
-// minNEONFIR is one 4-wide (.4S) output block: FIRValidQ15's NEON kernel
-// vectorizes over 4 outputs per iteration with a scalar-output tail, so it gates
-// on NEON and at least one full 4-output block; shorter outputs use the pure-Go
-// reference. The kernel is correct at any output length via the scalar-output
-// tail, so this is a performance cut only, never a safety requirement. len(dst)
+// minNEONFIR is one 4-wide (.4S) output block, the smallest of FIRValidQ15's NEON
+// kernel: it takes 8 outputs per pass, then 4, with a scalar-output tail. Shorter
+// outputs use the pure-Go reference. The kernel is correct at any output length via
+// that tail, so this is a performance cut only, never a safety requirement. len(dst)
 // here is already the clamped output count n from the public FIRValidQ15.
 const minNEONFIR = 4
 
@@ -257,14 +257,16 @@ func firValidQ15I32(dst, x []int32, taps []int16) {
 	firValidQ15Go(dst, x, taps)
 }
 
+// firValidQ15NEON needs at least one tap. A tap of -32768 sends the whole call to the
+// scalar-output tail.
+//
 //go:noescape
 func firValidQ15NEON(dst, x []int32, taps []int16)
 
-// minNEONSymFIR is one 4-wide (.4S) output block: FIRSymValidQ15's NEON kernel
-// vectorizes over 4 outputs per iteration with a scalar-output tail, so it gates
-// on NEON and at least one full 4-output block; shorter outputs use the pure-Go
-// reference. The kernel is correct at any output length via the scalar-output
-// tail, so this is a performance cut only, never a safety requirement. len(dst)
+// minNEONSymFIR is one 4-wide (.4S) output block, the smallest of FIRSymValidQ15's NEON
+// kernel: it takes 8 outputs per pass, then 4, with a scalar-output tail. Shorter
+// outputs use the pure-Go reference. The kernel is correct at any output length via
+// that tail, so this is a performance cut only, never a safety requirement. len(dst)
 // here is already the clamped output count n from the public FIRSymValidQ15.
 const minNEONSymFIR = 4
 
@@ -276,6 +278,9 @@ func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {
 	firSymValidQ15Go(dst, x, center, pairs)
 }
 
+// firSymValidQ15NEON takes zero pairs as well. A center or a pair of -32768 sends the whole
+// call to the scalar-output tail.
+//
 //go:noescape
 func firSymValidQ15NEON(dst, x []int32, center int16, pairs []int16)
 

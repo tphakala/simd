@@ -3,6 +3,7 @@ package i32
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -88,36 +89,39 @@ func TestFIRValidQ15OracleSelfCheck(t *testing.T) {
 // the reference alone. The tap counts include 5 (the combFilterConst driver), and
 // the x lengths span the vector-output loop plus a scalar-output tail on both
 // arches as well as short outputs that route to the Go path. MinInt32/MaxInt32
-// ride the ends of x and MinInt16/MaxInt16 the ends of taps so the extremes are
-// always in play.
+// ride the ends of x and the lowest and highest tap the ends of taps so the extremes
+// are always in play. The lowest is -MaxInt16 first, as a tap of MinInt16 runs in the
+// scalar-output tail on arm64.
 func TestFIRValidQ15(t *testing.T) {
 	tapCounts := []int{1, 2, 3, 5, 8, 16}
 	xLens := []int{1, 2, 3, 4, 5, 8, 9, 11, 16, 17, 20, 24, 31, 32, 33, 40, 64, 65, 100, 128}
-	for _, kl := range tapCounts {
-		taps := genI16(kl, uint32(kl)*101+7)
-		taps[0] = math.MinInt16
-		taps[kl-1] = math.MaxInt16
-		for _, xl := range xLens {
-			x := genI32(xl, uint32(xl)*13+uint32(kl))
-			x[0] = math.MinInt32
-			x[xl-1] = math.MaxInt32
+	for _, lowest := range []int16{-math.MaxInt16, math.MinInt16} {
+		for _, kl := range tapCounts {
+			taps := genI16(kl, uint32(kl)*101+7)
+			taps[0] = lowest
+			taps[kl-1] = math.MaxInt16
+			for _, xl := range xLens {
+				x := genI32(xl, uint32(xl)*13+uint32(kl))
+				x[0] = math.MinInt32
+				x[xl-1] = math.MaxInt32
 
-			outLen := 0
-			if xl >= kl {
-				outLen = xl - kl + 1
-			}
-			dst := make([]int32, outLen)
-			ref := make([]int32, outLen)
-			orc := make([]int32, outLen)
-			FIRValidQ15(dst, x, taps)
-			firValidQ15Go(ref, x, taps)
-			firValidQ15Oracle(orc, x, taps)
-			for i := range dst {
-				if dst[i] != ref[i] {
-					t.Fatalf("FIRValidQ15 kl=%d xl=%d: dst[%d] = %d, want %d (reference)", kl, xl, i, dst[i], ref[i])
+				outLen := 0
+				if xl >= kl {
+					outLen = xl - kl + 1
 				}
-				if dst[i] != orc[i] {
-					t.Fatalf("FIRValidQ15 kl=%d xl=%d: dst[%d] = %d, want %d (oracle)", kl, xl, i, dst[i], orc[i])
+				dst := make([]int32, outLen)
+				ref := make([]int32, outLen)
+				orc := make([]int32, outLen)
+				FIRValidQ15(dst, x, taps)
+				firValidQ15Go(ref, x, taps)
+				firValidQ15Oracle(orc, x, taps)
+				for i := range dst {
+					if dst[i] != ref[i] {
+						t.Fatalf("FIRValidQ15 kl=%d xl=%d lowest=%d: dst[%d] = %d, want %d (reference)", kl, xl, lowest, i, dst[i], ref[i])
+					}
+					if dst[i] != orc[i] {
+						t.Fatalf("FIRValidQ15 kl=%d xl=%d lowest=%d: dst[%d] = %d, want %d (oracle)", kl, xl, lowest, i, dst[i], orc[i])
+					}
 				}
 			}
 		}
@@ -158,7 +162,8 @@ func TestFIRValidQ15_PerProductTruncation(t *testing.T) {
 // MinInt16 over samples of MinInt32 give a product of 2^46, whose Q15 truncation
 // is 2^31, which wraps to MinInt32 per product; a saturating build would clamp to
 // MaxInt32. A single such tap is used so the output is exactly the wrapped
-// product. The length forces the vector body and the tail on both arches.
+// product. The length forces the vector body and the tail on amd64; arm64 runs the
+// scalar-output tail alone for this tap.
 func TestFIRValidQ15_Wrap(t *testing.T) {
 	taps := []int16{math.MinInt16}
 	const xl = 20
@@ -259,7 +264,7 @@ func TestFIRValidQ15_Clamp(t *testing.T) {
 
 // TestFIRValidQ15_TailUntouched plants sentinels past the output count and
 // confirms the scalar-output tail stops exactly at n. outLen = 26 leaves a
-// 2-output tail on both the 8-wide (AVX2) and 4-wide (NEON) bodies.
+// 2-output tail after the 8-wide bodies of AVX2 and NEON.
 func TestFIRValidQ15_TailUntouched(t *testing.T) {
 	x := genI32(30, 61)
 	taps := genI16(5, 62)
@@ -443,38 +448,42 @@ func TestFIRSymValidQ15OracleSelfCheck(t *testing.T) {
 // the reference alone. K=2 is the combFilterConst driver (a 5-tap symmetric
 // window). The x lengths span the vector-output loop plus a scalar-output tail on
 // both arches as well as short outputs that route to the Go path. MinInt32/
-// MaxInt32 ride the ends of x and MinInt16/MaxInt16 the center and pair extremes.
+// MaxInt32 ride the ends of x and the lowest and highest coefficient the center and pair
+// extremes. The lowest is -MaxInt16 first, as a coefficient of MinInt16 runs in the
+// scalar-output tail on arm64.
 func TestFIRSymValidQ15(t *testing.T) {
 	pairCounts := []int{0, 1, 2, 3, 5, 8}
 	xLens := []int{1, 2, 3, 4, 5, 8, 9, 11, 16, 17, 20, 24, 31, 32, 33, 40, 64, 65, 100, 128}
-	for _, k := range pairCounts {
-		center := int16(math.MinInt16)
-		pairs := genI16(k, uint32(k)*211+13)
-		if k > 0 {
-			pairs[0] = math.MaxInt16
-			pairs[k-1] = math.MinInt16
-		}
-		for _, xl := range xLens {
-			x := genI32(xl, uint32(xl)*29+uint32(k))
-			x[0] = math.MinInt32
-			x[xl-1] = math.MaxInt32
-
-			outLen := 0
-			if xl >= 2*k+1 {
-				outLen = xl - 2*k
+	for _, lowest := range []int16{-math.MaxInt16, math.MinInt16} {
+		for _, k := range pairCounts {
+			center := lowest
+			pairs := genI16(k, uint32(k)*211+13)
+			if k > 0 {
+				pairs[0] = math.MaxInt16
+				pairs[k-1] = lowest
 			}
-			dst := make([]int32, outLen)
-			ref := make([]int32, outLen)
-			orc := make([]int32, outLen)
-			FIRSymValidQ15(dst, x, center, pairs)
-			firSymValidQ15Go(ref, x, center, pairs)
-			firSymValidQ15Oracle(orc, x, center, pairs)
-			for i := range dst {
-				if dst[i] != ref[i] {
-					t.Fatalf("FIRSymValidQ15 k=%d xl=%d: dst[%d] = %d, want %d (reference)", k, xl, i, dst[i], ref[i])
+			for _, xl := range xLens {
+				x := genI32(xl, uint32(xl)*29+uint32(k))
+				x[0] = math.MinInt32
+				x[xl-1] = math.MaxInt32
+
+				outLen := 0
+				if xl >= 2*k+1 {
+					outLen = xl - 2*k
 				}
-				if dst[i] != orc[i] {
-					t.Fatalf("FIRSymValidQ15 k=%d xl=%d: dst[%d] = %d, want %d (oracle)", k, xl, i, dst[i], orc[i])
+				dst := make([]int32, outLen)
+				ref := make([]int32, outLen)
+				orc := make([]int32, outLen)
+				FIRSymValidQ15(dst, x, center, pairs)
+				firSymValidQ15Go(ref, x, center, pairs)
+				firSymValidQ15Oracle(orc, x, center, pairs)
+				for i := range dst {
+					if dst[i] != ref[i] {
+						t.Fatalf("FIRSymValidQ15 k=%d xl=%d lowest=%d: dst[%d] = %d, want %d (reference)", k, xl, lowest, i, dst[i], ref[i])
+					}
+					if dst[i] != orc[i] {
+						t.Fatalf("FIRSymValidQ15 k=%d xl=%d lowest=%d: dst[%d] = %d, want %d (oracle)", k, xl, lowest, i, dst[i], orc[i])
+					}
 				}
 			}
 		}
@@ -516,30 +525,30 @@ func TestFIRSymValidQ15_SingleTruncationPerPair(t *testing.T) {
 // Two mirror samples of MaxInt32 fold to -2 in int32 (0x7FFFFFFF+0x7FFFFFFF wraps),
 // not to a saturated 2^32-2, so a pair coeff of MinInt16 over them gives
 // int32(int64(-32768)*int64(-2) >> 15) = 2; a build that widened the addends
-// before summing, or that saturated, would diverge. The length forces the vector
-// body and the tail on both arches.
+// before summing, or that saturated, would diverge. Two samples of 1<<30 fold to
+// MinInt32, whose product with MinInt16 wraps as well. The length forces the vector
+// body and the tail on amd64; arm64 runs the scalar-output tail alone for this pair.
 func TestFIRSymValidQ15_Wrap(t *testing.T) {
 	center := int16(0)
 	pairs := []int16{math.MinInt16}
 	const xl = 22
-	x := make([]int32, xl)
-	for i := range x {
-		x[i] = math.MaxInt32
-	}
-	outLen := xl - 2 // 20
-	dst := make([]int32, outLen)
-	orc := make([]int32, outLen)
-	FIRSymValidQ15(dst, x, center, pairs)
-	firSymValidQ15Oracle(orc, x, center, pairs)
-	// fold = int32(MaxInt32+MaxInt32) = -2; product = -32768 * -2 = 65536;
-	// 65536 >> 15 = 2.
-	const want = int32(2)
-	for i := range dst {
-		if dst[i] != want {
-			t.Fatalf("FIRSymValidQ15 wrap: dst[%d] = %d, want %d (int32 fold before truncate)", i, dst[i], want)
-		}
-		if orc[i] != want {
-			t.Fatalf("oracle wrap: orc[%d] = %d, want %d", i, orc[i], want)
+	for _, c := range []struct{ sample, want int32 }{
+		{math.MaxInt32, 2},       // folds to -2; -32768 * -2 >> 15 = 2
+		{1 << 30, math.MinInt32}, // folds to MinInt32; 2^46 >> 15 = 2^31 wraps
+	} {
+		x := slices.Repeat([]int32{c.sample}, xl)
+		outLen := xl - 2 // 20
+		dst := make([]int32, outLen)
+		orc := make([]int32, outLen)
+		FIRSymValidQ15(dst, x, center, pairs)
+		firSymValidQ15Oracle(orc, x, center, pairs)
+		for i := range dst {
+			if dst[i] != c.want {
+				t.Fatalf("FIRSymValidQ15 wrap of %d: dst[%d] = %d, want %d (int32 fold before truncate)", c.sample, i, dst[i], c.want)
+			}
+			if orc[i] != c.want {
+				t.Fatalf("oracle wrap of %d: orc[%d] = %d, want %d", c.sample, i, orc[i], c.want)
+			}
 		}
 	}
 }
@@ -639,7 +648,7 @@ func TestFIRSymValidQ15_Clamp(t *testing.T) {
 
 // TestFIRSymValidQ15_TailUntouched plants sentinels past the output count and
 // confirms the scalar-output tail stops exactly at n. outLen = 26 leaves a
-// 2-output tail on both the 8-wide (AVX2) and 4-wide (NEON) bodies.
+// 2-output tail after the 8-wide bodies of AVX2 and NEON.
 func TestFIRSymValidQ15_TailUntouched(t *testing.T) {
 	x := genI32(30, 61)
 	center := int16(0x0777)

@@ -18,7 +18,7 @@ import (
 
 // kernelEvenLengthsNEON drives the kernels at whole-pair lengths spanning zero,
 // sub-block, single-block, block+tail and multi-block sizes on the 4-complex
-// (8 int32) Mul blocks and the 4-int32 Add/Sub/MulByScalar blocks.
+// (8 int32) Mul blocks, the 4-int32 Add/Sub blocks and the 8 and 4 of MulByScalar.
 var kernelEvenLengthsNEON = []int{2, 4, 6, 8, 10, 12, 14, 16, 18, 22, 24, 30, 32, 34, 64, 66, 128, 130}
 
 func TestMulNEON_ParityWithGo(t *testing.T) {

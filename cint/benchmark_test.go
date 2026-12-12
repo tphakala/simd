@@ -35,6 +35,24 @@ func BenchmarkMulGo(b *testing.B) {
 	}
 }
 
+// BenchmarkMulShort runs Mul on one, two and eight blocks of the arm64 kernel.
+func BenchmarkMulShort(b *testing.B) {
+	dst, a, tw := benchData()
+	for _, n := range []int{8, 16, 64} {
+		name := fmt.Sprintf("n%d", n)
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				Mul(dst[:n], a, tw)
+			}
+		})
+		b.Run(name+"/Go", func(b *testing.B) {
+			for b.Loop() {
+				mulGo(dst[:n], a, tw)
+			}
+		})
+	}
+}
+
 func BenchmarkMulConj(b *testing.B) {
 	dst, a, tw := benchData()
 	b.SetBytes(benchN * (4 + 4 + 2))

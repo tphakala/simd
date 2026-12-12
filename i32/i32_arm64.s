@@ -412,58 +412,63 @@ negwhereneg_neon_scalar:
 negwhereneg_neon_done:
     RET
 
-// Fixed-point scale-by-scalar kernels (NEON / ASIMD).
+// Fixed-point multiply kernels (NEON / ASIMD): the two scales, the gain and, further down,
+// the two Q15 FIRs. In the first three dst may alias a exactly, as each block and each
+// scalar lane reads a before it stores dst.
 //
-// Both scale kernels widen with SMULL/SMULL2, multiplying the int32 lanes by the
-// broadcast coefficient into int64 products (Q=0 takes lanes 0,1; Q=1 the SMULL2
-// form takes lanes 2,3). They differ only in the fused narrow's shift immediate:
-//   - scaleQ31NEON uses SHRN/SHRN2 #31, scaleQ15NEON uses SHRN/SHRN2 #15. Each
-//     shifts every int64 product right by its Q amount and narrows the low 32 bits
-//     in one instruction. A logical (SHRN) and an arithmetic (SSHR) shift by s
-//     differ only in the shifted product's bits at and above 64-s (33 for #31, 49
-//     for #15), which the 2D->2S narrow discards, so the fused form is bit-identical
-//     to SSHR .2D #s + XTN/XTN2 for every product, negative ones included
-//     (truncation = the int32() wrap, so at #31 a=k=MinInt32's 2^62 >> 31 = 2^31
-//     lands as MinInt32).
-// k is broadcast with DUP from a W register: MOVW sign-extends the int32 for Q31,
-// MOVH the int16 for Q15, and both leave int64(k) in the register for the scalar
-// tail (MUL then ASR then a MOVW store that keeps the low 32 bits). dst may alias a
-// exactly: each block/lane reads a before it stores dst. SMULL/SMULL2/SHRN/SHRN2/
-// DUP have no Go assembler mnemonic and are hand-encoded WORD
-// directives with the decoded form in the trailing comment (cross-checked against
-// arm64asm by TestArm64WordEncodings). Frame is two slice headers plus the scalar
-// k: dst+0, a+24, k+48.
+// SQDMULH(x, k) is x*k >> 31 in one instruction: the high half of the doubled 64-bit
+// product, truncated. That is MULT32_32_Q31, and with k = c<<16 it is MULT16_32_Q15,
+// x*c >> 15. It saturates for x = k = MinInt32 alone, where the contract is to wrap, so a
+// call that has a coefficient of MinInt32 (-32768 in Q15) runs in the scalar loop. That loop
+// multiplies in 64 bits and keeps the low 32.
+//
+// SQDMULH and SSHL have no mnemonic in the assembler of Go 1.26. They are WORDs with the
+// decoded form in the trailing comment (cross-checked against arm64asm by
+// TestArm64WordEncodings).
+
+// SCALEVEC sets dst[i] = SQDMULH(a[i], V1) for the whole blocks of scaleQ31NEON and
+// scaleQ15NEON, 8 int32 per pass and then 4, and leaves the rest of the count in R3. The
+// pointers move by ADD and not by post-increment: a Cortex-A72 mispredicts the branch of a
+// shorter loop in every call that makes two passes.
+#define SCALEVEC \
+    SUBS $8, R3                  \
+    BLT  block4                  \
+loop8: \
+    VLD1 (R1), [V2.S4, V3.S4]    \
+    ADD  $32, R1                 \
+    WORD $0x4EA1B442             \ // SQDMULH V2.4S, V2.4S, V1.4S
+    WORD $0x4EA1B463             \ // SQDMULH V3.4S, V3.4S, V1.4S
+    VST1 [V2.S4, V3.S4], (R0)    \
+    ADD  $32, R0                 \
+    SUBS $8, R3                  \
+    BGE  loop8                   \
+block4: \
+    TBZ  $2, R3, rest            \ // R3 = n % 8 - 8: its low three bits are n % 8
+    VLD1.P 16(R1), [V2.S4]       \
+    WORD $0x4EA1B442             \ // SQDMULH V2.4S, V2.4S, V1.4S
+    VST1.P [V2.S4], 16(R0)       \
+rest: \
+    AND  $3, R3
 
 // func scaleQ31NEON(dst, a []int32, k int32)
 TEXT ·scaleQ31NEON(SB), NOSPLIT, $0-52
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
     MOVD a_base+24(FP), R1
-    MOVW k+48(FP), R2          // R2 = int64(k), sign-extended int32 (also tail k)
-    WORD $0x4E040C41           // DUP V1.4S, W2   (k in all 4 int32 lanes)
+    MOVW k+48(FP), R2                // int64(k), also for the scalar loop
+    CMPW $1, R2                      // k - 1 overflows for MinInt32 alone
+    BVS  scaleq31_neon_tail
+    VDUP R2, V1.S4
+    SCALEVEC
 
-    LSR  $2, R3, R4            // R4 = n / 4
-    CBZ  R4, scaleq31_neon_remainder
-
-scaleq31_neon_loop4:
-    VLD1.P 16(R1), [V0.S4]     // a[i..i+3]
-    WORD $0x0EA1C002           // SMULL V2.2D, V0.2S, V1.2S   (lanes 0,1 -> 2 int64)
-    WORD $0x4EA1C003           // SMULL2 V3.2D, V0.4S, V1.4S  (lanes 2,3 -> 2 int64)
-    WORD $0x0F218444           // SHRN V4.2S, V2.2D, #31   (results 0,1: >>31 then low 32)
-    WORD $0x4F218464           // SHRN2 V4.4S, V3.2D, #31  (results 2,3)
-    VST1.P [V4.S4], 16(R0)
-    SUB  $1, R4
-    CBNZ R4, scaleq31_neon_loop4
-
-scaleq31_neon_remainder:
-    AND  $3, R3
+scaleq31_neon_tail:
     CBZ  R3, scaleq31_neon_done
 
 scaleq31_neon_scalar:
-    MOVW.P 4(R1), R5           // a[i], sign-extended to 64-bit
-    MUL  R2, R5, R5            // a[i] * k (64-bit, |p| <= 2^62)
-    ASR  $31, R5, R5           // arithmetic shift right 31
-    MOVW.P R5, 4(R0)           // low 32 bits: wraps like int32()
+    MOVW.P 4(R1), R5                 // a[i], sign-extended to 64-bit
+    MUL  R2, R5, R5                  // k * a[i] (64-bit, |p| <= 2^62)
+    ASR  $31, R5, R5
+    MOVW.P R5, 4(R0)                 // low 32 bits: wraps like int32()
     SUB  $1, R3
     CBNZ R3, scaleq31_neon_scalar
 
@@ -471,40 +476,25 @@ scaleq31_neon_done:
     RET
 
 // func scaleQ15NEON(dst, a []int32, k int16)
-// Same SMULL/SMULL2 widen as scaleQ31NEON, with the same fused SHRN/SHRN2
-// shift-and-narrow at shift #15 instead of #31 (bit-identical to the two-step
-// SSHR .2D #15 + XTN/XTN2 form; see the header block above). k is a signed
-// int16, sign-extended by MOVH to int64(k); |k * a[i]| <= 2^46, well inside the
-// int64 product.
 TEXT ·scaleQ15NEON(SB), NOSPLIT, $0-50
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
     MOVD a_base+24(FP), R1
-    MOVH k+48(FP), R2          // R2 = int64(k), sign-extended int16 (also tail k)
-    WORD $0x4E040C41           // DUP V1.4S, W2   (k in all 4 int32 lanes)
+    MOVH k+48(FP), R2                // int64(k), also for the scalar loop
+    CMNW $32768, R2
+    BEQ  scaleq15_neon_tail
+    LSLW $16, R2, R4
+    VDUP R4, V1.S4
+    SCALEVEC
 
-    LSR  $2, R3, R4            // R4 = n / 4
-    CBZ  R4, scaleq15_neon_remainder
-
-scaleq15_neon_loop4:
-    VLD1.P 16(R1), [V0.S4]     // a[i..i+3]
-    WORD $0x0EA1C002           // SMULL V2.2D, V0.2S, V1.2S   (lanes 0,1 -> 2 int64)
-    WORD $0x4EA1C003           // SMULL2 V3.2D, V0.4S, V1.4S  (lanes 2,3 -> 2 int64)
-    WORD $0x0F318444           // SHRN V4.2S, V2.2D, #15   (results 0,1: >>15 then low 32)
-    WORD $0x4F318464           // SHRN2 V4.4S, V3.2D, #15  (results 2,3)
-    VST1.P [V4.S4], 16(R0)
-    SUB  $1, R4
-    CBNZ R4, scaleq15_neon_loop4
-
-scaleq15_neon_remainder:
-    AND  $3, R3
+scaleq15_neon_tail:
     CBZ  R3, scaleq15_neon_done
 
 scaleq15_neon_scalar:
-    MOVW.P 4(R1), R5           // a[i], sign-extended to 64-bit
-    MUL  R2, R5, R5            // k * a[i] (64-bit, |p| <= 2^46)
-    ASR  $15, R5, R5           // arithmetic shift right 15
-    MOVW.P R5, 4(R0)           // low 32 bits: wraps like int32()
+    MOVW.P 4(R1), R5                 // a[i], sign-extended to 64-bit
+    MUL  R2, R5, R5                  // k * a[i] (64-bit, |p| <= 2^46)
+    ASR  $15, R5, R5
+    MOVW.P R5, 4(R0)                 // low 32 bits: wraps like int32()
     SUB  $1, R3
     CBNZ R3, scaleq15_neon_scalar
 
@@ -512,75 +502,69 @@ scaleq15_neon_done:
     RET
 
 // func gainQ31NEON(dst, a []int32, gain int32, preShift, postShift int)
-// Fused Q31 gain: dst[i] = PSHR32(MULT32_32_Q31(SHL32(a[i], preShift), gain), postShift).
-// The MULT32_32_Q31 core is scaleQ31NEON verbatim (SMULL/SMULL2 widen to int64,
-// SHRN/SHRN2 #31 shift-and-narrow to the low 32 bits; see scaleQ31NEON for why the
-// logical narrow equals the arithmetic one); this kernel wraps it in a pre-shift
-// and a rounding post-shift, all with runtime-broadcast counts:
-//   - SSHL V0.4S,V0.4S,V5.4S applies SHL32 (V5 = preShift in every lane) to the
-//     int32 lanes BEFORE the widen, so the shifted value stays in int32 range and
-//     |x*gain| <= 2^62; SSHL with a non-negative count is a plain wrapping left
-//     shift (overflow bits discarded), matching int32(uint32(a)<<preShift).
-//   - ADD V4.4S,V4.4S,V7.4S adds the rounding bias (V7 = (int32(1)<<postShift)>>1),
-//     wrapping in int32 lanes exactly like libopus PSHR32; bias is 0 at postShift==0.
-//   - SSHL V4.4S,V4.4S,V6.4S with V6 = -postShift is the arithmetic right shift:
-//     a NEGATIVE SSHL count is a signed (sign-preserving) shift right that truncates
-//     toward -inf, and the bias already supplied the round-half-up, so this is PSHR32
-//     without double rounding (SRSHL would double-round). bias uses a 32-bit LSLW +
-//     arithmetic ASRW $1 so postShift==31 sign-extends to 0xC0000000, matching
-//     (int32(1)<<31)>>1. The scalar tail LSLW/MOVW-resign/MUL/ASR #31/ADDW/ASRW
-//     closes out lengths that are not a multiple of 4. New WORDs (SSHL x2, the pre/
-//     post/bias DUPs, ADD .4S) plus the reused scaleQ31NEON encodings are all
-//     cross-checked against arm64asm by TestArm64WordEncodings. Registers: R0=dst,
-//     R1=a, R2=gain, R3=n, R4=blocks, R5=tail sample, R6=preShift, R7=postShift,
-//     R8=-postShift, R9=bias; none are R16/R17/R18/R27/R28. preShift and postShift
-//     must be in [0, 31]. Frame: dst+0, a+24, gain+48, preShift+56, postShift+64.
+// dst[i] = PSHR32(MULT32_32_Q31(SHL32(a[i], preShift), gain), postShift), both shifts in
+// [0, 31]. SSHL by preShift is the wrapping left shift, so any int32 can reach the multiply.
+// SSHL by -postShift is the arithmetic right shift. The rounding bias is added before it,
+// wrapping, as libopus PSHR32 does; SRSHL would round without that wrap. The bias is
+// (int32(1)<<postShift)>>1 from 32-bit shifts: 0 for postShift 0, 0xC0000000 for 31.
 TEXT ·gainQ31NEON(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
     MOVD a_base+24(FP), R1
-    MOVW gain+48(FP), R2          // R2 = int64(gain), sign-extended int32 (also tail gain)
-    WORD $0x4E040C41              // DUP V1.4S, W2   (gain in all 4 int32 lanes)
+    MOVW gain+48(FP), R2             // int64(gain), also for the scalar loop
+    MOVD preShift+56(FP), R6
+    MOVD postShift+64(FP), R7
+    MOVD $1, R9
+    LSLW R7, R9, R9
+    ASRW $1, R9, R9                  // bias
+    CMPW $1, R2                      // gain - 1 overflows for MinInt32 alone
+    BVS  gainq31_neon_tail
+    NEG  R7, R8
+    VDUP R2, V1.S4
+    VDUP R6, V5.S4
+    VDUP R8, V6.S4
+    VDUP R9, V7.S4
+    SUBS $8, R3
+    BLT  gainq31_neon_block4
 
-    MOVD preShift+56(FP), R6      // preShift in [0,31]
-    MOVD postShift+64(FP), R7     // postShift in [0,31]
-    WORD $0x4E040CC5             // DUP V5.4S, W6   (preShift x4, SSHL left count)
-    NEG  R7, R8                   // R8 = -postShift (negative SSHL count = arithmetic >>)
-    WORD $0x4E040D06            // DUP V6.4S, W8   (-postShift x4, SSHL right count)
-    MOVD $1, R9                   // bias = (int32(1)<<postShift)>>1
-    LSLW R7, R9, R9              // 1 << postShift (32-bit, wraps to 0x80000000 at 31)
-    ASRW $1, R9, R9             // arithmetic >>1: 0xC0000000 at 31, else 1<<(postShift-1)
-    WORD $0x4E040D27           // DUP V7.4S, W9   (bias x4)
+gainq31_neon_loop8:
+    VLD1.P 32(R1), [V2.S4, V3.S4]
+    WORD $0x4EA54442                 // SSHL V2.4S, V2.4S, V5.4S
+    WORD $0x4EA54463                 // SSHL V3.4S, V3.4S, V5.4S
+    WORD $0x4EA1B442                 // SQDMULH V2.4S, V2.4S, V1.4S
+    WORD $0x4EA1B463                 // SQDMULH V3.4S, V3.4S, V1.4S
+    VADD V7.S4, V2.S4, V2.S4
+    VADD V7.S4, V3.S4, V3.S4
+    WORD $0x4EA64442                 // SSHL V2.4S, V2.4S, V6.4S
+    WORD $0x4EA64463                 // SSHL V3.4S, V3.4S, V6.4S
+    VST1.P [V2.S4, V3.S4], 32(R0)
+    SUBS $8, R3
+    BGE  gainq31_neon_loop8
 
-    LSR  $2, R3, R4              // R4 = n / 4
-    CBZ  R4, gainq31_neon_remainder
+gainq31_neon_block4:
+    TBZ  $2, R3, gainq31_neon_rest   // R3 = n % 8 - 8: its low three bits are n % 8
+    VLD1.P 16(R1), [V2.S4]
+    WORD $0x4EA54442                 // SSHL V2.4S, V2.4S, V5.4S
+    WORD $0x4EA1B442                 // SQDMULH V2.4S, V2.4S, V1.4S
+    VADD V7.S4, V2.S4, V2.S4
+    WORD $0x4EA64442                 // SSHL V2.4S, V2.4S, V6.4S
+    VST1.P [V2.S4], 16(R0)
 
-gainq31_neon_loop4:
-    VLD1.P 16(R1), [V0.S4]       // a[i..i+3]
-    WORD $0x4EA54400            // SSHL V0.4S, V0.4S, V5.4S   (x = a << preShift, wrapping)
-    WORD $0x0EA1C002           // SMULL V2.2D, V0.2S, V1.2S   (lanes 0,1 -> 2 int64)
-    WORD $0x4EA1C003           // SMULL2 V3.2D, V0.4S, V1.4S  (lanes 2,3 -> 2 int64)
-    WORD $0x0F218444           // SHRN V4.2S, V2.2D, #31   (products 0,1: >>31 then low 32)
-    WORD $0x4F218464           // SHRN2 V4.4S, V3.2D, #31  (products 2,3)
-    WORD $0x4EA78484           // ADD V4.4S, V4.4S, V7.4S    (+ bias, wrapping)
-    WORD $0x4EA64484           // SSHL V4.4S, V4.4S, V6.4S   (arithmetic >> postShift)
-    VST1.P [V4.S4], 16(R0)
-    SUB  $1, R4
-    CBNZ R4, gainq31_neon_loop4
-
-gainq31_neon_remainder:
+gainq31_neon_rest:
     AND  $3, R3
+
+gainq31_neon_tail:
     CBZ  R3, gainq31_neon_done
 
 gainq31_neon_scalar:
-    MOVW.P 4(R1), R5             // a[i], sign-extended
-    LSLW R6, R5, R5             // x = a << preShift, wraps in the W register
-    MOVW R5, R5                 // re-sign-extend the WRAPPED x to 64-bit
-    MUL  R2, R5, R5            // x * gain (|p| <= 2^62)
-    ASR  $31, R5, R5          // MULT32_32_Q31
-    ADDW R9, R5, R5           // + bias, wraps in 32 bits
-    ASRW R7, R5, R5          // arithmetic >> postShift in 32 bits
-    MOVW.P R5, 4(R0)           // store low 32 bits
+    MOVW.P 4(R1), R5
+    LSLW R6, R5, R5                  // x = a[i] << preShift, wraps in the W register
+    MOVW R5, R5                      // sign-extend the wrapped x
+    MUL  R2, R5, R5                  // x * gain (|p| <= 2^62)
+    ASR  $31, R5, R5
+    ADDW R9, R5, R5                  // + bias, wraps in 32 bits
+    ASRW R7, R5, R5
+    MOVW.P R5, 4(R0)
     SUB  $1, R3
     CBNZ R3, gainq31_neon_scalar
 
@@ -753,14 +737,10 @@ maxabs_neon_reduce:
 // it, MUL forms x*x (|x| <= 2^31 so |p| <= 2^62), ASR #31 takes the term, and ADDW
 // accumulates it wrapping. Because wrapping int32 addition is associative, the 4-lane
 // split plus the VADDV fold is bit-identical to sumSqShiftedQ31Go for every input.
-// The DUP/SSHL WORDs are the gainQ31NEON encodings verbatim; the two SMULL/SMULL2 WORDs
-// are those encodings with the multiplier lane set to V0 (self-square, Rm field V1->V0);
-// the SHRN/SHRN2 WORDs are the scaleQ31NEON/gainQ31NEON encodings verbatim
-// (shift-right-narrow by immediate, U=0 opcode 10000, immh:immb field = 2*esize -
-// shift = 64 - 31 = 33). All are cross-checked against arm64asm by
-// TestArm64WordEncodings. The dispatch guarantees shift in [0,31]. Registers R1=a,
-// R3=n, R4=blocks, R5=total, R6=shift, R7=tail sample; V0/V2/V3/V4/V5/V6; none of
-// R16/R17/R18/R27/R28. Frame: a+0, shift+24, ret+32.
+// It stays with SMULL because SQDMULH would saturate for a shifted lane of MinInt32, which
+// depends on the data. The dispatch guarantees shift in [0,31]. Registers R1=a, R3=n,
+// R4=blocks, R5=total, R6=shift, R7=tail sample; V0/V2/V3/V4/V5/V6. Frame: a+0, shift+24,
+// ret+32.
 TEXT ·sumSqShiftedQ31NEON(SB), NOSPLIT, $0-36
     MOVD a_base+0(FP), R1
     MOVD a_len+8(FP), R3
@@ -803,59 +783,78 @@ sumsq_neon_done:
     MOVW R5, ret+32(FP)
     RET
 
+// COEF puts the next int16 coefficient at R8, shifted left by 16, in each lane of V31.
+// Clobbers R2.
+#define COEF \
+    MOVH.P 2(R8), R2 \
+    LSLW $16, R2, R2 \
+    VDUP R2, V31.S4
+
 // func firValidQ15NEON(dst, x []int32, taps []int16)
-// int32 valid convolution in correlation orientation with int16 Q15 taps,
-// vectorized over the OUTPUT index: 4 outputs per iteration. For output block i
-// the accumulator V16 starts at zero and, for each tap j, loads the sliding window
-// x[i+j .. i+j+3] (one VLD1 that supplies the tap-j contribution for all 4 outputs
-// at once, since output i+k reads lane k of the window), broadcasts taps[j] (DUP
-// from W2, sign-extended by MOVH), forms the 4 Q15-TRUNCATED products with the
-// exact scaleQ15NEON widen-shift-narrow (SMULL/SMULL2 to int64, SHRN/SHRN2 #15 to
-// the low 32 bits), and ADD .4S-accumulates them (wrapping int32). The
-// window pointer R7 slides by 4 bytes per tap; the taps pointer R8 by 2. After all
-// taps the 4 outputs are stored. The scalar-output tail runs the full inner tap
-// loop per remaining output (MOVH/MOVW sign-extend, MUL, ASR #15, ADDW), so the
-// per-product truncation is preserved and the result is bit-exact with
-// firValidQ15Go. All SMULL/SMULL2/SHRN/SHRN2/DUP WORDs are the scaleQ15NEON
-// encodings verbatim (cross-checked by TestArm64WordEncodings). The dispatch gates
-// n = len(dst) >= 4, and the kernel reads x only up to index n-1+len(taps)-1 <=
-// len(x)-1, so there is no over-read. dst must not overlap x. Frame is dst+x+taps
-// slice headers: dst+0, x+24, taps+48.
+// Vectorized over the output index: 8 outputs per pass, then 4, then one at a time. The
+// window of tap j supplies its product for every output of the block, and each product is
+// truncated before it is added. At least one tap. The last window of a block of w outputs
+// ends at x[i+w-1 + len(taps)-1], so no load passes x[n-1 + len(taps)-1]. dst must not
+// overlap x.
 TEXT ·firValidQ15NEON(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
-    MOVD dst_len+8(FP), R3         // n = number of outputs
-    MOVD x_base+24(FP), R1         // x base = window base for output block 0
-    MOVD taps_base+48(FP), R6      // taps base (constant)
-    MOVD taps_len+56(FP), R5       // number of taps (>=1)
+    MOVD dst_len+8(FP), R3           // outputs left
+    MOVD x_base+24(FP), R1           // window of the next output
+    MOVD taps_base+48(FP), R6
+    MOVD taps_len+56(FP), R5
 
-    LSR  $2, R3, R4               // R4 = n / 4 = full 4-output blocks
-    CBZ  R4, fir_neon_tail
-
-fir_neon_block:
-    VEOR V16.B16, V16.B16, V16.B16 // acc = 0
-    MOVD R1, R7                    // R7 = window pointer = block base
-    MOVD R6, R8                    // R8 = taps pointer
-    MOVD R5, R9                    // R9 = tap counter
-fir_neon_tap:
-    MOVH.P 2(R8), R2             // R2 = taps[j], sign-extended int16 (W2 for DUP)
-    WORD $0x4E040C41            // DUP V1.4S, W2   (taps[j] in all 4 int32 lanes)
-    VLD1 (R7), [V0.S4]          // window x[i+j .. i+j+3]
-    ADD  $4, R7                  // slide window by 1 int32
-    WORD $0x0EA1C002           // SMULL V2.2D, V0.2S, V1.2S   (lanes 0,1 -> 2 int64)
-    WORD $0x4EA1C003           // SMULL2 V3.2D, V0.4S, V1.4S  (lanes 2,3 -> 2 int64)
-    WORD $0x0F318444           // SHRN V4.2S, V2.2D, #15   (results 0,1: >>15 then low 32)
-    WORD $0x4F318464           // SHRN2 V4.4S, V3.2D, #15  (results 2,3)
-    VADD V4.S4, V16.S4, V16.S4  // acc += 4 Q15-truncated products (wrapping)
+    MOVD R6, R8
+    MOVD R5, R9
+fir_neon_scan:
+    MOVH.P 2(R8), R2
+    CMNW $32768, R2
+    BEQ  fir_neon_tail
     SUB  $1, R9
-    CBNZ R9, fir_neon_tap
-    VST1.P [V16.S4], 16(R0)      // store 4 outputs
-    ADD  $16, R1                 // next block window base
-    SUB  $1, R4
-    CBNZ R4, fir_neon_block
+    CBNZ R9, fir_neon_scan
 
+    SUBS $8, R3
+    BLT  fir_neon_block4
+fir_neon_block8:
+    VEOR V16.B16, V16.B16, V16.B16   // sums
+    VEOR V17.B16, V17.B16, V17.B16
+    MOVD R1, R7                      // window of tap j
+    MOVD R6, R8
+    MOVD R5, R9
+fir_neon_tap8:
+    COEF
+    VLD1 (R7), [V0.S4, V1.S4]        // x[i+j .. i+j+7]
+    ADD  $4, R7
+    WORD $0x4EBFB400                 // SQDMULH V0.4S, V0.4S, V31.4S
+    WORD $0x4EBFB421                 // SQDMULH V1.4S, V1.4S, V31.4S
+    VADD V0.S4, V16.S4, V16.S4
+    VADD V1.S4, V17.S4, V17.S4
+    SUB  $1, R9
+    CBNZ R9, fir_neon_tap8
+    VST1.P [V16.S4, V17.S4], 32(R0)
+    ADD  $32, R1
+    SUBS $8, R3
+    BGE  fir_neon_block8
+fir_neon_block4:
+    TBZ  $2, R3, fir_neon_rest       // R3 = n % 8 - 8: its low three bits are n % 8
+    VEOR V16.B16, V16.B16, V16.B16   // sums
+    MOVD R1, R7                      // window of tap j
+    MOVD R6, R8
+    MOVD R5, R9
+fir_neon_tap4:
+    COEF
+    VLD1 (R7), [V0.S4]               // x[i+j .. i+j+3]
+    ADD  $4, R7
+    WORD $0x4EBFB400                 // SQDMULH V0.4S, V0.4S, V31.4S
+    VADD V0.S4, V16.S4, V16.S4
+    SUB  $1, R9
+    CBNZ R9, fir_neon_tap4
+    VST1.P [V16.S4], 16(R0)
+    ADD  $16, R1
+
+fir_neon_rest:
+    AND  $3, R3
 fir_neon_tail:
-    AND  $3, R3, R4              // R4 = n mod 4 = scalar-output tail count
-    CBZ  R4, fir_neon_done
+    CBZ  R3, fir_neon_done
 fir_neon_tail_out:
     MOVD $0, R11                // acc32 = 0
     MOVD R1, R7                 // R7 = window pointer for this output
@@ -871,94 +870,100 @@ fir_neon_tail_tap:
     CBNZ R9, fir_neon_tail_tap
     MOVW.P R11, 4(R0)          // store output
     ADD  $4, R1                // next output window base
-    SUB  $1, R4
-    CBNZ R4, fir_neon_tail_out
+    SUB  $1, R3
+    CBNZ R3, fir_neon_tail_out
 
 fir_neon_done:
     RET
 
 // func firSymValidQ15NEON(dst, x []int32, center int16, pairs []int16)
-// int32 valid convolution in correlation orientation with a SYMMETRIC Q15 tap set
-// (one center tap plus K = len(pairs) mirror pairs, window length 2K+1),
-// vectorized over the OUTPUT index: 4 outputs per iteration. For output block i
-// the center sample sits at c = i+K. The accumulator V16 starts at zero; the
-// center window x[c .. c+3] is loaded (VLD1), center is broadcast (DUP from W2,
-// sign-extended by MOVH), the 4 Q15-TRUNCATED products are formed with the exact
-// scaleQ15NEON widen-shift-narrow (SMULL/SMULL2 to int64, SHRN/SHRN2 #15 to the
-// low 32 bits) and ADD .4S-accumulated. For each pair k in [1,K] the LEFT
-// window x[c-k .. c-k+3] and RIGHT window x[c+k .. c+k+3] are loaded and summed
-// with VADD .4S (wrapping int32) BEFORE the multiply, the
-// single-truncation-per-pair contract that makes this bit-exact with libopus
-// comb_filter_const_c, then pairs[k-1] is broadcast, the products formed with
-// the same widen-shift-narrow, and ADD .4S-accumulated. The center base R7 slides
-// +16 per block; the left pointer R10 slides -4 per pair, the right pointer R11
-// +4, the coeff pointer R8 +2. Both the center and every pair coeff funnel through
-// W2 -> DUP V1.4S,W2 and multiply V0/V1 -> V2/V3, so every SMULL/SMULL2/SHRN/SHRN2/
-// DUP WORD is a scaleQ15NEON encoding verbatim (cross-checked by
-// TestArm64WordEncodings) and NO new hand-encoded WORD is introduced; the left+
-// right VADD is a plain Go-asm mnemonic. The scalar-output tail runs the full
-// center+pairs computation per remaining output, adding each mirror pair as a
-// wrapping int32 sum (MOVWU/ADDW then MOVW sign-extend) before the multiply
-// (MUL/ASR #15/ADD), so the per-pair fold-then-truncate is preserved and the
-// result is bit-exact with firSymValidQ15Go. The dispatch gates n = len(dst) >= 4,
-// and the kernel reads x only up to index (n-1)+2K <= len(x)-1 (and down to x[0]
-// at i=0,k=K), so there is no over-read. dst must not overlap x. Frame is dst+x+
-// center+pairs: dst+0, x+24, center+48, pairs+56 (bytes 50-55 are alignment
-// padding before the 8-byte-aligned pairs slice header).
+// firValidQ15NEON for a symmetric window of 2K+1 taps, K = len(pairs) >= 0, with c = i+K
+// the center of output i. The two mirror samples of a pair are added, wrapping, BEFORE the
+// one truncating multiply, as libopus comb_filter_const_c does. The right window of pair K
+// in a block of w outputs ends at x[i+w-1 + 2K], so no load passes x[n-1 + 2K], and the
+// left one starts at x[i]. dst must not overlap x.
 TEXT ·firSymValidQ15NEON(SB), NOSPLIT, $0-80
     MOVD dst_base+0(FP), R0
-    MOVD dst_len+8(FP), R3         // n = number of outputs
-    MOVD x_base+24(FP), R1         // x base
-    MOVD pairs_base+56(FP), R6     // pairs base (constant)
-    MOVD pairs_len+64(FP), R5      // K = number of mirror pairs (>=0)
+    MOVD dst_len+8(FP), R3           // outputs left
+    MOVD x_base+24(FP), R1
+    MOVD pairs_base+56(FP), R6
+    MOVD pairs_len+64(FP), R5        // K
+    ADD  R5<<2, R1, R7               // center window of the next output
 
-    LSL  $2, R5, R7               // K*4 bytes
-    ADD  R1, R7, R7              // R7 = &x[K] = center window base for block 0
+    MOVH center+48(FP), R2
+    CMNW $32768, R2
+    BEQ  sym_neon_tail
+    LSLW $16, R2, R2
+    VDUP R2, V30.S4                  // center<<16
+    CBZ  R5, sym_neon_blocks
+    MOVD R6, R8
+    MOVD R5, R9
+sym_neon_scan:
+    MOVH.P 2(R8), R2
+    CMNW $32768, R2
+    BEQ  sym_neon_tail
+    SUB  $1, R9
+    CBNZ R9, sym_neon_scan
 
-    LSR  $2, R3, R4               // R4 = n / 4 = full 4-output blocks
-    CBZ  R4, sym_neon_tail
+sym_neon_blocks:
+    SUBS $8, R3
+    BLT  sym_neon_block4
+sym_neon_block8:
+    VLD1 (R7), [V16.S4, V17.S4]      // center window x[c .. c+7]
+    WORD $0x4EBEB610                 // SQDMULH V16.4S, V16.4S, V30.4S
+    WORD $0x4EBEB631                 // SQDMULH V17.4S, V17.4S, V30.4S
+    MOVD R5, R9
+    CBZ  R9, sym_neon_store8
+    SUB  $4, R7, R10                 // left window of pair 1
+    ADD  $4, R7, R11                 // right window of pair 1
+    MOVD R6, R8
+sym_neon_pair8:
+    COEF
+    VLD1 (R10), [V0.S4, V1.S4]
+    VLD1 (R11), [V4.S4, V5.S4]
+    SUB  $4, R10
+    ADD  $4, R11
+    VADD V4.S4, V0.S4, V0.S4         // the fold, wrapping, before the multiply
+    VADD V5.S4, V1.S4, V1.S4
+    WORD $0x4EBFB400                 // SQDMULH V0.4S, V0.4S, V31.4S
+    WORD $0x4EBFB421                 // SQDMULH V1.4S, V1.4S, V31.4S
+    VADD V0.S4, V16.S4, V16.S4
+    VADD V1.S4, V17.S4, V17.S4
+    SUB  $1, R9
+    CBNZ R9, sym_neon_pair8
+sym_neon_store8:
+    VST1.P [V16.S4, V17.S4], 32(R0)
+    ADD  $32, R7
+    SUBS $8, R3
+    BGE  sym_neon_block8
+sym_neon_block4:
+    TBZ  $2, R3, sym_neon_rest       // R3 = n % 8 - 8: its low three bits are n % 8
+    VLD1 (R7), [V16.S4]              // center window x[c .. c+3]
+    WORD $0x4EBEB610                 // SQDMULH V16.4S, V16.4S, V30.4S
+    MOVD R5, R9
+    CBZ  R9, sym_neon_store4
+    SUB  $4, R7, R10                 // left window of pair 1
+    ADD  $4, R7, R11                 // right window of pair 1
+    MOVD R6, R8
+sym_neon_pair4:
+    COEF
+    VLD1 (R10), [V0.S4]
+    VLD1 (R11), [V4.S4]
+    SUB  $4, R10
+    ADD  $4, R11
+    VADD V4.S4, V0.S4, V0.S4         // the fold, wrapping, before the multiply
+    WORD $0x4EBFB400                 // SQDMULH V0.4S, V0.4S, V31.4S
+    VADD V0.S4, V16.S4, V16.S4
+    SUB  $1, R9
+    CBNZ R9, sym_neon_pair4
+sym_neon_store4:
+    VST1.P [V16.S4], 16(R0)
+    ADD  $16, R7
 
-sym_neon_block:
-    VEOR V16.B16, V16.B16, V16.B16 // acc = 0
-    // center contribution
-    MOVH center+48(FP), R2         // center tap, sign-extended (W2 for DUP)
-    WORD $0x4E040C41              // DUP V1.4S, W2   (center in all 4 int32 lanes)
-    VLD1 (R7), [V0.S4]           // center window x[c .. c+3]
-    WORD $0x0EA1C002             // SMULL V2.2D, V0.2S, V1.2S   (lanes 0,1 -> 2 int64)
-    WORD $0x4EA1C003             // SMULL2 V3.2D, V0.4S, V1.4S  (lanes 2,3 -> 2 int64)
-    WORD $0x0F318444             // SHRN V4.2S, V2.2D, #15   (results 0,1: >>15 then low 32)
-    WORD $0x4F318464             // SHRN2 V4.4S, V3.2D, #15  (results 2,3)
-    VADD V4.S4, V16.S4, V16.S4   // acc = center products (wrapping)
-
-    MOVD R5, R9                   // R9 = pair counter = K
-    CBZ  R9, sym_neon_store        // K == 0: center only
-    SUB  $4, R7, R10             // R10 = left pointer, pair k=1 = center - 1 int32
-    ADD  $4, R7, R11             // R11 = right pointer, pair k=1 = center + 1 int32
-    MOVD R6, R8                   // R8 = pairs coeff pointer
-sym_neon_pair:
-    MOVH.P 2(R8), R2             // pairs[k-1], sign-extended, post-inc coeff ptr
-    WORD $0x4E040C41            // DUP V1.4S, W2
-    VLD1 (R10), [V0.S4]         // left window x[c-k .. c-k+3]
-    VLD1 (R11), [V5.S4]         // right window x[c+k .. c+k+3]
-    VADD V5.S4, V0.S4, V0.S4    // left+right, wrapping int32, BEFORE the multiply
-    WORD $0x0EA1C002           // SMULL V2.2D, V0.2S, V1.2S
-    WORD $0x4EA1C003           // SMULL2 V3.2D, V0.4S, V1.4S
-    WORD $0x0F318444           // SHRN V4.2S, V2.2D, #15   (results 0,1: >>15 then low 32)
-    WORD $0x4F318464           // SHRN2 V4.4S, V3.2D, #15  (results 2,3)
-    VADD V4.S4, V16.S4, V16.S4  // acc += 4 Q15-truncated folded products (wrapping)
-    SUB  $4, R10, R10           // next pair: left moves down
-    ADD  $4, R11, R11           // right moves up
-    SUB  $1, R9, R9
-    CBNZ R9, sym_neon_pair
-sym_neon_store:
-    VST1.P [V16.S4], 16(R0)      // store 4 outputs
-    ADD  $16, R7, R7             // next block center base
-    SUB  $1, R4, R4
-    CBNZ R4, sym_neon_block
-
+sym_neon_rest:
+    AND  $3, R3
 sym_neon_tail:
-    AND  $3, R3, R4              // R4 = n mod 4 = scalar-output tail count
-    CBZ  R4, sym_neon_done
+    CBZ  R3, sym_neon_done
 sym_neon_tail_out:
     // center contribution
     MOVH center+48(FP), R2      // center, sign-extended
@@ -986,8 +991,8 @@ sym_neon_tail_pair:
 sym_neon_tail_store:
     MOVW.P R14, 4(R0)          // store output (low 32), post-inc dst
     ADD  $4, R7, R7            // next output center base
-    SUB  $1, R4, R4
-    CBNZ R4, sym_neon_tail_out
+    SUB  $1, R3
+    CBNZ R3, sym_neon_tail_out
 
 sym_neon_done:
     RET

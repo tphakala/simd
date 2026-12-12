@@ -781,14 +781,14 @@ SIMD-accelerated integer-domain operations for integer-DSP hot loops, where the 
 |                | `MaxAbs(a) int32`          | Peak magnitude as `max(maxVal, -minVal)`, the libopus `celtMaxabs32` form (not per-lane abs) | 8x (AVX2) / 4x (NEON) |
 |                | `DotProduct(a, b) int64`   | Dot product of int32 slices, wrapping int64            | 8x (AVX2) / 8x (NEON) |
 |                | `SumSqShiftedQ31(a, shift) int32` | Wrapping int32 sum of `MULT32_32_Q31(a[i]<<shift, a[i]<<shift)`, the libopus `compute_band_energies` band-energy reduction | 8x (AVX2) / 4x (NEON) |
-| **Fixed-point** | `ScaleQ31(dst, a, k)`      | Truncating Q31 scale-by-scalar, `dst[i] = int32(int64(a[i])*int64(k) >> 31)` (`MULT32_32_Q31`) | 8x (AVX2) / 4x (NEON) |
-|                 | `ScaleQ15(dst, a, k)`      | Truncating Q15 scale-by-scalar, `dst[i] = int32(int64(k)*int64(a[i]) >> 15)` (`MULT16_32_Q15`) | 8x (AVX2) / 4x (NEON) |
-|                 | `GainQ31(dst, a, g, preShift, postShift)` | Fused Q31 gain: input pre-shift, `MULT32_32_Q31` core, rounding requant, `dst[i] = PSHR32(MULT32_32_Q31(SHL32(a[i], preShift), g), postShift)` | 8x (AVX2) / 4x (NEON) |
+| **Fixed-point** | `ScaleQ31(dst, a, k)`      | Truncating Q31 scale-by-scalar, `dst[i] = int32(int64(a[i])*int64(k) >> 31)` (`MULT32_32_Q31`) | 8x (AVX2) / 8x (NEON) |
+|                 | `ScaleQ15(dst, a, k)`      | Truncating Q15 scale-by-scalar, `dst[i] = int32(int64(k)*int64(a[i]) >> 15)` (`MULT16_32_Q15`) | 8x (AVX2) / 8x (NEON) |
+|                 | `GainQ31(dst, a, g, preShift, postShift)` | Fused Q31 gain: input pre-shift, `MULT32_32_Q31` core, rounding requant, `dst[i] = PSHR32(MULT32_32_Q31(SHL32(a[i], preShift), g), postShift)` | 8x (AVX2) / 8x (NEON) |
 |                 | `ShiftRight(dst, a, shift)` | Arithmetic right shift, `dst[i] = a[i] >> shift` | 8x (AVX2) / 8x (NEON) |
 |                 | `ShiftRightRound(dst, a, shift)` | Rounding right shift, `dst[i] = (a[i] + (1<<shift)/2) >> shift` in wrapping int32 (`PSHR32`) | 8x (AVX2) / 8x (NEON) |
 |                 | `Butterfly(lo, hi)`        | In-place FWHT/Haar radix-2 step, `lo,hi = lo+hi, lo-hi` (wrapping) | 8x (AVX2) / 4x (NEON) |
-|                 | `FIRValidQ15(dst, x, taps)` | Valid convolution, int32 data x int16 Q15 taps, per-product truncation, wrapping accumulate | 8x (AVX2) / 4x (NEON) |
-|                 | `FIRSymValidQ15(dst, x, center, pairs)` | Symmetric valid convolution (center tap + K mirror pairs), each pair folded before a single Q15 truncation, wrapping accumulate | 8x (AVX2) / 4x (NEON) |
+|                 | `FIRValidQ15(dst, x, taps)` | Valid convolution, int32 data x int16 Q15 taps, per-product truncation, wrapping accumulate | 8x (AVX2) / 8x (NEON) |
+|                 | `FIRSymValidQ15(dst, x, center, pairs)` | Symmetric valid convolution (center tap + K mirror pairs), each pair folded before a single Q15 truncation, wrapping accumulate | 8x (AVX2) / 8x (NEON) |
 
 ```go
 import "github.com/tphakala/simd/i32"
