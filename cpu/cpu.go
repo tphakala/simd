@@ -14,7 +14,7 @@ type Features struct {
 	SSE42     bool
 	AVX       bool
 	AVX2      bool
-	AVXVNNI   bool // AVX-VNNI (VEX-encoded VPDPWSSD/VPDPBUSD); Alder Lake+ and Zen 4+
+	AVXVNNI   bool // AVX-VNNI (VEX-encoded VPDPWSSD/VPDPBUSD); Alder Lake+ and Zen 5+
 	AVX512F   bool
 	AVX512VL  bool
 	FMA       bool
@@ -49,7 +49,7 @@ func HasAVX2() bool { return X86.AVX2 }
 // (VPDPWSSD / VPDPBUSD and their saturating variants) are available. They fuse
 // the widen-multiply-accumulate that int16/int8 dot products otherwise spell as
 // a VPMADDWD/VPMADDUBSW plus a separate VPADDD. Shipped on Intel Alder Lake and
-// later and on AMD Zen 4 and later, in VEX form so both hybrid core types carry
+// later and on AMD Zen 5 and later, in VEX form so both hybrid core types carry
 // it. Detection gates on AVX2 (the VEX form runs on YMM state).
 func HasAVXVNNI() bool { return X86.AVXVNNI }
 
