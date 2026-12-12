@@ -170,6 +170,10 @@ func TestMaxAbs(t *testing.T) {
 		if got := maxAbsBlockGo(a); got != oracle {
 			t.Errorf("maxAbsBlockGo n=%d: got %d, want %d (oracle)", n, got, oracle)
 		}
+		// Silence shows a running peak that does not start at 0.
+		if got := MaxAbs(make([]int16, n)); got != 0 {
+			t.Errorf("MaxAbs n=%d of zeros: got %d, want 0", n, got)
+		}
 	}
 }
 
