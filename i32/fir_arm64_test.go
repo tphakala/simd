@@ -232,12 +232,12 @@ func TestFIRSymValidQ15NEON_OverRead(t *testing.T) {
 }
 
 // TestFIRSymValidQ15NEON_NoOverwrite guards the scalar-output tail: the kernel may
-// not write past n when n is not a multiple of the 4-output block.
+// not write past n. outLen=15 runs the 8-output loop, the block of 4 and 3 tail outputs.
 func TestFIRSymValidQ15NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const outLen = 7
+	const outLen = 15
 	center := int16(0x1111)
 	pairs := genI16(2, 81)
 	x := genI32(outLen+2*len(pairs), 82)
