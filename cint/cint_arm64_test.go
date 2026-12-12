@@ -147,12 +147,12 @@ func testMulOverReadNEON(t *testing.T, name string, conj bool, kernel func(dst, 
 }
 
 // TestMulByScalarNEON_NoOverwrite guards the in-place scalar tail: it may not write
-// past n when n is not a multiple of the 4-lane block.
+// past n. n=15 runs the 8-lane loop, the block of 4 and 3 tail elements.
 func TestMulByScalarNEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const n = 10
+	const n = 15
 	a := make([]int32, n+8)
 	for i := range a {
 		a[i] = math.MaxInt32

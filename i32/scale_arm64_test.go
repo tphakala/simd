@@ -77,12 +77,12 @@ func TestScaleQ15NEON_ParityWithGo(t *testing.T) {
 }
 
 // TestScaleNEON_NoOverwrite guards the scalar tails: neither kernel may write past
-// n when n is not a multiple of the 4-lane block.
+// n. n=15 runs the 8-lane loop, the block of 4 and 3 tail elements.
 func TestScaleNEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	const n = 11
+	const n = 15
 	a := genI32(n, 43)
 	dst := make([]int32, n+8)
 
