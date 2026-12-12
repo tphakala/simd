@@ -369,8 +369,7 @@ func fftPlanFootprint(maxN int) int {
 func sliceBytes(t *testing.T, v reflect.Value) int {
 	t.Helper()
 	total := 0
-	for i := range v.NumField() {
-		f := v.Field(i)
+	for field, f := range v.Fields() {
 		switch f.Kind() {
 		case reflect.Slice:
 			total += f.Len() * int(f.Type().Elem().Size())
@@ -379,7 +378,7 @@ func sliceBytes(t *testing.T, v reflect.Value) int {
 		case reflect.Int:
 			// scalar bookkeeping, not table memory
 		default:
-			t.Fatalf("field %s has unexpected kind %s", v.Type().Field(i).Name, f.Kind())
+			t.Fatalf("field %s has unexpected kind %s", field.Name, f.Kind())
 		}
 	}
 	return total

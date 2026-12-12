@@ -17,9 +17,8 @@ import (
 // so a disable spec can be checked by which fields it turns back off.
 func fullFeatures() Features {
 	var f Features
-	v := reflect.ValueOf(&f).Elem()
-	for i := 0; i < v.NumField(); i++ {
-		v.Field(i).SetBool(true)
+	for _, v := range reflect.ValueOf(&f).Elem().Fields() {
+		v.SetBool(true)
 	}
 	return f
 }
@@ -27,11 +26,9 @@ func fullFeatures() Features {
 // disabledFields returns the sorted names of the boolean fields that are false in f.
 func disabledFields(f Features) []string {
 	var names []string
-	v := reflect.ValueOf(f)
-	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
-		if !v.Field(i).Bool() {
-			names = append(names, t.Field(i).Name)
+	for field, v := range reflect.ValueOf(f).Fields() {
+		if !v.Bool() {
+			names = append(names, field.Name)
 		}
 	}
 	sort.Strings(names)
