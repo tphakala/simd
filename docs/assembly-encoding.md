@@ -7,6 +7,18 @@ and why some Plan 9 mnemonics differ from their Intel names. Verified empiricall
 against go1.26 (one instruction at a time in a minimal `TEXT` block); re-check on
 a toolchain bump, since the assembler's accepted set can change between releases.
 
+## ARM (32-bit): SMLAD needs a WORD, SMULL does not
+
+Go's arm assembler rejects `SMLAD`, `SMUAD` and `SMLSD` with `unrecognized instruction`, so the `i16`
+kernels spell `SMLAD` as `WORD`:
+
+```
+SMLAD Rd, Rn, Rm, Ra  =  0xE7000010 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
+```
+
+These are native under Go's names: `MULL` (SMULL), `MULA` (MLA), `MULBB` (SMULBB),
+`MULABB` (SMLABB), `MULWB` (SMULWB) and `MULAWB` (SMLAWB).
+
 ## ARM64: Go's assembler cannot express integer vector multiply
 
 Go's arm64 assembler rejects every integer vector multiply and multiply-accumulate
@@ -135,8 +147,9 @@ substitute:
 1. Write the GNU-syntax instruction in a `.s` file, assemble with
    `clang -c -arch arm64`, disassemble with LLVM `objdump -d`. That yields the
    authoritative encoding.
-2. Cross-check the word through the repo's own `asmcheck.Verify(hex, comment)` and
-   confirm `Status == Match`.
+2. Cross-check the word through the repo's own `asmcheck.Verify(hex, comment)` (ARM64
+   only) and confirm `Status == Match`. `TestArmWordEncodings` checks the words in
+   `_arm.s` files.
 
 Worth knowing about `asmcheck_test.go`: it defers any directive whose comment
 contains `.8H` to an objdump cross-check ONLY when `arm64asm` cannot decode it, and

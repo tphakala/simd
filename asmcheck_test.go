@@ -18,15 +18,15 @@ import (
 // binutils install ever breaks. Local runs without it stay green.
 const requireObjdumpEnv = "SIMD_REQUIRE_OBJDUMP"
 
-// findArm64Asm returns every *_arm64.s file under the module root.
-func findArm64Asm(t *testing.T) []string {
+// findAsm returns every file under the module root whose name ends in suffix.
+func findAsm(t *testing.T, suffix string) []string {
 	t.Helper()
 	var files []string
 	err := filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && strings.HasSuffix(p, "_arm64.s") {
+		if !d.IsDir() && strings.HasSuffix(p, suffix) {
 			// Normalize to forward slashes so reporting is identical on
 			// Windows (WalkDir yields backslashes).
 			files = append(files, filepath.ToSlash(p))
@@ -37,7 +37,7 @@ func findArm64Asm(t *testing.T) []string {
 		t.Fatalf("walk: %v", err)
 	}
 	if len(files) == 0 {
-		t.Fatal("no *_arm64.s files found; is the test running from the module root?")
+		t.Fatalf("no *%s files found; is the test running from the module root?", suffix)
 	}
 	return files
 }
@@ -81,8 +81,31 @@ func TestArm64WordEncodings(t *testing.T) {
 			"Install binutils-aarch64-linux-gnu, or set %s=1 to require the cross-check.", requireObjdumpEnv)
 	}
 
-	for _, file := range findArm64Asm(t) {
+	for _, file := range findAsm(t, "_arm64.s") {
 		checkArm64File(t, file, tool)
+	}
+}
+
+// TestArmWordEncodings is TestArm64WordEncodings for the 32-bit ARM assembly. Every
+// WORD must carry its own comment, and armasm must decode it to that instruction.
+func TestArmWordEncodings(t *testing.T) {
+	for _, file := range findAsm(t, "_arm.s") {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		for _, d := range asmcheck.ScanSource(string(src)) {
+			decoded, err := asmcheck.DecodeARM(d.Hex)
+			if err != nil {
+				// armasm does not know every valid encoding, so this is not proof of a
+				// bad one: check it with an ARM objdump before changing the WORD.
+				t.Errorf("%s:%d  0x%08X  claims=%q  armasm: %v", file, d.Line, d.Hex, d.Comment, err)
+				continue
+			}
+			if res := asmcheck.VerifyDecoded(decoded, d.Comment); res.Status != asmcheck.Match {
+				t.Errorf("%s:%d  0x%08X  claims=%q  decodes=%q", file, d.Line, d.Hex, res.Claimed, res.Decoded)
+			}
+		}
 	}
 }
 
@@ -238,15 +261,22 @@ func TestNoUncheckedAmd64Encodings(t *testing.T) {
 // stay legal. R15 on amd64 is intentionally not flagged: it is sanctioned
 // static scratch in this repo (see CLAUDE.md), unlike g.
 func TestNoGoroutineRegisterClobber(t *testing.T) {
-	// g lives in R14 on amd64 and R28 on arm64 (W28 is the 32-bit view; a
-	// write to it zero-extends over g all the same).
+	// g lives in R14 on amd64, R28 on arm64 (W28 is the 32-bit view; a write to it
+	// zero-extends over g all the same) and R10 on 32-bit arm. The assembler takes the
+	// name g on all three. On arm64 and arm it rejects R28 and R10 but takes R(28),
+	// R(10) or a MOVM range around R10 such as [R8-R11]. A WORD can name g too, so
+	// WORDs are also matched as decoded, where arm64asm prints w28 or x28 and armasm
+	// prints sl or r10.
 	gReg := []struct {
 		suffix string
 		name   string
 		re     *regexp.Regexp
+		decode func(uint32) (string, error) // nil: no WORDs on this architecture
 	}{
-		{"_amd64.s", "R14", regexp.MustCompile(`\bR14\b`)},
-		{"_arm64.s", "R28/W28", regexp.MustCompile(`\b[RW]28\b`)},
+		{"_amd64.s", "R14", regexp.MustCompile(`\bg\b|\bR14\b`), nil},
+		{"_arm64.s", "R28/W28", regexp.MustCompile(`\bg\b|\bR\(28\)|\b[RWwx]28\b`), asmcheck.Decode},
+		{"_arm.s", "g", regexp.MustCompile(`\bg\b|\bR\(10\)|\bsl\b|\br10\b|` +
+			`\bR\(?\d\)?\s*-\s*R\(?1[1-5]\b|\bR\(?1[1-5]\)?\s*-\s*R\(?\d\b`), asmcheck.DecodeARM},
 	}
 
 	var violations []string
@@ -262,9 +292,10 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 		}
 		var name string
 		var re *regexp.Regexp
+		var decode func(uint32) (string, error)
 		for _, g := range gReg {
 			if strings.HasSuffix(p, g.suffix) {
-				name, re = g.name, g.re
+				name, re, decode = g.name, g.re, g.decode
 				break
 			}
 		}
@@ -281,6 +312,12 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 			// are fine, only operands are a hazard.
 			if j := strings.Index(code, "//"); j >= 0 {
 				code = code[:j]
+			}
+			if hex, _, isWord := asmcheck.ParseWordLine(line); isWord && decode != nil {
+				// The WordEncodings tests report a word that does not decode.
+				if dec, err := decode(hex); err == nil {
+					code += "\n" + dec
+				}
 			}
 			if re.MatchString(code) {
 				violations = append(violations, p+":"+strconv.Itoa(i+1)+

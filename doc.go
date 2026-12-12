@@ -35,6 +35,8 @@
 //     path for i8.DotProduct, and SMLAL/SMLAL2 widening multiply-accumulate
 //     for i16.DotProduct. SVE/SVE2 is detected by cpu.Info() but no SVE
 //     kernels exist yet, so SVE hosts run the NEON path.
+//   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct,
+//     i16.XCorr (SMLAD), i32.ScaleQ31 and cint.Mul (SMULL); pure Go for the rest.
 //   - Other: Pure Go fallback
 //
 // f16 is a storage type: SIMD acceleration is ARM64-only for compute (NEON+FP16),
@@ -48,7 +50,7 @@
 // downclocking, exercising the lower tiers locally, and benchmarking tiers
 // against each other. Unknown tokens are ignored. The variable cannot be toggled
 // at runtime, because the SIMD packages cache their selected kernels during
-// package init (function pointers on amd64, capability flags on arm64). See the
+// package init (function pointers on amd64, capability flags on arm64 and arm). See the
 // cpu package for the full token table.
 //
 // # Quick Start

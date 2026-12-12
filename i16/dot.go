@@ -17,7 +17,8 @@ package i16
 // This is the inner loop of fixed-point correlation and filtering. On ARM64 it
 // uses SMLAL/SMLAL2 (4 widening int16 multiply-accumulates per instruction); on
 // AMD64 it uses PMADDWD, which is SSE2 and therefore always present on the
-// GOAMD64=v1 baseline, with an AVX2 path at twice the width.
+// GOAMD64=v1 baseline, with an AVX2 path at twice the width. On 32-bit ARM Linux
+// with GOARM=6 or later it uses SMLAD (2 multiply-accumulates per instruction).
 func DotProduct(a, b []int16) int32 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0

@@ -12,7 +12,7 @@ A high-performance SIMD (Single Instruction, Multiple Data) library for Go provi
 - **Runtime CPU detection** - Automatically selects optimal implementation (AVX-512, AVX+FMA, AVX without FMA, SSE2, NEON, NEON+FP16, or pure Go); the minimum amd64 SIMD tier is per-package (see [Architecture Support](#architecture-support))
 - **Zero allocations** - All operations work on pre-allocated slices
 - **150+ operations** - Arithmetic, reduction, statistical, vector, signal processing, activation functions, integer DSP, and complex number operations
-- **Multi-architecture** - AMD64 (AVX-512/AVX+FMA/AVX/SSE2, c64 needs SSE4.1) and ARM64 (NEON/NEON+FP16) with pure Go fallback
+- **Multi-architecture** - AMD64 (AVX-512/AVX+FMA/AVX/SSE2, c64 needs SSE4.1), ARM64 (NEON/NEON+FP16) and a few integer kernels for 32-bit ARM (ARMv6), with pure Go fallback
 - **Half-precision support** - Native FP16 SIMD on ARM64 with FP16 extension (Apple Silicon, Cortex-A55+); F16C-accelerated conversions on AMD64
 - **Tunable dispatch** - `SIMD_DISABLE` env var masks feature tiers at startup (avoid AVX-512 downclocking, exercise lower tiers, benchmark tier-vs-tier)
 - **Thread-safe**: all functions are safe for concurrent use; plan types state their own rules (`STFTPlan` and `DFTPlan` are not safe for concurrent use, `FFTPlan` is)
@@ -74,7 +74,7 @@ func main() {
 ```go
 import "github.com/tphakala/simd/cpu"
 
-fmt.Println(cpu.Info())        // "AMD64 AVX-512", "AMD64 AVX+FMA", "AMD64 AVX", "AMD64 SSE2", "AMD64 (scalar)", "ARM64 NEON+FP16", or "ARM64 NEON"
+fmt.Println(cpu.Info())        // "AMD64 AVX-512", "AMD64 AVX+FMA", "AMD64 AVX", "AMD64 SSE2", "AMD64 (scalar)", "ARM64 NEON+FP16", "ARM64 NEON", or "ARMv6 SIMD"
                                // SVE-capable ARM64 hosts append " (SVE detected, unused)" - the library runs the NEON path
 fmt.Println(cpu.HasAVX())      // true/false
 fmt.Println(cpu.HasAVX2())     // true/false
@@ -123,6 +123,9 @@ tier `i16.XCorr` uses) is detected only alongside AVX2 and its dispatch sits
 above it, so `avx2` and every token that cascades through it also clear AVXVNNI,
 while the `avxvnni` token clears only that tier (handy for A/B'ing the VNNI
 `XCorr` kernel against the plain AVX2 one on one machine).
+
+The 32-bit ARM kernels are a single tier with no token of its own: `all` turns
+them off.
 
 Unknown tokens are ignored (the library never panics or writes to stderr on env
 input). `cpu.Info()` reflects the cleared flags.
@@ -1277,6 +1280,11 @@ and FP16-widened variants elsewhere, plus an SDOT (FEAT_DotProd) fast path for
 `i8.DotProduct` (base-NEON `SMULL`/`SADALP` on cores without it). **SVE/SVE2 is detected but unused:** there are
 no SVE kernels yet, so an SVE-capable host (Graviton 3, Neoverse V1) still runs the
 NEON path, and `cpu.Info()` annotates this as `ARM64 NEON+FP16 (SVE detected, unused)`.
+
+32-bit ARM has ARMv6 kernels for `i16.DotProduct`, `i16.XCorr`, `i32.ScaleQ31` and
+`cint.Mul` on Linux and Android with `GOARM=6` or later, and runs pure Go for
+everything else. On a Raspberry Pi Zero W (ARM1176) they are 2.1x to 4.6x faster than
+the pure-Go path at 240 elements and up.
 
 The f16 per-architecture summary:
 

@@ -1,7 +1,8 @@
 # simd - project notes for AI assistants
 
-High-performance SIMD library in pure Go assembly (no CGO). AMD64 (SSE2/AVX/AVX-512)
-and ARM64 (NEON), with a Go fallback. Cross-compiles cleanly because there is no C.
+High-performance SIMD library in pure Go assembly (no CGO). AMD64 (SSE2/AVX/AVX-512),
+ARM64 (NEON) and a few 32-bit ARM integer kernels (ARMv6), with a Go fallback.
+Cross-compiles cleanly because there is no C.
 
 ## Hand-written assembly: reserved registers
 
@@ -56,6 +57,26 @@ suite cross-checks every `WORD` against `golang.org/x/arch/arm64asm` (see
 `asmcheck_test.go` / the public `asmcheck` package). When you add or change a `WORD`,
 verify the encoding with `aarch64-linux-gnu-as` + objdump or `arm64asm`.
 
+### ARM (32-bit)
+
+| Register | Reserved meaning | Safe to clobber? |
+|----------|------------------|------------------|
+| `g` (R10) | Current goroutine `g` | No (the assembler rejects the name `R10`, but takes `g` and `R(10)`) |
+| `R11`    | Assembler scratch (large constants and offsets, DIV/MOD) | No |
+| `R13`, `R15` | Stack pointer, program counter | No |
+| `R14`    | Link register | Not in a leaf kernel: `$0` frames do not save it |
+| `R12`    | Linker trampoline scratch | Yes in a leaf kernel |
+| `R9`     | GOT temporary when dynamically linked | Yes in a kernel that references no global |
+| `R0`-`R8` | General use (arguments arrive on the stack) | Yes |
+
+The kernels live in `*_arm.s` and `*_arm.go`, tagged `linux && arm.6`: `GOARM=5` has
+no SMLAD, and unaligned word loads are checked on Linux only. An operation with an
+ARMv6 kernel has its fallback for the remaining targets in `<pkg>_noasm.go`; every
+other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too. SMULL has a
+mnemonic, `MULL Rm, Rn, (RdHi, RdLo)`. SMLAD has none, so it is a `WORD` with its
+GNU-order name in the comment, which the suite checks against
+`golang.org/x/arch/arm/armasm`.
+
 ### AMD64: the dispatch guard is machine-checked, on three axes
 
 An amd64 kernel's body is checked against the CPU features its dispatch actually
@@ -98,9 +119,11 @@ happens, not about CPU features, and it applies to both architectures.
 - ARM64 is exercised on native ARM64 hardware (a Raspberry Pi 5, Cortex-A76):
   cross-compile, copy the test binary over, and run it there. No qemu emulation
   needed.
-- 32-bit targets run the pure-Go paths. `GOARCH=386 go test ./...` runs natively
-  on an amd64 Linux host (without `-race`, which linux/386 does not support). CI
-  runs it and vets 386, arm and mipsle.
+- 32-bit targets other than ARMv6 Linux run the pure-Go paths.
+  `GOARCH=386 go test ./...` runs natively on an amd64 Linux host (without `-race`,
+  which linux/386 does not support). CI runs it and vets 386, arm and mipsle.
+- 32-bit ARM kernels run in CI under qemu's ARM1176 model. Run them on ARMv6
+  hardware (a Raspberry Pi Zero or 1) as well, and measure thresholds only there.
 - `SIMD_DISABLE` is not part of Go's test cache key. Without `-count=1`, a masked
   `go test` can print cached results from an unmasked run.
 - Each SIMD primitive ships a Go reference, parity tests against the active SIMD

@@ -251,9 +251,9 @@ jobs:
       fail-fast: false
       matrix:
         # Every feature set below was read back through this repo's own cpu
-        # package under qemu-x86_64 8.2.2 (the version ubuntu-24.04 installs, so
-        # the one CI actually runs) and 10.0.11, and cross-checked by executing
-        # a probe instruction from each tier under each model. `tier` is the
+        # package under qemu-x86_64 8.2.2 and 10.0.11, and cross-checked by
+        # executing a probe instruction from each tier under each model. CI runs
+        # whichever version ubuntu-latest installs. `tier` is the
         # cpu.Info() string the model must report, asserted before the suite runs
         # because a model whose flags are silently ignored gives a green leg that
         # proves nothing: qemu accepts "+avx" on a base model that carries no
@@ -417,6 +417,68 @@ jobs:
           done
           exit "$fail"
 
+  armv6:
+    # Runs the 32-bit ARM kernels, which no other job executes. qemu's ARM1176 model
+    # is the ARMv6 core of the Raspberry Pi 1 and Zero, and it faults on newer
+    # instructions (checked with UDIV and MOVT), so a kernel that outruns its arm.6
+    # build tag fails here.
+    name: ARMv6 (qemu ARM1176)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      - name: Check that no other ARM build contains the kernels
+        # GOARM=5 cores have no SMLAD, and the unaligned word loads are checked on
+        # Linux only. go list catches a build tag widened on a .s file, go build and
+        # go vet one changed in only some of the files that belong together.
+        run: |
+          set -euo pipefail
+          check() {
+            asm=$(env GOARCH=arm "$@" go list -f '{{range .SFiles}}{{$.ImportPath}}/{{.}} {{end}}' ./...)
+            if [ -n "$asm" ]; then
+              echo "::error::an ARM build with $* contains ARMv6 assembly: $asm"
+              exit 1
+            fi
+            env GOARCH=arm "$@" go build ./...
+            env GOARCH=arm "$@" go vet ./...
+          }
+          check GOARM=5
+          check GOOS=openbsd
+
+      - name: Install qemu-user
+        # qemu-user-binfmt registers the interpreter, which
+        # cpu.TestSIMDDisableAllIntegration needs to re-execute its own binary.
+        run: sudo apt-get update && sudo apt-get install -y qemu-user qemu-user-binfmt
+
+      - name: Run the packages that have ARM assembly
+        env:
+          GOARCH: arm
+          GOARM: '6'
+          SIMD_TEST_EMULATED: '1'
+        run: |
+          set -euo pipefail
+          emu='qemu-arm -cpu arm1176'
+          # Without this check the job would still pass if cpu left the tier unset.
+          if ! out=$(SIMD_DISABLE_HELPER=1 go test -count=1 -exec "$emu" \
+                       -run '^TestHelperInfo$' -v ./cpu 2>&1) ||
+             ! grep -qx 'CPUINFO=ARMv6 SIMD' <<<"$out"; then
+            echo "::error::the ARMv6 tier is not selected under $emu"
+            printf '%s\n' "$out"
+            exit 1
+          fi
+          pkgs=$(go list -f '{{if .SFiles}}{{.ImportPath}}{{end}}' ./...)
+          test -n "$pkgs"
+          # shellcheck disable=SC2086 # one argument per package
+          go test -count=1 -exec "$emu" ./cpu $pkgs
+
   avx512-sde:
     # Execute the AVX-512 dispatch tier under Intel SDE. Without this leg the
     # AVX-512 kernels are never executed anywhere: the GitHub runners do not
@@ -493,7 +555,7 @@ jobs:
           # still pass while testing the AVX2 tier a dozen other legs already
           # cover. TestHelperInfo lives in cpu/disable_test.go and prints
           # cpu.Info() when SIMD_DISABLE_HELPER=1; the cross-isa job parses the
-          # same line, so its output format is load-bearing in two places.
+          # same line, and so does the armv6 job, so its output format is load-bearing.
           CGO_ENABLED=0 go test -c -o /tmp/cpu.test ./cpu
           #
           # Write to a file, not $(...): SDE's pind helper inherits stdout, so a

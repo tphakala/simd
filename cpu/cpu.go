@@ -31,6 +31,9 @@ type Features struct {
 	SVE2    bool
 	PMULL   bool // polynomial multiply (FEAT_PMULL) - used for CRC folding
 	DOTPROD bool // int8 dot product (FEAT_DotProd) - SDOT/UDOT
+
+	// 32-bit ARM features
+	ARMv6 bool // ARMv6 integer kernels (SMLAD, SMULL); linux builds with GOARM 6 or later
 }
 
 // X86 contains x86/AMD64 CPU features (populated on amd64).
@@ -38,6 +41,9 @@ var X86 Features
 
 // ARM64 contains ARM64 CPU features (populated on arm64).
 var ARM64 Features
+
+// ARM contains 32-bit ARM CPU features (populated on linux/arm with GOARM 6 or later).
+var ARM Features
 
 // HasAVX returns true if AVX is available.
 func HasAVX() bool { return X86.AVX }
@@ -113,6 +119,8 @@ func Info() string {
 //	pmull      PMULL only
 //	dotprod    DOTPROD only
 //	all        every flag (forces the pure-Go path everywhere)
+//
+// The 32-bit ARM kernels are a single tier, so only "all" turns them off.
 func applyDisable(f *Features, spec string) {
 	if spec == "" {
 		return // common case: SIMD_DISABLE unset, nothing to clear
