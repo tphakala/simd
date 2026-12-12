@@ -1215,7 +1215,8 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
   medians of 9 rounds, one process per point with the order alternated each round,
   pinned to one P-core, and speedups computed from the rounded nanoseconds shown,
   so for those four rows the division can be checked by hand. The i16 `XCorr`
-  rows were re-measured under each host's default governor.
+  rows were re-measured under each host's default governor, the AMD64 column with
+  `SIMD_DISABLE=avxvnni` so that it shows the AVX2 tier.
 
 ## Known Limitations
 
