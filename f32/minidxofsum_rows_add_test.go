@@ -206,7 +206,7 @@ func TestMinIdxOfSumRowsAdd_EmptyA(t *testing.T) {
 			dst[i] = 7
 			idxs[i] = 7
 		}
-		MinIdxOfSumRowsAdd(dst[:rows+2], idxs[:rows+2], node, nil, nil, 1<<40, -(1 << 40), limit, sentinel)
+		MinIdxOfSumRowsAdd(dst[:rows+2], idxs[:rows+2], node, nil, nil, math.MaxInt, math.MinInt, limit, sentinel)
 		for r := range rows {
 			if dst[r] != sentinel || idxs[r] != -1 {
 				t.Fatalf("limit=%v row %d: got (%v,%d) want (sentinel,-1)", limit, r, dst[r], idxs[r])

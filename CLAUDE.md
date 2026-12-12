@@ -98,6 +98,11 @@ happens, not about CPU features, and it applies to both architectures.
 - ARM64 is exercised on native ARM64 hardware (a Raspberry Pi 5, Cortex-A76):
   cross-compile, copy the test binary over, and run it there. No qemu emulation
   needed.
+- 32-bit targets run the pure-Go paths. `GOARCH=386 go test ./...` runs natively
+  on an amd64 Linux host (without `-race`, which linux/386 does not support). CI
+  runs it and vets 386, arm and mipsle.
+- `SIMD_DISABLE` is not part of Go's test cache key. Without `-count=1`, a masked
+  `go test` can print cached results from an unmasked run.
 - Each SIMD primitive ships a Go reference, parity tests against the active SIMD
   path, a bit-exactness check vs the per-element scalar path where applicable, and
   a `testing.AllocsPerRun == 0` allocation-free assertion.

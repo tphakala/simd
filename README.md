@@ -128,8 +128,8 @@ Unknown tokens are ignored (the library never panics or writes to stderr on env
 input). `cpu.Info()` reflects the cleared flags.
 
 ```sh
-SIMD_DISABLE=avx512 go test ./...   # run as if the CPU had no AVX-512
-SIMD_DISABLE=all go test ./...      # force the pure-Go path everywhere
+SIMD_DISABLE=avx512 go test -count=1 ./...   # run as if the CPU had no AVX-512
+SIMD_DISABLE=all go test -count=1 ./...      # force the pure-Go path everywhere
 ```
 
 The variable must be set before the process starts; it cannot be toggled at

@@ -10,6 +10,12 @@ env:
   GO_VERSION: '1.27'
   GOLANGCI_LINT_VERSION: 'v2.16.0'
   SDE_VERSION: '10.13.1'
+  # Limit for one test binary under qemu or SDE, where nothing else bounds it: a
+  # compiled test binary has no default -test.timeout, and an emulated process can
+  # also hang at exit, after PASS (#320). The slowest package takes about 2.5
+  # minutes, and cpu may wait 5 minutes on its own re-exec (subprocessTimeout in
+  # cpu/disable_test.go), so stay well above both.
+  EMULATED_PKG_LIMIT: 8m
 
 # Least-privilege default token scope for all jobs. Every job here only checks
 # out code and runs build/test/lint/vet, so read-only contents is sufficient.
@@ -20,6 +26,9 @@ jobs:
   test:
     name: Test
     runs-on: ${{ matrix.os }}
+    # Above go test's own 10 minute limit per package, so a hung test still
+    # reports its goroutine stacks before the job is cut off.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +101,23 @@ jobs:
           SIMD_DISABLE: avx2
         run: go test -count=1 ./...
 
+      - name: Run tests with all SIMD masked off
+        # The README documents this command as the way to run the pure-Go path
+        # everywhere. -count=1 for the same reason as above.
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          SIMD_DISABLE: all
+        run: go test -count=1 ./...
+
+      - name: Run tests as 32-bit (386)
+        # An amd64 kernel runs 386 binaries natively. This is the only leg that
+        # runs the tests with a 32-bit int. No -race, which linux/386 does not
+        # support, and no -count=1, because GOARCH is part of the test cache key.
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          GOARCH: '386'
+        run: go test ./...
+
       - name: Run tests with coverage
         if: matrix.coverage
         env:
@@ -108,6 +134,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -126,6 +153,7 @@ jobs:
   vet:
     name: Vet
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -133,7 +161,11 @@ jobs:
         # analyzer only checks the target arch's assembly, so an amd64-only
         # vet silently skips the arm64 .s files. Cross-arch vet here is what
         # catches frame-size / FP-offset mismatches in the NEON kernels.
-        goarch: [amd64, arm64]
+        #
+        # The 32-bit entries catch test constants that overflow a 32-bit int,
+        # which stop a whole test package from compiling there. mipsle has no
+        # kernels of its own, so it covers the pure-Go fallback.
+        goarch: [amd64, arm64, '386', arm, mipsle]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -152,6 +184,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -213,6 +246,7 @@ jobs:
     # single model instead of by their sum.
     name: Cross-ISA (${{ matrix.label }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -303,9 +337,10 @@ jobs:
           # aborts at the assignment below, before the error branch can run, so
           # discarding it left the one genuinely broken case with no diagnostic.
           CGO_ENABLED=0 go test -c -o /tmp/cpu.test ./cpu
-          if ! out=$(SIMD_DISABLE_HELPER=1 qemu-x86_64 -cpu "$MODEL" /tmp/cpu.test \
+          if ! out=$(SIMD_DISABLE_HELPER=1 timeout -k 30s 2m \
+                       qemu-x86_64 -cpu "$MODEL" /tmp/cpu.test \
                        -test.run='^TestHelperInfo$' -test.v 2>/tmp/qemu.err); then
-            echo "::error::qemu -cpu $MODEL failed to run the probe"
+            echo "::error::qemu -cpu $MODEL failed to run the probe, or did not exit within 2m"
             cat /tmp/qemu.err
             exit 1
           fi
@@ -370,10 +405,11 @@ jobs:
               continue
             fi
             echo "::group::$pkg @ qemu -cpu $MODEL"
-            if qemu-x86_64 -cpu "$MODEL" "$bin" -test.v; then
+            if timeout -k 30s "$EMULATED_PKG_LIMIT" \
+                 qemu-x86_64 -cpu "$MODEL" "$bin" -test.v; then
               echo "ok"
             else
-              echo "::error::$pkg failed under qemu -cpu $MODEL"
+              echo "::error::$pkg failed under qemu -cpu $MODEL (exit $?; the $EMULATED_PKG_LIMIT limit gives 124 or 137)"
               fail=1
             fi
             echo "::endgroup::"
@@ -410,6 +446,7 @@ jobs:
     # confirmation #75 asks for.
     name: AVX-512 (Intel SDE)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -458,16 +495,32 @@ jobs:
           # cpu.Info() when SIMD_DISABLE_HELPER=1; the cross-isa job parses the
           # same line, so its output format is load-bearing in two places.
           CGO_ENABLED=0 go test -c -o /tmp/cpu.test ./cpu
-          if ! out=$(SIMD_DISABLE_HELPER=1 "$SDE_PATH/sde64" -skx -- /tmp/cpu.test \
-                       -test.run='^TestHelperInfo$' -test.v 2>/tmp/sde.err); then
-            echo "::error::sde64 -skx failed to run the probe"
-            cat /tmp/sde.err
-            exit 1
-          fi
-          got=$(printf '%s\n' "$out" | sed -n 's/^[[:space:]]*CPUINFO=//p')
+          #
+          # Write to a file, not $(...): SDE's pind helper inherits stdout, so a
+          # stuck one would hold a command substitution open even after timeout
+          # has ended the probe.
+          rc=0
+          SIMD_DISABLE_HELPER=1 timeout -k 30s 2m \
+            "$SDE_PATH/sde64" -skx -- /tmp/cpu.test \
+            -test.run='^TestHelperInfo$' -test.v >/tmp/sde.out 2>/tmp/sde.err || rc=$?
+          got=$(sed -n 's/^[[:space:]]*CPUINFO=//p' /tmp/sde.out)
+          case "$rc" in
+            0) ;;
+            124|137)
+              # The emulator can hang at exit, after the probe has printed its
+              # answer (#320). The answer is all this step needs, so check it
+              # below and let the packages run.
+              echo "::warning::the sde64 -skx probe was killed (exit $rc; the 2m limit gives 124 or 137)"
+              ;;
+            *)
+              echo "::error::sde64 -skx failed to run the probe (exit $rc)"
+              cat /tmp/sde.out /tmp/sde.err
+              exit 1
+              ;;
+          esac
           if [ -z "$got" ]; then
-            echo "::error::probe emitted no CPUINFO line under sde64 -skx; TestHelperInfo skipped or its output format changed"
-            printf '%s\n' "$out"
+            echo "::error::probe emitted no CPUINFO line under sde64 -skx (exit $rc); it was killed first, TestHelperInfo was skipped, or its output format changed"
+            cat /tmp/sde.out /tmp/sde.err
             exit 1
           fi
           if [ "$got" != "AMD64 AVX-512" ]; then
@@ -518,10 +571,15 @@ jobs:
             echo "::group::$pkg @ sde64 -skx"
             # -race is deliberately absent: the native legs cover it, and it
             # multiplies an already emulated run.
-            if "$SDE_PATH/sde64" -skx -- "$bin" -test.v; then
+            #
+            # sde64 execs into the test binary, so timeout bounds the test itself.
+            # SDE's pind helper runs in its own process group and can be left
+            # behind, which is harmless here because nothing waits for it.
+            if timeout -k 30s "$EMULATED_PKG_LIMIT" \
+                 "$SDE_PATH/sde64" -skx -- "$bin" -test.v; then
               echo "ok"
             else
-              echo "::error::$pkg failed under sde64 -skx"
+              echo "::error::$pkg failed under sde64 -skx (exit $?; the $EMULATED_PKG_LIMIT limit gives 124 or 137)"
               fail=1
             fi
             echo "::endgroup::"

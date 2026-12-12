@@ -4,6 +4,8 @@ package i16
 
 import (
 	"math"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
@@ -252,6 +254,18 @@ func TestDotAMD64_Clamp(t *testing.T) {
 	}
 }
 
+// maskedAll reports whether SIMD_DISABLE carries the "all" token, the only one
+// that clears SSE2. The dispatch tests below use it to tell a deliberate mask
+// from a dispatcher that lost a baseline feature.
+func maskedAll() bool {
+	for tok := range strings.SplitSeq(os.Getenv("SIMD_DISABLE"), ",") {
+		if strings.EqualFold(strings.TrimSpace(tok), "all") {
+			return true
+		}
+	}
+	return false
+}
+
 // TestDotDispatch_ReachesSIMD asserts that DotProduct actually routes to a SIMD
 // kernel rather than silently falling back to the Go reference. See the arm64
 // counterpart for why this must be a white-box check: the kernels are
@@ -267,7 +281,7 @@ func TestDotDispatch_ReachesSIMD(t *testing.T) {
 	}
 	// SSE2 is in the GOAMD64=v1 baseline, so on amd64 the dot product must
 	// always have a SIMD path: a false hasSSE2 means every call runs scalar.
-	if !hasSSE2 {
+	if !hasSSE2 && !maskedAll() {
 		t.Fatal("hasSSE2 is false on amd64: PMADDWD is SSE2 baseline, so DotProduct should never fall back to Go here")
 	}
 	if minSSE2Dot > 2*8 || minAVX2Dot > 2*16 {
@@ -433,7 +447,7 @@ func TestXCorrDispatch_ReachesSIMD(t *testing.T) {
 	if hasAVXVNNI && !hasAVX2 {
 		t.Fatal("hasAVXVNNI is true but hasAVX2 is false: the AVX-VNNI tier would dispatch on a CPU its accumulators cannot run on")
 	}
-	if !hasSSE2 {
+	if !hasSSE2 && !maskedAll() {
 		t.Fatal("hasSSE2 is false on amd64: PMADDWD is SSE2 baseline, so XCorr should never fall back to Go here")
 	}
 	// One vector block each, matching the kernel bodies. A bound of 2x the
