@@ -11,10 +11,11 @@ import (
 	"github.com/tphakala/simd/cpu"
 )
 
-// TestDispatch_ReachesARMv6 pins the dispatch state ScaleQ31, GainQ31 and MaxAbs
-// depend on. The kernels are bit-identical to the Go loops, so a dispatcher that sent
-// every call to Go would pass every parity test. It must not call t.Parallel(): it
-// reads package-level dispatch state.
+// TestDispatch_ReachesARMv6 pins the flag and the thresholds the dispatchers of
+// ScaleQ31, GainQ31 and MaxAbs compare with. The kernels are bit-identical to the Go
+// loops, so no parity test fails when one of these sends every call to Go.
+// TestArmKernelDispatchRequiresARMv6 in the root package checks that the dispatchers
+// test the flag. It must not call t.Parallel(): it reads package-level dispatch state.
 func TestDispatch_ReachesARMv6(t *testing.T) {
 	if hasARMv6 != cpu.ARM.ARMv6 {
 		t.Fatalf("hasARMv6 = %v but cpu.ARM.ARMv6 = %v: dispatch flag is not wired to the cpu package", hasARMv6, cpu.ARM.ARMv6)
