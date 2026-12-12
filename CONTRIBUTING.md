@@ -17,7 +17,7 @@ Thank you for your interest in contributing to the SIMD library! This document p
 
 ### Prerequisites
 
-- Go 1.25 or later
+- Go 1.26 or later
 - GCC (for C reference implementation tests)
 - golangci-lint (for linting)
 

@@ -3992,7 +3992,7 @@ vecMatBlock2NEON_row:
 // it pays for one square root chain instead of two (a two-lane FSQRT costs about
 // two scalar ones). A band's last odd line takes the scalar chain too.
 //
-// The go1.25 floor assembles none of the vector float mnemonics used here, so
+// The go1.26 floor assembles none of the vector float mnemonics used here, so
 // they are WORD encodings; the decoded form is in the comment (checked by
 // TestArm64WordEncodings).
 //
