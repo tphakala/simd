@@ -1,9 +1,9 @@
 // Package asmcheck validates this repository's hand-written assembly.
 //
-// Two independent checks live here. ARM64 hand-encoded WORD directives are
-// decoded and compared against the instruction their comment claims, using the
-// same disassembler go tool objdump uses. AMD64 kernels are classified by the
-// x86 SIMD feature level their instructions require, so a kernel's body cannot
+// Two independent checks live here. Hand-encoded ARM64 and 32-bit ARM WORD
+// directives are decoded and compared against the instruction their comment claims,
+// using the same disassemblers go tool objdump uses. AMD64 kernels are classified by
+// the x86 SIMD feature level their instructions require, so a kernel's body cannot
 // outrun the CPU feature its dispatch guard demands.
 //
 // Both are pure source analysis, so they run on any architecture with no ARM or
@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/arch/arm/armasm"
 	"golang.org/x/arch/arm64/arm64asm"
 )
 
@@ -51,8 +52,8 @@ type Directive struct {
 	Source  CommentSource
 }
 
-// ScanSource parses every ARM64 WORD $0x... directive in src, associating each
-// with its inline comment, or the comment on the line directly above it. For the
+// ScanSource parses every ARM64 or 32-bit ARM WORD $0x... directive in src, associating
+// each with its inline comment, or the comment on the line directly above it. For the
 // AMD64 feature-level scanner see ScanX86Source.
 func ScanSource(src string) []Directive {
 	lines := strings.Split(src, "\n")
@@ -126,6 +127,8 @@ func ParseWordLine(line string) (hex uint32, comment string, ok bool) {
 }
 
 // Decode returns the GNU-syntax disassembly of a 32-bit ARM64 instruction word.
+// It is not safe for concurrent use, because arm64asm writes package state without
+// synchronization.
 func Decode(hex uint32) (string, error) {
 	var b [4]byte
 	binary.LittleEndian.PutUint32(b[:], hex)
@@ -134,6 +137,18 @@ func Decode(hex uint32) (string, error) {
 		return "", err
 	}
 	return arm64asm.GNUSyntax(inst), nil
+}
+
+// DecodeARM is Decode for a 32-bit ARM (A32) instruction word, with the same limit
+// on concurrent use.
+func DecodeARM(hex uint32) (string, error) {
+	var b [4]byte
+	binary.LittleEndian.PutUint32(b[:], hex)
+	inst, err := armasm.Decode(b[:], armasm.ModeARM)
+	if err != nil {
+		return "", err
+	}
+	return armasm.GNUSyntax(inst), nil
 }
 
 // Normalize canonicalizes an instruction string for comparison: upper case,
@@ -153,9 +168,11 @@ func Normalize(s string) string {
 	return mnem
 }
 
-// Verify decodes hex and checks it against the claimed instruction text. The
-// decoded instruction must equal the claim or be a token-boundary prefix of it,
-// so comments may carry a trailing free-form annotation after the operands.
+// Verify decodes hex as an ARM64 instruction and checks it against the claimed
+// instruction text. The decoded instruction must equal the claim or be a
+// token-boundary prefix of it, so comments may carry a trailing free-form annotation
+// after the operands. For a 32-bit ARM word, pass the result of DecodeARM to
+// VerifyDecoded instead. Like Decode, it is not safe for concurrent use.
 func Verify(hex uint32, claimed string) Result {
 	gnu, err := Decode(hex)
 	if err != nil {

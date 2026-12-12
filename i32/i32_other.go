@@ -18,7 +18,6 @@ func sumSqShiftedQ31I32(a []int32, shift int) int32 { return sumSqShiftedQ31Go(a
 
 func negWhereNegI32(dst, mag []int32, sign []float32) { negWhereNegGo(dst, mag, sign) }
 
-func scaleQ31I32(dst, a []int32, k int32) { scaleQ31Go(dst, a, k) }
 func scaleQ15I32(dst, a []int32, k int16) { scaleQ15Go(dst, a, k) }
 
 func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int) {

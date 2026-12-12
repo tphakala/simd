@@ -100,8 +100,8 @@ func xcorrGo(dst []int32, x, y []int16) {
 // dst[0:4]. y must hold len(x)+3 elements, the window xcorrWindow returns.
 //
 // The loop is deliberately not unrolled. Unrolling by four to avoid the y0..y2
-// shift, as libopus does, measured slower on the 32-bit targets this path
-// matters most on: 25% on a Cortex-A53 and 17% on 386 (240 samples, 64 lags).
+// shift, as libopus does, measured slower on 32-bit targets: 25% on a Cortex-A53
+// and 17% on 386 (240 samples, 64 lags).
 func xcorr4Go(dst []int32, x, y []int16) {
 	var s0, s1, s2, s3 int32
 	y0, y1, y2 := int32(y[0]), int32(y[1]), int32(y[2])
