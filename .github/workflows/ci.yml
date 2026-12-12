@@ -9,6 +9,7 @@ on:
 env:
   GO_VERSION: '1.27'
   GOLANGCI_LINT_VERSION: 'v2.16.0'
+  SDE_VERSION: '10.13.1'
 
 # Least-privilege default token scope for all jobs. Every job here only checks
 # out code and runs build/test/lint/vet, so read-only contents is sufficient.
@@ -422,7 +423,7 @@ jobs:
       - name: Install Intel SDE
         uses: petarpetrovt/setup-sde@6d2773bc0ef3005fd52e0ae0bb91782321793aec # v6.0
         with:
-          sdeVersion: 10.13.1
+          sdeVersion: ${{ env.SDE_VERSION }}
 
       - name: Assert SDE is the pinned version
         run: |
@@ -443,7 +444,7 @@ jobs:
           IFS= read -r ver <<<"$banner"
           echo "$ver"
           case "$ver" in
-            *"Version:  10.13.1 external"*) ;;
+            *"Version:  ${SDE_VERSION} external"*) ;;
             *) echo "::error::unexpected SDE version: $ver"; exit 1 ;;
           esac
 
