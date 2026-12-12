@@ -3,6 +3,7 @@ package i32
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 )
 
@@ -114,8 +115,13 @@ func TestMaxAbs_Random(t *testing.T) {
 			if want := maxAbsGo(a); got != want {
 				t.Fatalf("MaxAbs n=%d trial=%d = %d, want %d (reference)", n, trial, got, want)
 			}
-			if want := maxAbsOracle(a); got != want {
+			want := maxAbsOracle(a)
+			if got != want {
 				t.Fatalf("MaxAbs n=%d trial=%d = %d, want %d (oracle)", n, trial, got, want)
+			}
+			// maxAbsGo runs the block form on 32-bit targets only, so call it directly.
+			if got := maxAbsBlockGo(a); got != want {
+				t.Fatalf("maxAbsBlockGo n=%d trial=%d = %d, want %d (oracle)", n, trial, got, want)
 			}
 		}
 	}
@@ -160,17 +166,37 @@ func TestMaxAbs_Cases(t *testing.T) {
 // VPABSD/ABS-based kernel would be caught on every backend.
 func TestMaxAbs_Divergence(t *testing.T) {
 	for _, n := range []int{2, 3, 4, 5, 8, 9, 16, 17} {
-		a := make([]int32, n)
-		for i := range a {
-			a[i] = -3
+		// The block form tracks a running peak, so MinInt32 must also be caught after
+		// a peak has been set, in a block and in the tail.
+		for pos := range n {
+			a := slices.Repeat([]int32{-3}, n)
+			a[pos] = math.MinInt32
+			got := MaxAbs(a)
+			if got != -3 {
+				t.Fatalf("MaxAbs divergence n=%d pos=%d = %d, want -3 (celtMaxabs32)", n, pos, got)
+			}
+			if wrong := absThenMax(a); got == wrong {
+				t.Fatalf("MaxAbs divergence n=%d matched abs-then-max (%d): it must NOT be built on VPABSD", n, wrong)
+			}
+			if got := maxAbsBlockGo(a); got != -3 {
+				t.Fatalf("maxAbsBlockGo divergence n=%d pos=%d = %d, want -3 (celtMaxabs32)", n, pos, got)
+			}
 		}
-		a[0] = math.MinInt32
-		got := MaxAbs(a)
-		if got != -3 {
-			t.Fatalf("MaxAbs divergence n=%d = %d, want -3 (celtMaxabs32)", n, got)
-		}
-		if wrong := absThenMax(a); got == wrong {
-			t.Fatalf("MaxAbs divergence n=%d matched abs-then-max (%d): it must NOT be built on VPABSD", n, wrong)
+	}
+}
+
+// TestMaxAbs_PeakGrowsByOne raises the running peak by one, up or down, at each
+// position. It pins both edges of the block form's range check: an off-by-one there
+// misses only a value just past the peak, which random data does not produce.
+func TestMaxAbs_PeakGrowsByOne(t *testing.T) {
+	const n = 15 // three blocks and a tail of three
+	for pos := range n {
+		for _, v := range []int32{4, -4} {
+			a := slices.Repeat([]int32{3}, n)
+			a[pos] = v
+			if got := maxAbsBlockGo(a); got != 4 {
+				t.Fatalf("maxAbsBlockGo a[%d]=%d: got %d, want 4", pos, v, got)
+			}
 		}
 	}
 }

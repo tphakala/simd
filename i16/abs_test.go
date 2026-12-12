@@ -2,6 +2,7 @@ package i16
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -165,6 +166,10 @@ func TestMaxAbs(t *testing.T) {
 		if got != oracle {
 			t.Errorf("MaxAbs n=%d: got %d, want %d (oracle)", n, got, oracle)
 		}
+		// maxAbsGo runs the block form on 32-bit targets only, so call it directly.
+		if got := maxAbsBlockGo(a); got != oracle {
+			t.Errorf("maxAbsBlockGo n=%d: got %d, want %d (oracle)", n, got, oracle)
+		}
 	}
 }
 
@@ -182,6 +187,9 @@ func TestMaxAbs_MinInt16(t *testing.T) {
 			if got := MaxAbs(a); got != 32768 {
 				t.Fatalf("MaxAbs n=%d pos=%d: got %d, want 32768", n, pos, got)
 			}
+			if got := maxAbsBlockGo(a); got != 32768 {
+				t.Fatalf("maxAbsBlockGo n=%d pos=%d: got %d, want 32768", n, pos, got)
+			}
 		}
 	}
 	// Without the plant the result stays inside int16 range.
@@ -194,6 +202,22 @@ func TestMaxAbs_MinInt16(t *testing.T) {
 	a[17] = math.MaxInt16
 	if got := MaxAbs(a); got != math.MaxInt16 {
 		t.Errorf("MaxAbs without MinInt16 = %d, want %d", got, math.MaxInt16)
+	}
+}
+
+// TestMaxAbs_PeakGrowsByOne raises the running peak by one, up or down, at each
+// position. It pins both edges of the block form's range check: an off-by-one there
+// misses only a value just past the peak, which random data does not produce.
+func TestMaxAbs_PeakGrowsByOne(t *testing.T) {
+	const n = 15 // three blocks and a tail of three
+	for pos := range n {
+		for _, v := range []int16{4, -4} {
+			a := slices.Repeat([]int16{3}, n)
+			a[pos] = v
+			if got := maxAbsBlockGo(a); got != 4 {
+				t.Fatalf("maxAbsBlockGo a[%d]=%d: got %d, want 4", pos, v, got)
+			}
+		}
 	}
 }
 

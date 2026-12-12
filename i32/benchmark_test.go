@@ -1,6 +1,10 @@
 package i32
 
-import "testing"
+import (
+	"math"
+	"math/rand"
+	"testing"
+)
 
 // Benchmarks pair the dispatched (SIMD) path with the pure-Go baseline so the
 // speedup is visible directly. SetBytes counts the three buffers touched
@@ -283,24 +287,34 @@ func BenchmarkButterflyGo_25(b *testing.B)   { benchmarkButterfly(b, 25, butterf
 func BenchmarkButterflyGo_1000(b *testing.B) { benchmarkButterfly(b, 1000, butterflyGo) }
 func BenchmarkButterflyGo_1003(b *testing.B) { benchmarkButterfly(b, 1003, butterflyGo) }
 
-// MaxAbs is a reduction reading a single slice, like Sum: SetBytes counts a.
+// MaxAbs is a reduction reading a single slice, like Sum: SetBytes counts a. The
+// window slides over two tones plus noise: the pure-Go loops branch on the data, so a
+// ramp would time only the path where each element is a new maximum, and one fixed
+// window would let the branch predictor learn it.
 func benchmarkMaxAbs(b *testing.B, n int, fn func(a []int32) int32) {
 	b.Helper()
-	a := make([]int32, n)
-	for i := range a {
-		a[i] = int32(i*7 - 3000)
+	const starts = 1024
+	rng := rand.New(rand.NewSource(1))
+	sig := make([]int32, n+starts)
+	for i := range sig {
+		t := float64(i)
+		sig[i] = int32(1e8*math.Sin(t*0.058) + 5e7*math.Sin(t*0.31) + 5e7*(rng.Float64()-0.5))
 	}
 	b.SetBytes(int64(n) * 4)
-	for b.Loop() {
-		_ = fn(a)
+	for off := 0; b.Loop(); off = (off + 13) % starts {
+		_ = fn(sig[off : off+n])
 	}
 }
 
+func BenchmarkMaxAbs_8(b *testing.B)    { benchmarkMaxAbs(b, 8, MaxAbs) }
 func BenchmarkMaxAbs_25(b *testing.B)   { benchmarkMaxAbs(b, 25, MaxAbs) }
+func BenchmarkMaxAbs_64(b *testing.B)   { benchmarkMaxAbs(b, 64, MaxAbs) }
 func BenchmarkMaxAbs_1000(b *testing.B) { benchmarkMaxAbs(b, 1000, MaxAbs) }
 func BenchmarkMaxAbs_1003(b *testing.B) { benchmarkMaxAbs(b, 1003, MaxAbs) }
 
+func BenchmarkMaxAbsGo_8(b *testing.B)    { benchmarkMaxAbs(b, 8, maxAbsGo) }
 func BenchmarkMaxAbsGo_25(b *testing.B)   { benchmarkMaxAbs(b, 25, maxAbsGo) }
+func BenchmarkMaxAbsGo_64(b *testing.B)   { benchmarkMaxAbs(b, 64, maxAbsGo) }
 func BenchmarkMaxAbsGo_1000(b *testing.B) { benchmarkMaxAbs(b, 1000, maxAbsGo) }
 func BenchmarkMaxAbsGo_1003(b *testing.B) { benchmarkMaxAbs(b, 1003, maxAbsGo) }
 

@@ -14,8 +14,8 @@
 // The scalar multiply is S_MUL(x, c) = int32(int64(x) * int64(c) >> 15): a
 // TRUNCATING Q15 multiply (an arithmetic right shift, NO rounding constant),
 // exactly the integer MULT16_32_Q15 of libopus. Every add and subtract wraps in
-// int32 (two's complement, no saturation). The products are always formed in a
-// 64-bit intermediate that never overflows (|int32 * int16| <= 2^46), so only the
+// int32 (two's complement, no saturation). The result is always that of the full
+// product, which never overflows 64 bits (|int32 * int16| <= 2^46), so only the
 // final int32 cast wraps: the extreme MinInt32 * MinInt16 = 2^46 shifts to 2^31
 // and wraps to MinInt32. The SIMD and pure-Go paths are bit-identical across the
 // full int32 range; there is no relaxed tier.
