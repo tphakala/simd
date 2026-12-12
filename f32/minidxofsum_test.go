@@ -578,7 +578,8 @@ func TestMinIdxOfSumRows_UnalignedOperands(t *testing.T) {
 // zero-allocation contract from the CALLER's side. The buffers are declared
 // INSIDE the measured closure deliberately: hoisting them out measures only the
 // function's own allocations and passes even when it leaks its parameters,
-// forcing every caller to heap-allocate. See i16/xcorr_test.go:284-291.
+// forcing every caller to heap-allocate. See TestXCorr_AllocFree in
+// i16/xcorr_test.go.
 func TestMinIdxOfSum_AllocFree(t *testing.T) {
 	if n := testing.AllocsPerRun(100, func() {
 		var a [17]float32
