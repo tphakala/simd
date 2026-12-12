@@ -37,7 +37,7 @@
 //     kernels exist yet, so SVE hosts run the NEON path.
 //   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct
 //     and i16.XCorr (SMLAD), i32.ScaleQ31 and i32.GainQ31 (SMMUL), cint.Mul
-//     (SMULL), i16.MaxAbs (UADD16) and i32.MaxAbs; pure Go for the rest.
+//     (SMULL), i16.MaxAbs (SSUB16, SEL) and i32.MaxAbs; pure Go for the rest.
 //   - Other: Pure Go fallback
 //
 // f16 is a storage type: SIMD acceleration is ARM64-only for compute (NEON+FP16),

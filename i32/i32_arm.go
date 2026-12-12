@@ -9,15 +9,14 @@ import "github.com/tphakala/simd/cpu"
 var hasARMv6 = cpu.ARM.ARMv6
 
 // Dispatch thresholds, set for ARM1176 (Raspberry Pi Zero W), the core these kernels
-// are for. A public call there is ahead of a pure-Go build by 1.2x for ScaleQ31 at 4
-// elements, by 1.4x for GainQ31 at 8 (1.2x for a gain below -0.5) and by 1.5x for
-// MaxAbs at 4. On a Cortex-A72 in 32-bit mode ScaleQ31 breaks even at 7, GainQ31 is
-// about 5% behind at 8 and ahead from 12, and MaxAbs is ahead from 4. The kernels are
-// correct at any length, so these are performance cuts only.
+// are for. A call there is ahead of the same call with the kernels turned off by 1.2x
+// for ScaleQ31 at 4 elements and by 1.4x for GainQ31 at 8 (1.2x for a gain below -0.5).
+// On a Cortex-A72 in 32-bit mode ScaleQ31 breaks even at 7, and GainQ31 is about 5%
+// behind at 8 and ahead from 12. Both kernels are correct at any length, so these are
+// performance cuts only.
 const (
 	minARMv6ScaleQ31 = 4
 	minARMv6GainQ31  = 8
-	minARMv6MaxAbs   = 4
 )
 
 func scaleQ31I32(dst, a []int32, k int32) {
@@ -36,8 +35,10 @@ func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int) {
 	gainQ31Go(dst, a, gain, preShift, postShift)
 }
 
+// maxAbsI32 has no length threshold: on ARM1176 the kernel is ahead of maxAbsGo at
+// every length.
 func maxAbsI32(a []int32) int32 {
-	if hasARMv6 && len(a) >= minARMv6MaxAbs {
+	if hasARMv6 {
 		return maxAbsARMv6(a)
 	}
 	return maxAbsGo(a)
