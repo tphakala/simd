@@ -9,8 +9,8 @@ import (
 	"github.com/tphakala/simd/cpu"
 )
 
-// TestDispatch_ReachesARMv6 pins the flag the dispatchers of DotProduct, XCorr and
-// MaxAbs test, and the thresholds of the first two. The kernels are bit-identical to
+// TestDispatch_ReachesARMv6 pins the flag the dispatchers of DotProduct,
+// DotProductShifted, XCorr and MaxAbs test, and the thresholds of the first three. The kernels are bit-identical to
 // the Go loops, so no parity test fails when one of these sends every call to Go.
 // TestArmKernelDispatchRequiresARMv6 in the root package checks that the dispatchers
 // test the flag. It must not call t.Parallel(): it reads package-level dispatch state.
@@ -20,6 +20,9 @@ func TestDispatch_ReachesARMv6(t *testing.T) {
 	}
 	if minARMv6Dot > 2*8 {
 		t.Fatalf("minARMv6Dot = %d exceeds two kernel blocks: short dot products would run the Go loop", minARMv6Dot)
+	}
+	if minARMv6DotShifted > 2*4 {
+		t.Fatalf("minARMv6DotShifted = %d exceeds two kernel blocks: short calls would run the Go loop", minARMv6DotShifted)
 	}
 	if minARMv6XCorr > 2*4 {
 		t.Fatalf("minARMv6XCorr = %d: correlations of short x would run the Go loop", minARMv6XCorr)
@@ -61,4 +64,8 @@ func TestXCorr4ARMv6_ParityWithOracle(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDotShiftedARMv6_ParityWithOracle(t *testing.T) {
+	checkDotShiftedKernel(t, dotShiftedARMv6)
 }

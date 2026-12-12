@@ -11,7 +11,7 @@ import (
 // overlaid on an input, then compared under both the Go and SIMD kernels. The
 // length-changing shuffles (Interleave2, Deinterleave2), the valid convolutions
 // (FIRValidQ15 and FIRSymValidQ15, whose dst is shorter than x), the in-place pair transform
-// (Butterfly) and the reductions (Sum, MaxAbs, MinMax, SumSqShiftedQ31) do not take an
+// (Butterfly) and the reductions (Sum, DotProduct, MaxAbs, MinMax, SumSqShiftedQ31) do not take an
 // element-for-element dst overlay and are not swept here; see the package doc. It
 // asserts nothing about how a shifted overlay (dst offset from an input)
 // corrupts, which is undefined.
@@ -87,6 +87,8 @@ func i32AliasCases() []aliastest.Case {
 		aliastest.UnaryCase("ScaleQ31", aliasEqI32, aliasGenI32, func(dst, a []int32) { ScaleQ31(dst, a, aliasScaleKI32) }),
 		aliastest.UnaryCase("ScaleQ15", aliasEqI32, aliasGenI32, func(dst, a []int32) { ScaleQ15(dst, a, aliasScaleKI16) }),
 		aliastest.UnaryCase("GainQ31", aliasEqI32, aliasGenI32, func(dst, a []int32) { GainQ31(dst, a, aliasGainG, aliasGainPre, aliasGainPost) }),
+		aliastest.UnaryCase("ShiftRight", aliasEqI32, aliasGenI32, func(dst, a []int32) { ShiftRight(dst, a, aliasGainPost) }),
+		aliastest.UnaryCase("ShiftRightRound", aliasEqI32, aliasGenI32, func(dst, a []int32) { ShiftRightRound(dst, a, aliasGainPost) }),
 		negWhereNegAliasCase(),
 	}
 }

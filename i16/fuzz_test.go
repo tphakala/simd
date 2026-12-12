@@ -99,7 +99,8 @@ func addDotLenSeeds(f *testing.F) {
 // the fuzzer readily builds inputs whose int32 accumulator overflows, which is
 // exactly where a saturating or mis-reassociated kernel would diverge. It also
 // checks dotOracle, so a fault in the reference itself cannot hide by agreeing
-// with the kernels.
+// with the kernels. DotProductShifted runs on the same operands, with a shift taken from
+// the first byte.
 func FuzzI16Dot(f *testing.F) {
 	addDotLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {
@@ -112,6 +113,12 @@ func FuzzI16Dot(f *testing.F) {
 		}
 		if want := dotOracle(a, b); got != want {
 			t.Fatalf("DotProduct(len=%d) = %d, want %d (int64 oracle)", h, got, want)
+		}
+		if h > 0 {
+			shift := int(raw[0]) & dotShiftMax
+			if got, want := DotProductShifted(a, b, shift), dotShiftedOracle(a, b, shift); got != want {
+				t.Fatalf("DotProductShifted(len=%d, shift=%d) = %d, want %d", h, shift, got, want)
+			}
 		}
 		// Mismatched lengths must clamp, not read out of bounds. Both orders:
 		// the kernels take min(len(a), len(b)) from two separate slice headers,

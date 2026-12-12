@@ -214,8 +214,8 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesSIMD pins the dispatch state Sum and Abs depend
-// on. It has to be a white-box check: the kernels are bit-identical to the Go
+// TestTier3Dispatch_ReachesSIMD pins the dispatch state Sum, Abs, DotProduct
+// and the right shifts depend on. It has to be a white-box check: the kernels are bit-identical to the Go
 // references by design, so a dispatcher that silently routed every call to Go
 // would pass every parity test in this package. Below AVX2 the Go reference
 // is the intended path. It must not call t.Parallel(): it reads
@@ -234,6 +234,9 @@ func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 	if minAVX2Sum > 16 || minAVX2Abs > 16 {
 		t.Fatalf("tier-3 AVX2 thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
 			minAVX2Sum, minAVX2Abs)
+	}
+	if minAVX2Dot > 16 || minAVX2ShiftRight > 16 {
+		t.Fatalf("AVX2 thresholds exceed two vector blocks (DotProduct %d, ShiftRight %d)", minAVX2Dot, minAVX2ShiftRight)
 	}
 }
 
@@ -268,4 +271,18 @@ func TestMinMaxAVX2_ParityWithGo(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDotAVX2_ParityWithOracle(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	checkDotKernel(t, dotAVX2)
+}
+
+func TestShiftRightAVX2_ParityWithGo(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	checkShiftRightKernel(t, shiftRightAVX2)
 }

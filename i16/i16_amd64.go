@@ -226,3 +226,20 @@ func interleave2SSE2(dst, a, b []int16)
 
 //go:noescape
 func deinterleave2SSE2(a, b, src []int16)
+
+// minAVX2DotShifted is the kernel's 8-wide block, between its 16-wide body and a 4-wide
+// block. The kernel is correct at any length, so this is a performance cut only. A
+// DotProductShifted call on an i7-1260P is ahead of the same call with the kernels
+// turned off at every length from 8 up: 4.9 vs 7.3 ns at 8, 4.8 vs 8.0 at 12 and
+// 23 vs 210 at 480.
+const minAVX2DotShifted = 8
+
+func dotShiftedI16(a, b []int16, shift int) int32 {
+	if hasAVX2 && len(a) >= minAVX2DotShifted {
+		return dotShiftedAVX2(a, b, shift)
+	}
+	return dotShiftedGo(a, b, shift)
+}
+
+//go:noescape
+func dotShiftedAVX2(a, b []int16, shift int) int32

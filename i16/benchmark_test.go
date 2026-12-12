@@ -100,6 +100,19 @@ func BenchmarkDotProductGo_248(b *testing.B)  { benchmarkDot(b, 248, dotGo) }
 func BenchmarkDotProductGo_480(b *testing.B)  { benchmarkDot(b, 480, dotGo) }
 func BenchmarkDotProductGo_4096(b *testing.B) { benchmarkDot(b, 4096, dotGo) }
 
+func benchmarkDotShifted(b *testing.B, n int, fn func(a, c []int16, shift int) int32) {
+	b.Helper()
+	benchmarkDot(b, n, func(a, c []int16) int32 { return fn(a, c, 3) })
+}
+
+func BenchmarkDotProductShifted_8(b *testing.B)   { benchmarkDotShifted(b, 8, DotProductShifted) }
+func BenchmarkDotProductShifted_60(b *testing.B)  { benchmarkDotShifted(b, 60, DotProductShifted) }
+func BenchmarkDotProductShifted_480(b *testing.B) { benchmarkDotShifted(b, 480, DotProductShifted) }
+
+func BenchmarkDotProductShiftedGo_8(b *testing.B)   { benchmarkDotShifted(b, 8, dotShiftedGo) }
+func BenchmarkDotProductShiftedGo_60(b *testing.B)  { benchmarkDotShifted(b, 60, dotShiftedGo) }
+func BenchmarkDotProductShiftedGo_480(b *testing.B) { benchmarkDotShifted(b, 480, dotShiftedGo) }
+
 // XCorr benchmarks use the shape pitch analysis calls at: a 240-element frame
 // correlated over a sweep of lags. SetBytes counts x once plus the y span the
 // lags cover.

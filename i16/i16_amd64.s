@@ -1323,3 +1323,85 @@ mm_i16_reduce:
     MOVW DX, maxVal+26(FP)
     VZEROUPPER
     RET
+
+// func dotShiftedAVX2(a, b []int16, shift int) int32
+// Sums (a[i]*b[i]) >> shift in wrapping int32 lanes over len(a) elements; b must be at
+// least as long. VPMADDWD would add two products before the shift, so the main loop
+// builds each int32 product from its halves. The 8-wide and 4-wide blocks zero-extend
+// instead: the upper word of every lane is then 0, and VPMADDWD gives one exact product.
+TEXT ·dotShiftedAVX2(SB), NOSPLIT, $0-60
+    MOVQ a_base+0(FP), SI
+    MOVQ a_len+8(FP), DX
+    MOVQ b_base+24(FP), DI
+    MOVQ shift+48(FP), CX      // CL = shift for the scalar tail
+    VMOVQ CX, X5               // a VEX move avoids the AVX-SSE transition cost (#268)
+    VPXOR Y0, Y0, Y0
+    VPXOR Y1, Y1, Y1
+    SUBQ $16, DX
+    JLT  dotshifted_avx2_block8
+
+dotshifted_avx2_loop16:
+    VMOVDQU (SI), Y2
+    VMOVDQU (DI), Y3
+    VPMULLW Y3, Y2, Y4         // low halves of the products
+    VPMULHW Y3, Y2, Y2         // high halves
+    VPUNPCKLWD Y2, Y4, Y3      // int32 products
+    VPUNPCKHWD Y2, Y4, Y4
+    VPSRAD X5, Y3, Y3
+    VPSRAD X5, Y4, Y4
+    VPADDD Y3, Y0, Y0
+    VPADDD Y4, Y1, Y1
+    ADDQ $32, SI
+    ADDQ $32, DI
+    SUBQ $16, DX
+    JGE  dotshifted_avx2_loop16
+
+dotshifted_avx2_block8:
+    TESTQ $8, DX               // DX = n % 16 - 16, whose low four bits are n % 16
+    JZ   dotshifted_avx2_fold
+    VPMOVZXWD (SI), Y2
+    VPMOVZXWD (DI), Y3
+    VPMADDWD Y3, Y2, Y2
+    VPSRAD X5, Y2, Y2
+    VPADDD Y2, Y0, Y0
+    ADDQ $16, SI
+    ADDQ $16, DI
+
+dotshifted_avx2_fold:
+    VPADDD Y1, Y0, Y0
+    VEXTRACTI128 $1, Y0, X1
+    VPADDD X1, X0, X0
+    TESTQ $4, DX               // one more block, now that the sums are in X0
+    JZ   dotshifted_avx2_fold4
+    VPMOVZXWD (SI), X2
+    VPMOVZXWD (DI), X3
+    VPMADDWD X3, X2, X2
+    VPSRAD X5, X2, X2
+    VPADDD X2, X0, X0
+    ADDQ $8, SI
+    ADDQ $8, DI
+
+dotshifted_avx2_fold4:
+    VPSHUFD $0x4E, X0, X1
+    VPADDD X1, X0, X0
+    VPSHUFD $0xB1, X0, X1
+    VPADDD X1, X0, X0
+    VMOVD X0, AX
+    ANDQ $3, DX
+    JZ   dotshifted_avx2_done
+
+dotshifted_avx2_scalar:
+    MOVWLSX (SI), R8
+    MOVWLSX (DI), R9
+    IMULL R9, R8
+    SARL CX, R8
+    ADDL R8, AX
+    ADDQ $2, SI
+    ADDQ $2, DI
+    DECQ DX
+    JNZ  dotshifted_avx2_scalar
+
+dotshifted_avx2_done:
+    MOVL AX, ret+56(FP)
+    VZEROUPPER
+    RET

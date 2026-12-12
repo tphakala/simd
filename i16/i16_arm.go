@@ -15,11 +15,16 @@ var hasARMv6 = cpu.ARM.ARMv6
 // are for. Called directly there, the dot kernel is 2x ahead of dotGo at 8 elements,
 // where its block loop starts, and 1.2x to 1.3x at 4 to 7; the xcorr kernel is 1.7x
 // ahead at 4. On a Cortex-A72 in 32-bit mode a DotProduct call breaks even with a
-// pure-Go build at 24. Both kernels are correct at any length, so these are
-// performance cuts only.
+// pure-Go build at 24. The kernels are correct at any length, so these are performance
+// cuts only.
+//
+// A DotProductShifted call on ARM1176 is 1.06x ahead of the same call with the kernels
+// turned off at 4 and 1.2x at 8. On the Cortex-A72 it is up to 30 ns behind and breaks
+// even at 20.
 const (
-	minARMv6Dot   = 8
-	minARMv6XCorr = 4
+	minARMv6Dot        = 8
+	minARMv6DotShifted = 4
+	minARMv6XCorr      = 4
 )
 
 func dotI16(a, b []int16) int32 {
@@ -27,6 +32,13 @@ func dotI16(a, b []int16) int32 {
 		return dotARMv6(a, b)
 	}
 	return dotGo(a, b)
+}
+
+func dotShiftedI16(a, b []int16, shift int) int32 {
+	if hasARMv6 && len(a) >= minARMv6DotShifted {
+		return dotShiftedARMv6(a, b, shift)
+	}
+	return dotShiftedGo(a, b, shift)
 }
 
 // xcorrI16 spells out its block loop for the reason given at xcorrWindow: passing
@@ -58,6 +70,9 @@ func maxAbsI16(a []int16) int {
 
 //go:noescape
 func dotARMv6(a, b []int16) int32
+
+//go:noescape
+func dotShiftedARMv6(a, b []int16, shift int) int32
 
 //go:noescape
 func xcorr4ARMv6(dst []int32, x, y []int16)

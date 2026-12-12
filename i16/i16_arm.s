@@ -5,15 +5,16 @@
 // ARMv6 kernels that work on two int16 at a time. dotARMv6 and xcorr4ARMv6 use SMLAD,
 // which multiplies two pairs of int16 and adds both products to an int32. The additions
 // wrap (SMLAD only sets the sticky Q flag), so every result is bit-identical to the Go
-// reference. maxAbsARMv6 uses SSUB16 and SEL.
+// reference. dotShiftedARMv6 needs every product on its own, so it uses SMULBB and SMULTT,
+// which multiply the lower and the upper halfwords. maxAbsARMv6 uses SSUB16 and SEL.
 //
 // Word loads fetch two int16 at once from addresses that are only 2-byte aligned.
 // A single-word MOVW (LDR) works there on Linux. Do not replace a pair of them with
 // MOVM or MOVD, which need word alignment.
 //
-// The Go assembler has no mnemonic for any of the three. The WORD comments name the
-// instruction in GNU operand order: Rd, Rn, Rm, and for SMLAD also Ra, where
-// Rd = Rn.lo*Rm.lo + Rn.hi*Rm.hi + Ra.
+// The Go assembler has no mnemonic for SMLAD, SMULTT, SSUB16 and SEL; SMULBB is MULBB.
+// The WORD comments name the instruction in GNU operand order: Rd, Rn, Rm, and for SMLAD
+// also Ra, where Rd = Rn.lo*Rm.lo + Rn.hi*Rm.hi + Ra.
 
 // func dotARMv6(a, b []int16) int32
 TEXT ·dotARMv6(SB), NOSPLIT, $0-28
@@ -56,6 +57,50 @@ dot_loop1:
 
 dot_done:
 	MOVW R3, ret+24(FP)
+	RET
+
+// func dotShiftedARMv6(a, b []int16, shift int) int32
+// Sums (a[i]*b[i]) >> shift over len(a) elements; b must be at least as long. The shift
+// is part of each ADD.
+TEXT ·dotShiftedARMv6(SB), NOSPLIT, $0-32
+	MOVW  a_base+0(FP), R0
+	MOVW  a_len+4(FP), R2
+	MOVW  b_base+12(FP), R1
+	MOVW  shift+24(FP), R12
+	MOVW  $0, R3              // R3 = sum
+	SUB.S $4, R2
+	BLT   dotshifted_tail
+
+dotshifted_loop4:
+	MOVW.P 4(R0), R4
+	MOVW.P 4(R1), R5
+	MOVW.P 4(R0), R6
+	MOVW.P 4(R1), R7
+	MULBB  R4, R5, R8
+	WORD $0xE16405E4 // SMULTT R4, R4, R5
+	MULBB  R6, R7, R9
+	WORD $0xE16607E6 // SMULTT R6, R6, R7
+	ADD    R8->R12, R3
+	ADD    R4->R12, R3
+	ADD    R9->R12, R3
+	ADD    R6->R12, R3
+	SUB.S  $4, R2
+	BGE    dotshifted_loop4
+
+dotshifted_tail:
+	ADD.S $4, R2              // R2 = n % 4
+	BEQ   dotshifted_done
+
+dotshifted_loop1:
+	MOVH.P 2(R0), R4
+	MOVH.P 2(R1), R5
+	MULBB  R4, R5, R4
+	SUB.S  $1, R2
+	ADD    R4->R12, R3
+	BGT    dotshifted_loop1
+
+dotshifted_done:
+	MOVW R3, ret+28(FP)
 	RET
 
 // func xcorr4ARMv6(dst []int32, x, y []int16)

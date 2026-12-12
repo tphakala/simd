@@ -214,8 +214,8 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesNEON pins the dispatch state Sum and Abs depend
-// on. It has to be a white-box check: the kernels are bit-identical to the Go
+// TestTier3Dispatch_ReachesNEON pins the dispatch state Sum, Abs, DotProduct
+// and the right shifts depend on. It has to be a white-box check: the kernels are bit-identical to the Go
 // references by design, so a dispatcher that silently routed every call to Go
 // would pass every parity test in this package. It must not call
 // t.Parallel(): it reads package-level dispatch state.
@@ -236,6 +236,9 @@ func TestTier3Dispatch_ReachesNEON(t *testing.T) {
 	if minNEONSum > 8 || minNEONAbs > 8 {
 		t.Fatalf("tier-3 NEON thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
 			minNEONSum, minNEONAbs)
+	}
+	if minNEONDot > 16 || minNEONShiftRight > 16 {
+		t.Fatalf("NEON thresholds exceed two kernel blocks (DotProduct %d, ShiftRight %d)", minNEONDot, minNEONShiftRight)
 	}
 }
 
@@ -270,4 +273,18 @@ func TestMinMaxNEON_ParityWithGo(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDotNEON_ParityWithOracle(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkDotKernel(t, dotNEON)
+}
+
+func TestShiftRightNEON_ParityWithGo(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkShiftRightKernel(t, shiftRightNEON)
 }

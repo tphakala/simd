@@ -288,6 +288,9 @@ func TestDotDispatch_ReachesSIMD(t *testing.T) {
 		t.Fatalf("dispatch thresholds too high (SSE2 %d, AVX2 %d): DotProduct would not vectorize at the short lengths it was written for",
 			minSSE2Dot, minAVX2Dot)
 	}
+	if minAVX2DotShifted > 16 {
+		t.Fatalf("minAVX2DotShifted = %d: DotProductShifted would not vectorize at short lengths", minAVX2DotShifted)
+	}
 }
 
 // xcorr4Kernels mirrors dotKernels for the 4-lag cross-correlation tiers.
@@ -854,4 +857,11 @@ func BenchmarkXCorr4AVXVNNI_480(b *testing.B) {
 
 func BenchmarkXCorr4AVXVNNI_247(b *testing.B) {
 	benchmarkXCorr4Kernel(b, 247, cpu.X86.AVXVNNI, xcorr4AVXVNNI)
+}
+
+func TestDotShiftedAVX2_ParityWithOracle(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	checkDotShiftedKernel(t, dotShiftedAVX2)
 }
