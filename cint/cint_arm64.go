@@ -28,6 +28,11 @@ const (
 	minNEONMulConj     = 8
 )
 
+// minNEONRotate is one group of columns, the unit in which the pre-rotation kernels work.
+// On a Cortex-A76 the forward one is ahead of Go from there on, scan included. The
+// inverse one takes 3 ns longer than Go for 4 columns and is ahead from 8.
+const minNEONRotate = 4
+
 func addCint(dst, a, b []int32) {
 	if hasNEON && len(dst) >= minNEONAdd {
 		addNEON(dst, a, b)
@@ -108,6 +113,30 @@ func butterfly5Cint(x []int32, tw []int16, m int) {
 	butterfly5Go(x, tw, m)
 }
 
+func mdctPreRotateCint(dst, a []int32, tw, perm []int16, scale int16) int32 {
+	done, peak := 0, int32(0)
+	if hasNEON && len(perm) >= minNEONRotate && !hasMinInt16NEON(tw) {
+		done, peak = mdctPreRotateNEON(dst, a, tw, perm, scale)
+	}
+	return max(peak, mdctPreRotateGo(dst, a, tw, perm, scale, done))
+}
+
+func imdctPreRotateCint(dst, a []int32, tw, perm []int16, stride, shift int) {
+	done := 0
+	if hasNEON && stride == 1 && len(perm) >= minNEONRotate && !hasMinInt16NEON(tw) {
+		done = imdctPreRotateNEON(dst, a, tw, perm, shift)
+	}
+	imdctPreRotateGo(dst, a, tw, perm, stride, shift, done)
+}
+
+func postRotateCint(dst, a []int32, tw []int16, stride, shift int, inverse bool) {
+	if hasNEON && stride == 1 && len(tw)&7 == 0 && !hasMinInt16NEON(tw) {
+		postRotateNEON(dst, a, tw, shift, inverse)
+		return
+	}
+	postRotateGo(dst, a, tw, stride, shift, inverse)
+}
+
 //go:noescape
 func addNEON(dst, a, b []int32)
 
@@ -124,9 +153,10 @@ func mulNEON(dst, a []int32, tw []int16)
 func mulConjNEON(dst, a []int32, tw []int16)
 
 // hasMinInt16NEON reports whether tw holds a -32768, the one twiddle the kernels of the
-// FFT stages cannot multiply by. It looks at whole blocks of eight elements, needs at
-// least one, and does not see elements past the last one. Whole runs with m a multiple
-// of 4 are always whole blocks.
+// FFT stages and the MDCT rotations cannot multiply by. It looks at whole blocks of eight
+// elements, needs at least one, and does not see elements past the last one. That covers
+// every twiddle a kernel multiplies by, as the kernels take whole groups of four columns
+// and leave the rest to Go.
 //
 //go:noescape
 func hasMinInt16NEON(tw []int16) bool
@@ -151,3 +181,19 @@ func butterfly4NEON(x []int32, tw []int16, m int)
 
 //go:noescape
 func butterfly5NEON(x []int32, tw []int16, m int)
+
+// The kernels of the MDCT rotations take exact slices at stride 1 and at least four
+// columns. Like the stages they must not get a tw with -32768. The pre-rotations stop after
+// the last whole group of four columns, or before the first group that has an index out of
+// range. They return the number of columns they stored, and the forward one the peak of
+// those; Go does the rest. The post-rotation takes whole groups alone, as it works from
+// both ends.
+
+//go:noescape
+func mdctPreRotateNEON(dst, a []int32, tw, perm []int16, scale int16) (done int, peak int32)
+
+//go:noescape
+func imdctPreRotateNEON(dst, a []int32, tw, perm []int16, shift int) (done int)
+
+//go:noescape
+func postRotateNEON(dst, a []int32, tw []int16, shift int, inverse bool)

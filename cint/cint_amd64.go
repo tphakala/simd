@@ -29,6 +29,10 @@ const (
 	minAVX2MulConj     = 8
 )
 
+// minAVX2Rotate is one group of columns, the unit in which the pre-rotation kernels work.
+// They are ahead of Go from there on.
+const minAVX2Rotate = 4
+
 func addCint(dst, a, b []int32) {
 	if hasAVX2 && len(dst) >= minAVX2Add {
 		addAVX2(dst, a, b)
@@ -109,6 +113,30 @@ func butterfly5Cint(x []int32, tw []int16, m int) {
 	butterfly5Go(x, tw, m)
 }
 
+func mdctPreRotateCint(dst, a []int32, tw, perm []int16, scale int16) int32 {
+	done, peak := 0, int32(0)
+	if hasAVX2 && len(perm) >= minAVX2Rotate {
+		done, peak = mdctPreRotateAVX2(dst, a, tw, perm, scale)
+	}
+	return max(peak, mdctPreRotateGo(dst, a, tw, perm, scale, done))
+}
+
+func imdctPreRotateCint(dst, a []int32, tw, perm []int16, stride, shift int) {
+	done := 0
+	if hasAVX2 && stride == 1 && len(perm) >= minAVX2Rotate {
+		done = imdctPreRotateAVX2(dst, a, tw, perm, shift)
+	}
+	imdctPreRotateGo(dst, a, tw, perm, stride, shift, done)
+}
+
+func postRotateCint(dst, a []int32, tw []int16, stride, shift int, inverse bool) {
+	if hasAVX2 && stride == 1 && len(tw)&7 == 0 {
+		postRotateAVX2(dst, a, tw, shift, inverse)
+		return
+	}
+	postRotateGo(dst, a, tw, stride, shift, inverse)
+}
+
 //go:noescape
 func addAVX2(dst, a, b []int32)
 
@@ -143,3 +171,18 @@ func butterfly4AVX2(x []int32, tw []int16, m int)
 
 //go:noescape
 func butterfly5AVX2(x []int32, tw []int16, m int)
+
+// The kernels of the MDCT rotations take exact slices at stride 1 and at least four
+// columns. The pre-rotations stop after the last whole group of four columns, or before the
+// first group that has an index out of range. They return the number of columns they
+// stored, and the forward one the peak of those; Go does the rest. The post-rotation takes
+// whole groups alone, as it works from both ends.
+
+//go:noescape
+func mdctPreRotateAVX2(dst, a []int32, tw, perm []int16, scale int16) (done int, peak int32)
+
+//go:noescape
+func imdctPreRotateAVX2(dst, a []int32, tw, perm []int16, shift int) (done int)
+
+//go:noescape
+func postRotateAVX2(dst, a []int32, tw []int16, shift int, inverse bool)

@@ -142,7 +142,8 @@ happens, not about CPU features, and it applies to both architectures.
 
 - Zero allocations: every operation writes into caller-provided slices.
 - Public `XxxScale`/`Xxx` functions validate inputs and clamp `n := min(len(dst), ...)`;
-  the `Unsafe` variants skip bounds reconciliation.
+  the `Unsafe` variants skip bounds reconciliation. The MDCT rotations in `cint` panic
+  on a short slice instead, because the table `tw` fixes their size.
 - `golangci-lint run ./...` runs with `new: false` (lints the whole tree), so
   dupl/goconst/mnd/modernize all apply to new code.
 - Issues are tracked on GitHub (this repo), not elsewhere.
