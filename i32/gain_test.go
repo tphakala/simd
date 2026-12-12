@@ -155,7 +155,7 @@ func TestGainQ31_ValueMatrix(t *testing.T) {
 
 // TestGainQ31_Wrap pins the extreme contracts in isolation with values computed by
 // hand, independent of the oracle, at n=11 so both the vector body and the scalar
-// tail run on both arches.
+// tail run, except that arm64 runs the scalar tail alone for a gain of MinInt32.
 func TestGainQ31_Wrap(t *testing.T) {
 	const n = 11
 	fill := func(v int32) []int32 {
@@ -180,9 +180,9 @@ func TestGainQ31_Wrap(t *testing.T) {
 	// >>31 = 2^31 -> MinInt32. A saturating build would return MaxInt32.
 	check("MinInt32*MinInt32 pre=0 post=0", fill(math.MinInt32), math.MinInt32, 0, 0, math.MinInt32)
 
-	// PSHR32 bias-add wrap: MULT32_32_Q31(MinInt32+1, MinInt32) = MaxInt32, then
+	// PSHR32 bias-add wrap: MULT32_32_Q31(MinInt32, MinInt32+1) = MaxInt32, then
 	// PSHR32(MaxInt32, 1) = (MaxInt32+1 wraps to MinInt32) >> 1 = -1073741824.
-	check("PSHR32(MaxInt32,1)", fill(math.MinInt32+1), math.MinInt32, 0, 1, -1073741824)
+	check("PSHR32(MaxInt32,1)", fill(math.MinInt32), math.MinInt32+1, 0, 1, -1073741824)
 
 	// SHL32 pre-shift wrap: SHL32(1, 31) = MinInt32 from a positive sample, then
 	// MULT32_32_Q31(MinInt32, MaxInt32) = -(2^31-1) = MinInt32+1, PSHR32(_,0) = it.
