@@ -22,8 +22,7 @@
 // separate float32 slice that cannot alias the int32 destination). Each SIMD
 // block reads its whole block of inputs into registers before storing any output
 // lane, and the scalar tail reads each element before it writes that element, so
-// an exact overlay is well defined on the AVX2 and NEON kernels and the pure-Go
-// fallback.
+// an exact overlay is well defined on every SIMD kernel and the pure-Go fallback.
 //
 // A destination must not overlap an input at a shifted offset: a SIMD load pulls
 // a whole block of an input ahead of the stores, so a shifted overlay clobbers

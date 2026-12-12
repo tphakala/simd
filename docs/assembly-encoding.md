@@ -7,17 +7,20 @@ and why some Plan 9 mnemonics differ from their Intel names. Verified empiricall
 against go1.26 (one instruction at a time in a minimal `TEXT` block); re-check on
 a toolchain bump, since the assembler's accepted set can change between releases.
 
-## ARM (32-bit): SMLAD needs a WORD, SMULL does not
+## ARM (32-bit): the halfword SIMD instructions need a WORD, the multiplies mostly do not
 
-Go's arm assembler rejects `SMLAD`, `SMUAD` and `SMLSD` with `unrecognized instruction`, so the `i16`
-kernels spell `SMLAD` as `WORD`:
+Go's arm assembler rejects `SMLAD`, `SMUAD`, `SMLSD`, `UADD16` and `UQSUB16` with
+`unrecognized instruction`, so the `i16` kernels spell the ones they use as `WORD`:
 
 ```
 SMLAD Rd, Rn, Rm, Ra  =  0xE7000010 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
+UADD16 Rd, Rn, Rm     =  0xE6500F10 | Rn<<16 | Rd<<12 | Rm
+UQSUB16 Rd, Rn, Rm    =  0xE6600F70 | Rn<<16 | Rd<<12 | Rm
 ```
 
-These are native under Go's names: `MULL` (SMULL), `MULA` (MLA), `MULBB` (SMULBB),
-`MULABB` (SMLABB), `MULWB` (SMULWB) and `MULAWB` (SMLAWB).
+These are native under Go's names: `MULL` (SMULL), `MMUL` (SMMUL), `MMULA` (SMMLA),
+`MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB) and `MULAWB`
+(SMLAWB). The operand order is `MMUL Rm, Rn, Rd` and `MMULA Rm, Rn, Ra, Rd`.
 
 ## ARM64: Go's assembler cannot express integer vector multiply
 

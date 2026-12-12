@@ -72,10 +72,15 @@ verify the encoding with `aarch64-linux-gnu-as` + objdump or `arm64asm`.
 The kernels live in `*_arm.s` and `*_arm.go`, tagged `linux && arm.6`: `GOARM=5` has
 no SMLAD, and unaligned word loads are checked on Linux only. An operation with an
 ARMv6 kernel has its fallback for the remaining targets in `<pkg>_noasm.go`; every
-other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too. SMULL has a
-mnemonic, `MULL Rm, Rn, (RdHi, RdLo)`. SMLAD has none, so it is a `WORD` with its
-GNU-order name in the comment, which the suite checks against
-`golang.org/x/arch/arm/armasm`.
+other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too. SMULL, SMMUL
+and SMMLA have mnemonics: `MULL Rm, Rn, (RdHi, RdLo)`, `MMUL Rm, Rn, Rd` and
+`MMULA Rm, Rn, Ra, Rd`. SMLAD, UADD16 and UQSUB16 have none, so each is a `WORD` with
+its GNU-order name in the comment, which the suite checks against
+`golang.org/x/arch/arm/armasm` (it prints `R12` as `IP`).
+
+`MOVM` faults on an address that is not word aligned. A `[]int16` often has one, and so
+can a `[]int32` made from bytes with unsafe. A kernel either does without `MOVM` or
+tests its pointers first and runs such a slice through a `MOVW` loop.
 
 ### AMD64: the dispatch guard is machine-checked, on three axes
 

@@ -9,7 +9,7 @@ import (
 	"github.com/tphakala/simd/cpu"
 )
 
-// TestDispatch_ReachesARMv6 pins the dispatch state DotProduct and XCorr depend on.
+// TestDispatch_ReachesARMv6 pins the dispatch state DotProduct, XCorr and MaxAbs depend on.
 // The kernels are bit-identical to the Go loops, so a dispatcher that sent every call
 // to Go would pass every parity test. It must not call t.Parallel(): it reads
 // package-level dispatch state.
@@ -22,6 +22,9 @@ func TestDispatch_ReachesARMv6(t *testing.T) {
 	}
 	if minARMv6XCorr > 2*4 {
 		t.Fatalf("minARMv6XCorr = %d: correlations of short x would run the Go loop", minARMv6XCorr)
+	}
+	if minARMv6MaxAbs > 2*8 {
+		t.Fatalf("minARMv6MaxAbs = %d exceeds two kernel blocks: short peak scans would run the Go loop", minARMv6MaxAbs)
 	}
 }
 

@@ -2,42 +2,303 @@
 
 #include "textflag.h"
 
+// ARMv6 kernels built on SMMUL and SMMLA, which keep the high word of a signed
+// 32x32 -> 64 bit product; SMMLA adds a register to it. Go's assembler calls them
+// MMUL and MMULA.
+//
+// The Q31 product int32(x*k >> 31) is the high word of x*2k, so with c = int32(2*k):
+//
+//	-2^30 <= k < 2^30   c is 2*k            SMMUL(x, c)
+//	k >= 2^30           c is 2*k - 2^32     SMMUL(x, c) + x
+//	k < -2^30           c is 2*k + 2^32     SMMUL(x, c) - x
+//
+// This is exact for every x and k, and all additions wrap as they do in Go. ADDS
+// computes c and tells the ranges apart: V is set when 2*k does not fit an int32, and
+// then N is set for a positive k.
+//
+// The block loops use MOVM, which faults on an address that is not word aligned. A
+// []int32 made from bytes with unsafe can have one, so such a slice runs the tail
+// loops from the start: MOVW works there on Linux. Every loop reads a block or an
+// element of a before it stores over it, so dst may alias a exactly.
+
 // func scaleQ31ARMv6(dst, a []int32, k int32)
 // dst[i] = int32(int64(a[i]) * int64(k) >> 31) for len(dst) elements; a must be at
-// least as long. MULL is the signed 32x32 -> 64 bit multiply (SMULL); for the Go loop
-// the compiler builds the product from three multiplies instead. The result is bits
-// 31 to 62 of the product: the high word shifted left by one, with the top bit of the
-// low word below it.
+// least as long.
 TEXT ·scaleQ31ARMv6(SB), NOSPLIT, $0-28
 	MOVW  dst_base+0(FP), R0
 	MOVW  dst_len+4(FP), R2
 	MOVW  a_base+12(FP), R1
 	MOVW  k+24(FP), R3
-	SUB.S $2, R2
-	BLT   q31_tail
+	ORR   R0, R1, R8          // low two bits are 0 when dst and a are word aligned
+	ADD.S R3, R3              // R3 = c
+	BVC   q31_mid
+	BPL   q31_low
 
-q31_loop2:
-	MOVW.P 4(R1), R4
-	MOVW.P 4(R1), R5
-	MULL   R4, R3, (R7, R6)   // R7:R6 = a[i] * k
-	MULL   R5, R3, (R9, R8)
-	MOVW   R6>>31, R6
-	ORR    R7<<1, R6
-	MOVW   R8>>31, R8
-	ORR    R9<<1, R8
-	MOVW.P R6, 4(R0)
-	MOVW.P R8, 4(R0)
-	SUB.S  $2, R2
-	BGE    q31_loop2
+	// k >= 2^30
+	SUB.S $4, R2
+	BLT   q31_high_tail
+	TST   $3, R8
+	BNE   q31_high_tail
 
-q31_tail:
-	ADD.S $2, R2
+q31_high_loop4:
+	MOVM.IA.W (R1), [R4-R7]
+	MMULA     R3, R4, R4, R4  // R4 = SMMUL(R4, c) + R4
+	MMULA     R3, R5, R5, R5
+	MMULA     R3, R6, R6, R6
+	MMULA     R3, R7, R7, R7
+	SUB.S     $4, R2
+	MOVM.IA.W [R4-R7], (R0)
+	BGE       q31_high_loop4
+
+q31_high_tail:
+	ADD.S $4, R2              // the elements left: n % 4, or n if not aligned
 	BEQ   q31_done
-	MOVW  0(R1), R4
-	MULL  R4, R3, (R7, R6)
-	MOVW  R6>>31, R6
-	ORR   R7<<1, R6
-	MOVW  R6, 0(R0)
+
+q31_high_loop1:
+	MOVW.P 4(R1), R4
+	SUB.S  $1, R2
+	MMULA  R3, R4, R4, R4
+	MOVW.P R4, 4(R0)
+	BGT    q31_high_loop1
+	RET
+
+q31_mid:
+	SUB.S $4, R2
+	BLT   q31_mid_tail
+	TST   $3, R8
+	BNE   q31_mid_tail
+
+q31_mid_loop4:
+	MOVM.IA.W (R1), [R4-R7]
+	MMUL      R3, R4, R4
+	MMUL      R3, R5, R5
+	MMUL      R3, R6, R6
+	MMUL      R3, R7, R7
+	SUB.S     $4, R2
+	MOVM.IA.W [R4-R7], (R0)
+	BGE       q31_mid_loop4
+
+q31_mid_tail:
+	ADD.S $4, R2
+	BEQ   q31_done
+
+q31_mid_loop1:
+	MOVW.P 4(R1), R4
+	SUB.S  $1, R2
+	MMUL   R3, R4, R4
+	MOVW.P R4, 4(R0)
+	BGT    q31_mid_loop1
+	RET
+
+// k < -2^30, one element at a time: coefficients below -0.5 are rare.
+q31_low:
+	CMP $0, R2
+	BEQ q31_done
+
+q31_low_loop1:
+	MOVW.P 4(R1), R4
+	SUB.S  $1, R2
+	MMUL   R3, R4, R5
+	SUB    R4, R5
+	MOVW.P R5, 4(R0)
+	BGT    q31_low_loop1
 
 q31_done:
+	RET
+
+// func gainQ31ARMv6(dst, a []int32, gain int32, preShift, postShift int)
+// gainQ31Go for len(dst) elements; a must be at least as long and both shifts in
+// [0, 31]. Where the product needs no correction by x, SMMLA adds the rounding bias.
+TEXT ·gainQ31ARMv6(SB), NOSPLIT, $0-36
+	MOVW  dst_base+0(FP), R0
+	MOVW  dst_len+4(FP), R2
+	MOVW  a_base+12(FP), R1
+	MOVW  gain+24(FP), R3
+	MOVW  preShift+28(FP), R8
+	MOVW  postShift+32(FP), R9
+	MOVW  $1, R12
+	MOVW  R12<<R9, R12
+	MOVW  R12->1, R12         // R12 = bias = (1 << postShift) >> 1, -2^30 at 31
+	ORR   R0, R1, R7          // low two bits are 0 when dst and a are word aligned
+	ADD.S R3, R3              // R3 = c
+	BVC   gain_mid
+	BPL   gain_low
+
+	// gain >= 2^30
+	SUB.S $4, R2
+	BLT   gain_high_tail
+	TST   $3, R7
+	BNE   gain_high_tail
+
+gain_high_loop4:
+	MOVM.IA.W (R1), [R4-R7]
+	MOVW      R4<<R8, R4
+	MOVW      R5<<R8, R5
+	MOVW      R6<<R8, R6
+	MOVW      R7<<R8, R7
+	MMULA     R3, R4, R4, R4  // R4 = SMMUL(R4, c) + R4
+	MMULA     R3, R5, R5, R5
+	MMULA     R3, R6, R6, R6
+	MMULA     R3, R7, R7, R7
+	ADD       R12, R4
+	ADD       R12, R5
+	ADD       R12, R6
+	ADD       R12, R7
+	SUB.S     $4, R2
+	MOVW      R4->R9, R4
+	MOVW      R5->R9, R5
+	MOVW      R6->R9, R6
+	MOVW      R7->R9, R7
+	MOVM.IA.W [R4-R7], (R0)
+	BGE       gain_high_loop4
+
+gain_high_tail:
+	ADD.S $4, R2              // the elements left: n % 4, or n if not aligned
+	BEQ   gain_done
+
+gain_high_loop1:
+	MOVW.P 4(R1), R4
+	SUB.S  $1, R2
+	MOVW   R4<<R8, R4
+	MMULA  R3, R4, R4, R4
+	ADD    R12, R4
+	MOVW   R4->R9, R4
+	MOVW.P R4, 4(R0)
+	BGT    gain_high_loop1
+	RET
+
+gain_mid:
+	SUB.S $4, R2
+	BLT   gain_mid_tail
+	TST   $3, R7
+	BNE   gain_mid_tail
+
+gain_mid_loop4:
+	MOVM.IA.W (R1), [R4-R7]
+	MOVW      R4<<R8, R4
+	MOVW      R5<<R8, R5
+	MOVW      R6<<R8, R6
+	MOVW      R7<<R8, R7
+	MMULA     R3, R4, R12, R4 // R4 = SMMUL(R4, c) + bias
+	MMULA     R3, R5, R12, R5
+	MMULA     R3, R6, R12, R6
+	MMULA     R3, R7, R12, R7
+	SUB.S     $4, R2
+	MOVW      R4->R9, R4
+	MOVW      R5->R9, R5
+	MOVW      R6->R9, R6
+	MOVW      R7->R9, R7
+	MOVM.IA.W [R4-R7], (R0)
+	BGE       gain_mid_loop4
+
+gain_mid_tail:
+	ADD.S $4, R2
+	BEQ   gain_done
+
+gain_mid_loop1:
+	MOVW.P 4(R1), R4
+	SUB.S  $1, R2
+	MOVW   R4<<R8, R4
+	MMULA  R3, R4, R12, R4
+	MOVW   R4->R9, R4
+	MOVW.P R4, 4(R0)
+	BGT    gain_mid_loop1
+	RET
+
+// gain < -2^30, one element at a time as in scaleQ31ARMv6.
+gain_low:
+	CMP $0, R2
+	BEQ gain_done
+
+gain_low_loop1:
+	MOVW.P 4(R1), R4
+	SUB.S  $1, R2
+	MOVW   R4<<R8, R4
+	MMULA  R3, R4, R12, R5
+	SUB    R4, R5
+	MOVW   R5->R9, R5
+	MOVW.P R5, 4(R0)
+	BGT    gain_low_loop1
+
+gain_done:
+	RET
+
+// UPDATE_PEAK raises the unsigned peak in R2 to |R|. |MinInt32| is 2^31.
+#define UPDATE_PEAK(R) \
+	CMP     $0, R    \
+	RSB.LT  $0, R, R \
+	CMP     R2, R    \
+	MOVW.HI R, R2
+
+// func maxAbsARMv6(a []int32) int32
+// The block loop of maxAbsBlockGo: v lies outside [-m, m] when v+m is above 2*m as an
+// unsigned number, and m is updated only for a block that holds such a v. MinInt32
+// lies outside for every m below 2^31 and raises m to 2^31, which no later element
+// exceeds; the result is then the signed maximum of a.
+TEXT ·maxAbsARMv6(SB), NOSPLIT, $0-16
+	MOVW  a_base+0(FP), R0
+	MOVW  a_len+4(FP), R1
+	MOVW  $0, R2              // m
+	MOVW  $0, R3              // 2*m
+	SUB.S $4, R1
+	BLT   max_tail
+	TST   $3, R0
+	BNE   max_tail
+
+max_loop4:
+	MOVM.IA.W (R0), [R4-R7]
+	ADD       R2, R4
+	ADD       R2, R5
+	ADD       R2, R6
+	CMP       R3, R4
+	CMP.LS    R3, R5
+	ADD       R2, R7
+	CMP.LS    R3, R6
+	CMP.LS    R3, R7
+	BHI       max_update
+
+max_next:
+	SUB.S $4, R1
+	BGE   max_loop4
+
+max_tail:
+	ADD.S $4, R1              // the elements left: n % 4, or n if not aligned
+	BEQ   max_done
+
+max_loop1:
+	MOVW.P 4(R0), R4
+	UPDATE_PEAK(R4)
+	SUB.S  $1, R1
+	BGT    max_loop1
+
+max_done:
+	CMP  $0, R2
+	BLT  max_signed
+	MOVW R2, ret+12(FP)
+	RET
+
+max_update:
+	SUB   R2, R4
+	SUB   R2, R5
+	SUB   R2, R6
+	SUB   R2, R7
+	UPDATE_PEAK(R4)
+	UPDATE_PEAK(R5)
+	UPDATE_PEAK(R6)
+	UPDATE_PEAK(R7)
+	ADD.S R2, R2, R3
+	BCC   max_next            // carry is set when m is 2^31
+
+// a holds MinInt32, the value R2 has here as an int32.
+max_signed:
+	MOVW a_base+0(FP), R0
+	MOVW a_len+4(FP), R1
+
+max_signed_loop:
+	MOVW.P  4(R0), R4
+	CMP     R2, R4
+	MOVW.GT R4, R2
+	SUB.S   $1, R1
+	BGT     max_signed_loop
+	MOVW    R2, ret+12(FP)
 	RET

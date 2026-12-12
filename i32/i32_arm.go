@@ -8,9 +8,16 @@ import "github.com/tphakala/simd/cpu"
 // it. The operations without a kernel here are in i32_other.go.
 var hasARMv6 = cpu.ARM.ARMv6
 
-// minARMv6ScaleQ31 is the length from which the kernel wins on ARM1176: 1.2x at 4
-// elements, 1.4x at 8. A Cortex-A72 in 32-bit mode breaks even at 12.
-const minARMv6ScaleQ31 = 4
+// Dispatch thresholds, set for ARM1176 (Raspberry Pi Zero W), the core these kernels
+// are for. A public call there is ahead of a pure-Go build by 1.25x for ScaleQ31 at 4
+// elements, 1.4x for GainQ31 at 8 and 1.5x for MaxAbs at 4. On a Cortex-A72 in 32-bit
+// mode ScaleQ31 breaks even at 7 and GainQ31 at 8, and MaxAbs is ahead from 4. The
+// kernels are correct at any length, so these are performance cuts only.
+const (
+	minARMv6ScaleQ31 = 4
+	minARMv6GainQ31  = 8
+	minARMv6MaxAbs   = 4
+)
 
 func scaleQ31I32(dst, a []int32, k int32) {
 	if hasARMv6 && len(dst) >= minARMv6ScaleQ31 {
@@ -20,5 +27,26 @@ func scaleQ31I32(dst, a []int32, k int32) {
 	scaleQ31Go(dst, a, k)
 }
 
+func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int) {
+	if hasARMv6 && len(dst) >= minARMv6GainQ31 {
+		gainQ31ARMv6(dst, a, gain, preShift, postShift)
+		return
+	}
+	gainQ31Go(dst, a, gain, preShift, postShift)
+}
+
+func maxAbsI32(a []int32) int32 {
+	if hasARMv6 && len(a) >= minARMv6MaxAbs {
+		return maxAbsARMv6(a)
+	}
+	return maxAbsGo(a)
+}
+
 //go:noescape
 func scaleQ31ARMv6(dst, a []int32, k int32)
+
+//go:noescape
+func gainQ31ARMv6(dst, a []int32, gain int32, preShift, postShift int)
+
+//go:noescape
+func maxAbsARMv6(a []int32) int32

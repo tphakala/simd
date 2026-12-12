@@ -33,7 +33,7 @@ type Features struct {
 	DOTPROD bool // int8 dot product (FEAT_DotProd) - SDOT/UDOT
 
 	// 32-bit ARM features
-	ARMv6 bool // ARMv6 integer kernels (SMLAD, SMULL); linux builds with GOARM 6 or later
+	ARMv6 bool // ARMv6 integer kernels; linux builds with GOARM 6 or later
 }
 
 // X86 contains x86/AMD64 CPU features (populated on amd64).

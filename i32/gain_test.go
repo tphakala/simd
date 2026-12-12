@@ -294,17 +294,16 @@ func TestGainQ31_ShiftRange(t *testing.T) {
 // lane. MinInt32 rides index 0 so the wrap is exercised in place.
 func TestGainQ31_Aliasing(t *testing.T) {
 	for _, n := range []int{1, 4, 7, 8, 11, 16, 17, 33, 64} {
-		const g = int32(-0x40000000)
 		const pre, post = 6, 9
-		buf := genI32(n, 56)
-		if n > 0 {
+		for _, g := range q31RangeEdges {
+			buf := genI32(n, 56)
 			buf[0] = math.MinInt32
-		}
-		orig := append([]int32(nil), buf...)
-		GainQ31(buf, buf, g, pre, post) // dst aliases a
-		for i := range buf {
-			if want := gainQ31Oracle(orig[i], g, pre, post); buf[i] != want {
-				t.Fatalf("GainQ31 in-place n=%d: dst[%d] = %d, want %d", n, i, buf[i], want)
+			orig := append([]int32(nil), buf...)
+			GainQ31(buf, buf, g, pre, post) // dst aliases a
+			for i := range buf {
+				if want := gainQ31Oracle(orig[i], g, pre, post); buf[i] != want {
+					t.Fatalf("GainQ31 in-place n=%d g=%d: dst[%d] = %d, want %d", n, g, i, buf[i], want)
+				}
 			}
 		}
 	}

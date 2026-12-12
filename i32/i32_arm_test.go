@@ -4,39 +4,59 @@ package i32
 
 import (
 	"math"
+	"slices"
 	"testing"
+	"unsafe"
 
 	"github.com/tphakala/simd/cpu"
 )
 
-// TestScaleQ31Dispatch_ReachesARMv6 pins the dispatch state ScaleQ31 depends on. The
-// kernel is bit-identical to the Go loop, so a dispatcher that sent every call to Go
-// would pass every parity test. It must not call t.Parallel(): it reads package-level
-// dispatch state.
-func TestScaleQ31Dispatch_ReachesARMv6(t *testing.T) {
+// TestDispatch_ReachesARMv6 pins the dispatch state ScaleQ31, GainQ31 and MaxAbs
+// depend on. The kernels are bit-identical to the Go loops, so a dispatcher that sent
+// every call to Go would pass every parity test. It must not call t.Parallel(): it
+// reads package-level dispatch state.
+func TestDispatch_ReachesARMv6(t *testing.T) {
 	if hasARMv6 != cpu.ARM.ARMv6 {
 		t.Fatalf("hasARMv6 = %v but cpu.ARM.ARMv6 = %v: dispatch flag is not wired to the cpu package", hasARMv6, cpu.ARM.ARMv6)
 	}
-	if minARMv6ScaleQ31 > 2*4 {
-		t.Fatalf("minARMv6ScaleQ31 = %d: short calls would run the Go loop", minARMv6ScaleQ31)
+	if m := max(minARMv6ScaleQ31, minARMv6GainQ31, minARMv6MaxAbs); m > 2*4 {
+		t.Fatalf("a dispatch threshold is %d, above two kernel blocks: short calls would run the Go loop", m)
 	}
 }
 
-// TestScaleQ31ARMv6_ParityWithOracle calls the kernel directly, so it keeps covering
-// the assembly, and the lengths below the dispatch cut, whatever the threshold is.
-func TestScaleQ31ARMv6_ParityWithOracle(t *testing.T) {
-	for _, n := range tier3Lengths {
-		a := genI32(n, 41)
-		if n > 0 {
-			a[0], a[n-1] = math.MinInt32, math.MaxInt32
-		}
-		for _, k := range []int32{math.MinInt32, math.MaxInt32, 1, -1, 0x12345678} {
-			dst := make([]int32, n)
-			scaleQ31ARMv6(dst, a, k)
-			for i := range dst {
-				if want := scaleQ31Oracle(a[i], k); dst[i] != want {
-					t.Fatalf("scaleQ31ARMv6 n=%d k=%d: dst[%d] = %d, want %d", n, k, i, dst[i], want)
+// offsetI32 returns n elements and a MaxInt32 after them, starting off bytes past a
+// word boundary.
+func offsetI32(n, off int) []int32 {
+	buf := make([]int32, n+2)
+	s := unsafe.Slice((*int32)(unsafe.Add(unsafe.Pointer(&buf[0]), off)), n+1)
+	s[n] = math.MaxInt32
+	return s
+}
+
+// TestARMv6Kernels_ByteOffsets calls the kernels directly, so it covers the lengths
+// below the dispatch cuts too, on slices that are word aligned and on slices that are
+// not, where a MOVM would fault. The MaxInt32 after each slice shows a read or a store
+// past n.
+func TestARMv6Kernels_ByteOffsets(t *testing.T) {
+	const pre, post = 9, 12
+	for _, off := range []struct{ a, dst int }{{0, 0}, {1, 0}, {0, 2}} {
+		for _, n := range tier3Lengths {
+			a, got, want := offsetI32(n, off.a), offsetI32(n, off.dst), offsetI32(n, 0)
+			copy(a, genI32(n, 41))
+			for _, k := range q31RangeEdges {
+				scaleQ31ARMv6(got[:n], a[:n], k)
+				scaleQ31Go(want[:n], a[:n], k)
+				if !slices.Equal(got, want) {
+					t.Fatalf("scaleQ31ARMv6 n=%d off=%v k=%d: got %v, want %v", n, off, k, got, want)
 				}
+				gainQ31ARMv6(got[:n], a[:n], k, pre, post)
+				gainQ31Go(want[:n], a[:n], k, pre, post)
+				if !slices.Equal(got, want) {
+					t.Fatalf("gainQ31ARMv6 n=%d off=%v gain=%d: got %v, want %v", n, off, k, got, want)
+				}
+			}
+			if got, want := maxAbsARMv6(a[:n]), maxAbsOracle(a[:n]); got != want {
+				t.Fatalf("maxAbsARMv6 n=%d off=%d: got %d, want %d", n, off.a, got, want)
 			}
 		}
 	}

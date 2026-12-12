@@ -6,3 +6,4 @@ package i16
 
 func dotI16(a, b []int16) int32          { return dotGo(a, b) }
 func xcorrI16(dst []int32, x, y []int16) { xcorrGo(dst, x, y) }
+func maxAbsI16(a []int16) int            { return maxAbsGo(a) }

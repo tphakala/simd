@@ -206,14 +206,19 @@ func TestMaxAbs_MinInt16(t *testing.T) {
 }
 
 // TestMaxAbs_PeakGrowsByOne raises the running peak by one, up or down, at each
-// position. It pins both edges of the block form's range check: an off-by-one there
-// misses only a value just past the peak, which random data does not produce.
+// position. It pins both edges of the range check in the Go block loop and in the
+// ARMv6 kernel: an off-by-one there misses only a value just past the peak, which
+// random data does not produce. The body alternates in sign, so that a carry from one
+// halfword into the next shows in a packed kernel.
 func TestMaxAbs_PeakGrowsByOne(t *testing.T) {
-	const n = 15 // three blocks and a tail of three
+	const n = 23 // two blocks of 8 and a tail of 7 on ARMv6; five of 4 and 3 in Go
 	for pos := range n {
 		for _, v := range []int16{4, -4} {
-			a := slices.Repeat([]int16{3}, n)
+			a := slices.Repeat([]int16{-3, 3}, (n+1)/2)[:n]
 			a[pos] = v
+			if got := MaxAbs(a); got != 4 {
+				t.Fatalf("MaxAbs a[%d]=%d: got %d, want 4", pos, v, got)
+			}
 			if got := maxAbsBlockGo(a); got != 4 {
 				t.Fatalf("maxAbsBlockGo a[%d]=%d: got %d, want 4", pos, v, got)
 			}

@@ -15,11 +15,13 @@ var hasARMv6 = cpu.ARM.ARMv6
 // are for. Called directly there, the dot kernel is 2x ahead of dotGo at 8 elements,
 // where its block loop starts, and 1.2x to 1.3x at 4 to 7; the xcorr kernel is 1.7x
 // ahead at 4. On a Cortex-A72 in 32-bit mode a DotProduct call breaks even with a
-// pure-Go build at 24. Both kernels are correct at any length, so these are
-// performance cuts only.
+// pure-Go build at 24. A MaxAbs call on ARM1176 is 1.2x ahead at 4 and 2x at 1000; on
+// steadily rising data, where every block raises the peak, it is 5% behind from 16. The
+// kernels are correct at any length, so these are performance cuts only.
 const (
-	minARMv6Dot   = 8
-	minARMv6XCorr = 4
+	minARMv6Dot    = 8
+	minARMv6XCorr  = 4
+	minARMv6MaxAbs = 4
 )
 
 func dotI16(a, b []int16) int32 {
@@ -46,8 +48,18 @@ func xcorrI16(dst []int32, x, y []int16) {
 	}
 }
 
+func maxAbsI16(a []int16) int {
+	if hasARMv6 && len(a) >= minARMv6MaxAbs {
+		return maxAbsARMv6(a)
+	}
+	return maxAbsGo(a)
+}
+
 //go:noescape
 func dotARMv6(a, b []int16) int32
 
 //go:noescape
 func xcorr4ARMv6(dst []int32, x, y []int16)
+
+//go:noescape
+func maxAbsARMv6(a []int16) int

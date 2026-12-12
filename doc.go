@@ -35,8 +35,9 @@
 //     path for i8.DotProduct, and SMLAL/SMLAL2 widening multiply-accumulate
 //     for i16.DotProduct. SVE/SVE2 is detected by cpu.Info() but no SVE
 //     kernels exist yet, so SVE hosts run the NEON path.
-//   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct,
-//     i16.XCorr (SMLAD), i32.ScaleQ31 and cint.Mul (SMULL); pure Go for the rest.
+//   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct
+//     and i16.XCorr (SMLAD), i32.ScaleQ31 and i32.GainQ31 (SMMUL), cint.Mul
+//     (SMULL), i16.MaxAbs (UADD16) and i32.MaxAbs; pure Go for the rest.
 //   - Other: Pure Go fallback
 //
 // f16 is a storage type: SIMD acceleration is ARM64-only for compute (NEON+FP16),
