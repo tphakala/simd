@@ -46,8 +46,21 @@ func xcorrI16(dst []int32, x, y []int16) {
 	}
 }
 
+// maxAbsI16 has no length threshold: on ARM1176 calling the kernel from here is at least
+// as fast as calling maxAbsGo at every length measured, from 1 up. On a Cortex-A72 in
+// 32-bit mode it loses up to 4 ns at 4 and 5 elements.
+func maxAbsI16(a []int16) int {
+	if hasARMv6 {
+		return maxAbsARMv6(a)
+	}
+	return maxAbsGo(a)
+}
+
 //go:noescape
 func dotARMv6(a, b []int16) int32
 
 //go:noescape
 func xcorr4ARMv6(dst []int32, x, y []int16)
+
+//go:noescape
+func maxAbsARMv6(a []int16) int

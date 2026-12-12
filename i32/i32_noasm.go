@@ -2,6 +2,12 @@
 
 package i32
 
-// The operation i32_arm.go has a kernel for, on targets with no assembly at all.
+// The operations i32_arm.go has kernels for, on targets with no assembly at all.
 
 func scaleQ31I32(dst, a []int32, k int32) { scaleQ31Go(dst, a, k) }
+
+func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int) {
+	gainQ31Go(dst, a, gain, preShift, postShift)
+}
+
+func maxAbsI32(a []int32) int32 { return maxAbsGo(a) }

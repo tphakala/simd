@@ -186,14 +186,18 @@ func TestMaxAbs_Divergence(t *testing.T) {
 }
 
 // TestMaxAbs_PeakGrowsByOne raises the running peak by one, up or down, at each
-// position. It pins both edges of the block form's range check: an off-by-one there
-// misses only a value just past the peak, which random data does not produce.
+// position. It pins both edges of the range check in the Go block loop and in the
+// ARMv6 kernel: an off-by-one there misses only a value just past the peak, which
+// random data does not produce.
 func TestMaxAbs_PeakGrowsByOne(t *testing.T) {
 	const n = 15 // three blocks and a tail of three
 	for pos := range n {
 		for _, v := range []int32{4, -4} {
 			a := slices.Repeat([]int32{3}, n)
 			a[pos] = v
+			if got := MaxAbs(a); got != 4 {
+				t.Fatalf("MaxAbs a[%d]=%d: got %d, want 4", pos, v, got)
+			}
 			if got := maxAbsBlockGo(a); got != 4 {
 				t.Fatalf("maxAbsBlockGo a[%d]=%d: got %d, want 4", pos, v, got)
 			}

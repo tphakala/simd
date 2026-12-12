@@ -2,16 +2,18 @@
 
 #include "textflag.h"
 
-// ARMv6 kernels built on SMLAD, which multiplies two pairs of int16 and adds both
-// products to an int32. The additions wrap (SMLAD only sets the sticky Q flag), so
-// every result is bit-identical to the Go reference.
+// ARMv6 kernels that work on two int16 at a time. dotARMv6 and xcorr4ARMv6 use SMLAD,
+// which multiplies two pairs of int16 and adds both products to an int32. The additions
+// wrap (SMLAD only sets the sticky Q flag), so every result is bit-identical to the Go
+// reference. maxAbsARMv6 uses SSUB16 and SEL.
 //
 // Word loads fetch two int16 at once from addresses that are only 2-byte aligned.
 // A single-word MOVW (LDR) works there on Linux. Do not replace a pair of them with
 // MOVM or MOVD, which need word alignment.
 //
-// The Go assembler has no SMLAD mnemonic. The WORD comments name the instruction in
-// GNU operand order: Rd, Rn, Rm, Ra for Rd = Rn.lo*Rm.lo + Rn.hi*Rm.hi + Ra.
+// The Go assembler has no mnemonic for any of the three. The WORD comments name the
+// instruction in GNU operand order: Rd, Rn, Rm, and for SMLAD also Ra, where
+// Rd = Rn.lo*Rm.lo + Rn.hi*Rm.hi + Ra.
 
 // func dotARMv6(a, b []int16) int32
 TEXT ·dotARMv6(SB), NOSPLIT, $0-28
@@ -110,4 +112,79 @@ xcorr4_done:
 	MOVW R4, 4(R0)
 	MOVW R5, 8(R0)
 	MOVW R6, 12(R0)
+	RET
+
+// func maxAbsARMv6(a []int16) int
+// Keeps the maximum and the minimum of each halfword: SSUB16 compares both halfwords,
+// and SEL then picks each one by the outcome. Both start at 0, which cannot change the
+// result, max(max, -min).
+TEXT ·maxAbsARMv6(SB), NOSPLIT, $0-16
+	MOVW  a_base+0(FP), R0
+	MOVW  a_len+4(FP), R1
+	MOVW  $0, R2              // the two maxima
+	MOVW  $0, R3              // the two minima
+	SUB.S $8, R1
+	BLT   max_pairs
+
+max_loop8:
+	MOVW.P 4(R0), R4
+	MOVW.P 4(R0), R5
+	MOVW.P 4(R0), R6
+	MOVW.P 4(R0), R7
+	WORD $0xE6148F72 // SSUB16 R8, R4, R2
+	WORD $0xE6842FB2 // SEL R2, R4, R2
+	WORD $0xE6148F73 // SSUB16 R8, R4, R3
+	WORD $0xE6833FB4 // SEL R3, R3, R4
+	WORD $0xE6158F72 // SSUB16 R8, R5, R2
+	WORD $0xE6852FB2 // SEL R2, R5, R2
+	WORD $0xE6158F73 // SSUB16 R8, R5, R3
+	WORD $0xE6833FB5 // SEL R3, R3, R5
+	WORD $0xE6168F72 // SSUB16 R8, R6, R2
+	WORD $0xE6862FB2 // SEL R2, R6, R2
+	WORD $0xE6168F73 // SSUB16 R8, R6, R3
+	WORD $0xE6833FB6 // SEL R3, R3, R6
+	WORD $0xE6178F72 // SSUB16 R8, R7, R2
+	WORD $0xE6872FB2 // SEL R2, R7, R2
+	WORD $0xE6178F73 // SSUB16 R8, R7, R3
+	WORD $0xE6833FB7 // SEL R3, R3, R7
+	SUB.S  $8, R1
+	BGE    max_loop8
+
+max_pairs:
+	ADD.S $6, R1              // R1 = n % 8 - 2
+	BLT   max_fold
+
+max_loop2:
+	MOVW.P 4(R0), R4
+	WORD $0xE6148F72 // SSUB16 R8, R4, R2
+	WORD $0xE6842FB2 // SEL R2, R4, R2
+	WORD $0xE6148F73 // SSUB16 R8, R4, R3
+	WORD $0xE6833FB4 // SEL R3, R3, R4
+	SUB.S  $2, R1
+	BGE    max_loop2
+
+// Fold each pair: shift the lower halfword up and compare it with the whole word. The
+// bits below the upper halfword can only decide a tie, and the last shift drops them.
+max_fold:
+	MOVW    R2<<16, R4
+	CMP     R2, R4
+	MOVW.GT R4, R2
+	MOVW    R2->16, R2        // max
+	MOVW    R3<<16, R4
+	CMP     R3, R4
+	MOVW.LT R4, R3
+	MOVW    R3->16, R3        // min
+	ADD.S   $2, R1            // 1 for an odd n, 0 otherwise
+	BEQ     max_done
+	MOVH    0(R0), R4
+	CMP     R2, R4
+	MOVW.GT R4, R2
+	CMP     R3, R4
+	MOVW.LT R4, R3
+
+max_done:
+	RSB     $0, R3, R3
+	CMP     R2, R3
+	MOVW.GT R3, R2
+	MOVW    R2, ret+12(FP)
 	RET

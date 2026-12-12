@@ -21,8 +21,8 @@ package i32
 // peak is driven by a MinInt32 element returns a wrapped (negative) value:
 // -MinInt32 wraps back to MinInt32. The CELT data this mirrors never reaches
 // that input; the wrap is documented, not hidden. Every result is bit-identical
-// across the AVX2, NEON and pure-Go backends (there is no relaxed tier), because
-// signed min/max has no accumulation order.
+// across all backends (there is no relaxed tier), because signed min/max has no
+// accumulation order.
 //
 // An empty a returns 0. a is read-only; the call allocates nothing.
 func MaxAbs(a []int32) int32 {

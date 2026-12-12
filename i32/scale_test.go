@@ -31,6 +31,11 @@ func scaleOracle(a int32, k int64, shift uint) int32 {
 	return int32(p.Int64())
 }
 
+// q31RangeEdges holds the int32 limits and the coefficients on either side of -2^30
+// and 2^30, outside which the doubled coefficient no longer fits an int32. The ARMv6
+// kernels pick their loop by that range.
+var q31RangeEdges = []int32{math.MinInt32, -0x40000001, -0x40000000, 0x3FFFFFFF, 0x40000000, math.MaxInt32}
+
 // TestScaleQ31 sweeps every tier-3 length against both the pure-Go reference and
 // the arbitrary-precision oracle, so a fault cannot hide by agreeing with the
 // reference alone. MinInt32 rides index 0 so that under k=MinInt32 the wrap is
@@ -263,16 +268,15 @@ func TestScale_Clamp(t *testing.T) {
 // by lane. MinInt32 rides index 0 so the wrap is exercised in place.
 func TestScale_Aliasing(t *testing.T) {
 	for _, n := range []int{1, 4, 7, 8, 11, 16, 17, 33, 64} {
-		const k31 = int32(-0x40000000)
-		buf := genI32(n, 28)
-		if n > 0 {
+		for _, k31 := range q31RangeEdges {
+			buf := genI32(n, 28)
 			buf[0] = math.MinInt32
-		}
-		orig := append([]int32(nil), buf...)
-		ScaleQ31(buf, buf, k31) // dst aliases a
-		for i := range buf {
-			if want := scaleQ31Oracle(orig[i], k31); buf[i] != want {
-				t.Fatalf("ScaleQ31 in-place n=%d: dst[%d] = %d, want %d", n, i, buf[i], want)
+			orig := append([]int32(nil), buf...)
+			ScaleQ31(buf, buf, k31) // dst aliases a
+			for i := range buf {
+				if want := scaleQ31Oracle(orig[i], k31); buf[i] != want {
+					t.Fatalf("ScaleQ31 in-place n=%d k=%d: dst[%d] = %d, want %d", n, k31, i, buf[i], want)
+				}
 			}
 		}
 

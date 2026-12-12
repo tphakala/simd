@@ -208,13 +208,22 @@ func benchmarkScaleQ31(b *testing.B, n int, fn func(dst, a []int32, k int32)) {
 	}
 }
 
+func BenchmarkScaleQ31_8(b *testing.B)    { benchmarkScaleQ31(b, 8, ScaleQ31) }
 func BenchmarkScaleQ31_25(b *testing.B)   { benchmarkScaleQ31(b, 25, ScaleQ31) }
 func BenchmarkScaleQ31_1000(b *testing.B) { benchmarkScaleQ31(b, 1000, ScaleQ31) }
 func BenchmarkScaleQ31_1003(b *testing.B) { benchmarkScaleQ31(b, 1003, ScaleQ31) }
 
+func BenchmarkScaleQ31Go_8(b *testing.B)    { benchmarkScaleQ31(b, 8, scaleQ31Go) }
 func BenchmarkScaleQ31Go_25(b *testing.B)   { benchmarkScaleQ31(b, 25, scaleQ31Go) }
 func BenchmarkScaleQ31Go_1000(b *testing.B) { benchmarkScaleQ31(b, 1000, scaleQ31Go) }
 func BenchmarkScaleQ31Go_1003(b *testing.B) { benchmarkScaleQ31(b, 1003, scaleQ31Go) }
+
+// BenchmarkScaleQ31InPlace_1000 scales a onto itself. A separate dst is never read, so on
+// a core that does not allocate a cache line on a store miss (ARM1176) its stores go to
+// memory, a cost an in-place call does not have.
+func BenchmarkScaleQ31InPlace_1000(b *testing.B) {
+	benchmarkScaleQ31(b, 1000, func(_, a []int32, k int32) { ScaleQ31(a, a, k) })
+}
 
 func benchmarkScaleQ15(b *testing.B, n int, fn func(dst, a []int32, k int16)) {
 	b.Helper()
@@ -253,10 +262,12 @@ func benchmarkGainQ31(b *testing.B, n int, fn func(dst, a []int32, g int32, preS
 	}
 }
 
+func BenchmarkGainQ31_8(b *testing.B)    { benchmarkGainQ31(b, 8, GainQ31) }
 func BenchmarkGainQ31_25(b *testing.B)   { benchmarkGainQ31(b, 25, GainQ31) }
 func BenchmarkGainQ31_1000(b *testing.B) { benchmarkGainQ31(b, 1000, GainQ31) }
 func BenchmarkGainQ31_1003(b *testing.B) { benchmarkGainQ31(b, 1003, GainQ31) }
 
+func BenchmarkGainQ31Go_8(b *testing.B)    { benchmarkGainQ31(b, 8, gainQ31Go) }
 func BenchmarkGainQ31Go_25(b *testing.B)   { benchmarkGainQ31(b, 25, gainQ31Go) }
 func BenchmarkGainQ31Go_1000(b *testing.B) { benchmarkGainQ31(b, 1000, gainQ31Go) }
 func BenchmarkGainQ31Go_1003(b *testing.B) { benchmarkGainQ31(b, 1003, gainQ31Go) }

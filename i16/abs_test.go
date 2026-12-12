@@ -170,6 +170,10 @@ func TestMaxAbs(t *testing.T) {
 		if got := maxAbsBlockGo(a); got != oracle {
 			t.Errorf("maxAbsBlockGo n=%d: got %d, want %d (oracle)", n, got, oracle)
 		}
+		// Silence shows a running peak that does not start at 0.
+		if got := MaxAbs(make([]int16, n)); got != 0 {
+			t.Errorf("MaxAbs n=%d of zeros: got %d, want 0", n, got)
+		}
 	}
 }
 
@@ -206,16 +210,22 @@ func TestMaxAbs_MinInt16(t *testing.T) {
 }
 
 // TestMaxAbs_PeakGrowsByOne raises the running peak by one, up or down, at each
-// position. It pins both edges of the block form's range check: an off-by-one there
-// misses only a value just past the peak, which random data does not produce.
+// position. It pins both edges of the range check in the Go block loop: an off-by-one
+// there misses only a value just past the peak, which random data does not produce. The
+// step to -32768 also shows a scan that stops at 32767. The body alternates in sign, so
+// that a value that reaches into the next halfword of a packed kernel shows.
 func TestMaxAbs_PeakGrowsByOne(t *testing.T) {
-	const n = 15 // three blocks and a tail of three
-	for pos := range n {
-		for _, v := range []int16{4, -4} {
-			a := slices.Repeat([]int16{3}, n)
-			a[pos] = v
-			if got := maxAbsBlockGo(a); got != 4 {
-				t.Fatalf("maxAbsBlockGo a[%d]=%d: got %d, want 4", pos, v, got)
+	const n = 23 // on ARMv6 two blocks of 8, three pairs and one; in Go five blocks of 4 and 3
+	for _, step := range []struct{ peak, v int16 }{{3, 4}, {3, -4}, {math.MaxInt16, math.MinInt16}} {
+		want := int(step.peak) + 1
+		for pos := range n {
+			a := slices.Repeat([]int16{-step.peak, step.peak}, (n+1)/2)[:n]
+			a[pos] = step.v
+			if got := MaxAbs(a); got != want {
+				t.Fatalf("MaxAbs peak %d, a[%d]=%d: got %d, want %d", step.peak, pos, step.v, got, want)
+			}
+			if got := maxAbsBlockGo(a); got != want {
+				t.Fatalf("maxAbsBlockGo peak %d, a[%d]=%d: got %d, want %d", step.peak, pos, step.v, got, want)
 			}
 		}
 	}
