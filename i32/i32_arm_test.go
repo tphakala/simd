@@ -36,11 +36,12 @@ func offsetI32(n, off int) []int32 {
 
 // TestARMv6Kernels_ByteOffsets calls the kernels directly, so it covers the lengths
 // below the dispatch cuts too, on slices that are word aligned and on slices that are
-// not, where a MOVM would fault. The MaxInt32 after each slice shows a read or a store
-// past n.
+// not, where a MOVM would fault. The offset pairs tell a check of both addresses from
+// one that looks at a single address, their difference or their sum. The MaxInt32 after
+// each slice shows a read or a store past n.
 func TestARMv6Kernels_ByteOffsets(t *testing.T) {
 	const pre, post = 9, 12
-	for _, off := range []struct{ a, dst int }{{0, 0}, {1, 0}, {0, 2}} {
+	for _, off := range []struct{ a, dst int }{{0, 0}, {1, 0}, {0, 2}, {3, 3}, {1, 3}} {
 		for _, n := range tier3Lengths {
 			a, got, want := offsetI32(n, off.a), offsetI32(n, off.dst), offsetI32(n, 0)
 			copy(a, genI32(n, 41))
