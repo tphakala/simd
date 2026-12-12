@@ -4,19 +4,38 @@ package cpu
 
 import (
 	"os"
+	"runtime"
 
 	"golang.org/x/sys/cpu"
 )
 
 func init() {
-	X86 = detectX86()
+	X86 = x86Features(runtime.GOOS, os.Getenv("SIMD_DISABLE"))
+}
+
+// x86Features returns the detected features, minus those unsafe on goos and
+// those masked by disable (the value of SIMD_DISABLE).
+func x86Features(goos, disable string) Features {
+	f := detectX86()
+
+	// NetBSD kernels without the July 2026 fix for PR 60426 lose the upper halves
+	// of the YMM registers when a signal arrives (golang/go#80285), and the Go
+	// runtime signals itself for preemption, so a VEX kernel could return wrong
+	// numbers. Go's internal/cpu turns AVX off there for the same reason. x/sys
+	// has an override in cpu_netbsd_amd64.go too, but as of v0.51.0 nothing calls
+	// it on amd64, and it leaves FMA set. Once x/sys applies it, this can go if
+	// detectX86 gates FMA on AVX, as it does F16C.
+	if goos == "netbsd" {
+		clearAVX(&f)
+	}
 
 	// Honor SIMD_DISABLE last, so the env var can mask any detected feature
 	// (including F16C and AVXVNNI via the "all" token).
-	applyDisable(&X86, os.Getenv("SIMD_DISABLE"))
+	applyDisable(&f, disable)
+	return f
 }
 
-// detectX86 maps the x/sys feature flags to Features, before SIMD_DISABLE masks
+// detectX86 maps the x/sys feature flags to Features, before x86Features clears
 // any of them.
 func detectX86() Features {
 	var f Features
