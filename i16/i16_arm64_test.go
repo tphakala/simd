@@ -186,6 +186,9 @@ func TestDotDispatch_ReachesNEON(t *testing.T) {
 	if minNEONDot > 16 {
 		t.Fatalf("minNEONDot = %d exceeds two vector blocks: DotProduct would not vectorize at the short lengths it was written for", minNEONDot)
 	}
+	if minNEONDotShifted > 16 {
+		t.Fatalf("minNEONDotShifted = %d: DotProductShifted would not vectorize at short lengths", minNEONDotShifted)
+	}
 }
 
 // TestXCorr4NEON_ParityWithGo drives the 4-lag kernel directly, over lengths
@@ -578,4 +581,11 @@ func TestXCorr4NEON_LongWindowIsClamped(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestDotShiftedNEON_ParityWithOracle(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkDotShiftedKernel(t, dotShiftedNEON)
 }

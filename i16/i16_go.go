@@ -59,6 +59,22 @@ func dotGo(a, b []int16) int32 {
 	return s
 }
 
+// dotShiftMax is the largest shift count DotProductShifted takes. It is also the mask
+// that tells the compiler a count is in range, which drops the check for a negative one
+// from the loop of dotShiftedGo.
+const dotShiftMax = 31
+
+// dotShiftedGo is DotProductShifted's source of truth. b must be at least as long as a.
+func dotShiftedGo(a, b []int16, shift int) int32 {
+	s := uint(shift) & dotShiftMax
+	b = b[:len(a)]
+	var sum int32
+	for i, v := range a {
+		sum += int32(v) * int32(b[i]) >> s
+	}
+	return sum
+}
+
 // xcorrLagBlock is the number of lags the xcorr4 kernels evaluate per call. Four
 // is the libopus xcorr_kernel shape: it is the point where each x load is
 // amortised across enough accumulators to hide the multiply-accumulate latency,

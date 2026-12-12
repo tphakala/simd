@@ -108,6 +108,34 @@ func FuzzI32SumAbs(f *testing.F) {
 	})
 }
 
+// FuzzI32DotShift differentially fuzzes DotProduct against its arbitrary-precision
+// oracle and both right shifts against theirs, with the shift taken from the first byte.
+func FuzzI32DotShift(f *testing.F) {
+	addLenSeeds(f)
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		v := i32sFromBits(raw)
+		if len(v) == 0 {
+			return
+		}
+		h := len(v) / 2
+		if got, want := DotProduct(v[:h], v[h:]), dotOracle(v[:h], v[h:]); got != want {
+			t.Fatalf("DotProduct = %d, want %d (len=%d)", got, want, h)
+		}
+		shift := int(raw[0]) & gainShiftMax
+		got, want := make([]int32, len(v)), make([]int32, len(v))
+		for i, x := range v {
+			want[i] = shiftRightOracle(x, shift, false)
+		}
+		ShiftRight(got, v, shift)
+		equalI32(t, "ShiftRight", got, want)
+		for i, x := range v {
+			want[i] = shiftRightOracle(x, shift, true)
+		}
+		ShiftRightRound(got, v, shift)
+		equalI32(t, "ShiftRightRound", got, want)
+	})
+}
+
 func FuzzI32Interleave(f *testing.F) {
 	addLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {

@@ -770,10 +770,13 @@ SIMD-accelerated integer-domain operations for integer-DSP hot loops, where the 
 | **Reduction**  | `MinMax(res) (min, max)`   | Signed int32 per-slice minimum and maximum in one pass | 8x (AVX2) / 4x (NEON) |
 |                | `Sum(a) int32`             | Wrapping int32 total of a slice                        | 8x (AVX2) / 4x (NEON) |
 |                | `MaxAbs(a) int32`          | Peak magnitude as `max(maxVal, -minVal)`, the libopus `celtMaxabs32` form (not per-lane abs) | 8x (AVX2) / 4x (NEON) |
+|                | `DotProduct(a, b) int64`   | Dot product of int32 slices, wrapping int64            | 8x (AVX2) / 8x (NEON) |
 |                | `SumSqShiftedQ31(a, shift) int32` | Wrapping int32 sum of `MULT32_32_Q31(a[i]<<shift, a[i]<<shift)`, the libopus `compute_band_energies` band-energy reduction | 8x (AVX2) / 4x (NEON) |
 | **Fixed-point** | `ScaleQ31(dst, a, k)`      | Truncating Q31 scale-by-scalar, `dst[i] = int32(int64(a[i])*int64(k) >> 31)` (`MULT32_32_Q31`) | 8x (AVX2) / 4x (NEON) |
 |                 | `ScaleQ15(dst, a, k)`      | Truncating Q15 scale-by-scalar, `dst[i] = int32(int64(k)*int64(a[i]) >> 15)` (`MULT16_32_Q15`) | 8x (AVX2) / 4x (NEON) |
 |                 | `GainQ31(dst, a, g, preShift, postShift)` | Fused Q31 gain: input pre-shift, `MULT32_32_Q31` core, rounding requant, `dst[i] = PSHR32(MULT32_32_Q31(SHL32(a[i], preShift), g), postShift)` | 8x (AVX2) / 4x (NEON) |
+|                 | `ShiftRight(dst, a, shift)` | Arithmetic right shift, `dst[i] = a[i] >> shift` | 8x (AVX2) / 8x (NEON) |
+|                 | `ShiftRightRound(dst, a, shift)` | Rounding right shift, `dst[i] = (a[i] + (1<<shift)/2) >> shift` in wrapping int32 (`PSHR32`) | 8x (AVX2) / 8x (NEON) |
 |                 | `Butterfly(lo, hi)`        | In-place FWHT/Haar radix-2 step, `lo,hi = lo+hi, lo-hi` (wrapping) | 8x (AVX2) / 4x (NEON) |
 |                 | `FIRValidQ15(dst, x, taps)` | Valid convolution, int32 data x int16 Q15 taps, per-product truncation, wrapping accumulate | 8x (AVX2) / 4x (NEON) |
 |                 | `FIRSymValidQ15(dst, x, center, pairs)` | Symmetric valid convolution (center tap + K mirror pairs), each pair folded before a single Q15 truncation, wrapping accumulate | 8x (AVX2) / 4x (NEON) |
@@ -801,7 +804,7 @@ i32.ScaleQ15(dst, left, 16384) // truncating Q15 scale, 16384 = 0.5 in Q15
 i32.Butterfly(left, right)     // in-place Haar step: left,right = left+right, left-right
 ```
 
-Interleaving is pure 32-bit-lane movement, so those kernels reuse the proven `f32` shuffle/permute encodings (AVX `VUNPCKLPS`/`VPERM2F128`, NEON `ZIP`/`UZP` on `.4S`); the bit pattern of each lane is irrelevant, so negative values and the type extremes round-trip exactly. `Add`, `Sub` and `Abs` do element-wise integer-ALU work on 256-bit (AVX2) / 128-bit (NEON) lanes with two's-complement wraparound, so they are bit-identical to the pure-Go reference across the full int32 range; `Abs` wraps the one out-of-range magnitude (`abs(MinInt32) = MinInt32`) rather than saturating. `Sum` accumulates in int32 with the same wraparound, and because wrapping addition is associative its lane split and horizontal reduction are bit-identical to the sequential loop even on overflowing inputs. `MinMax` returns the smallest and largest int32 in one signed pass (`VPMINSD`/`VPMAXSD` on AVX2, `SMIN`/`SMAX` with single-instruction `SMINV`/`SMAXV` folds on NEON); since min/max of int32 has no accumulation order, the SIMD paths are bit-identical to the pure-Go reference by construction (~10x AVX2, ~5x NEON). All zero-allocation. The fixed-point building blocks `ScaleQ31` and `ScaleQ15` are truncating scale-by-scalar multiplies (the integer `MULT32_32_Q31` and `MULT16_32_Q15`: a 64-bit product arithmetically shifted back into int32 with no rounding constant), `GainQ31` fuses that `MULT32_32_Q31` core with an input `SHL32` pre-shift and a rounding `PSHR32` output requant in a single pass (the integer-Opus denormalise-bands gain application, round half up), `Butterfly` is the Haar/FWHT radix-2 combine (`lo, hi = lo+hi, lo-hi`), `FIRValidQ15` is the int32 valid convolution against int16 Q15 taps, quantized per product (not once at the end), and `FIRSymValidQ15` is its symmetric-pair-folded companion (a center tap plus K mirror pairs) that pre-adds each mirror pair `x[c-k]+x[c+k]` with a wrapping int32 add BEFORE a single Q15 truncation, so a pair contributes one truncation rather than two, reproducing libopus `comb_filter_const_c` bit-for-bit where per-product `FIRValidQ15` cannot; all except `GainQ31` (whose `PSHR32` requant rounds half up) truncate rather than round and carry no rounding constant. `MaxAbs` is the `celtMaxabs32` peak magnitude (`max(maxVal, -minVal)`) built on the same signed `MinMax` scan, `SumSqShiftedQ31` is the `compute_band_energies` band-energy reduction (the wrapping int32 sum of `MULT32_32_Q31(a[i]<<shift, a[i]<<shift)`, where the per-band `SHL32` pre-shift is applied before the widening square so it wraps in int32 like the other Q31 primitives), and `NegWhereNeg` is a branchless conditional negate driven by a parallel float32 sign stream. Every one wraps in int32 (no saturation), is bit-exact across amd64 AVX2, arm64 NEON and pure Go with no relaxed tier, and allocation-free: these are the integer-DSP and fixed-point-codec (integer Opus, FWHT) building blocks.
+Interleaving is pure 32-bit-lane movement, so those kernels reuse the proven `f32` shuffle/permute encodings (AVX `VUNPCKLPS`/`VPERM2F128`, NEON `ZIP`/`UZP` on `.4S`); the bit pattern of each lane is irrelevant, so negative values and the type extremes round-trip exactly. `Add`, `Sub` and `Abs` do element-wise integer-ALU work on 256-bit (AVX2) / 128-bit (NEON) lanes with two's-complement wraparound, so they are bit-identical to the pure-Go reference across the full int32 range; `Abs` wraps the one out-of-range magnitude (`abs(MinInt32) = MinInt32`) rather than saturating. `Sum` accumulates in int32 with the same wraparound, and because wrapping addition is associative its lane split and horizontal reduction are bit-identical to the sequential loop even on overflowing inputs. `MinMax` returns the smallest and largest int32 in one signed pass (`VPMINSD`/`VPMAXSD` on AVX2, `SMIN`/`SMAX` with single-instruction `SMINV`/`SMAXV` folds on NEON); since min/max of int32 has no accumulation order, the SIMD paths are bit-identical to the pure-Go reference by construction (~10x AVX2, ~5x NEON). All zero-allocation. The fixed-point building blocks `ScaleQ31` and `ScaleQ15` are truncating scale-by-scalar multiplies (the integer `MULT32_32_Q31` and `MULT16_32_Q15`: a 64-bit product arithmetically shifted back into int32 with no rounding constant), `GainQ31` fuses that `MULT32_32_Q31` core with an input `SHL32` pre-shift and a rounding `PSHR32` output requant in a single pass (the integer-Opus denormalise-bands gain application), `Butterfly` is the Haar/FWHT radix-2 combine (`lo, hi = lo+hi, lo-hi`), `FIRValidQ15` is the int32 valid convolution against int16 Q15 taps, quantized per product (not once at the end), and `FIRSymValidQ15` is its symmetric-pair-folded companion (a center tap plus K mirror pairs) that pre-adds each mirror pair `x[c-k]+x[c+k]` with a wrapping int32 add BEFORE a single Q15 truncation, so a pair contributes one truncation rather than two, reproducing libopus `comb_filter_const_c` bit-for-bit where per-product `FIRValidQ15` cannot, and `ShiftRight` and `ShiftRightRound` are the plain and the rounding (`PSHR32`) arithmetic right shift; all except `GainQ31` and `ShiftRightRound` (whose `PSHR32` step rounds half up at shifts of 1 to 30) truncate rather than round and carry no rounding constant. `MaxAbs` is the `celtMaxabs32` peak magnitude (`max(maxVal, -minVal)`) built on the same signed `MinMax` scan, `SumSqShiftedQ31` is the `compute_band_energies` band-energy reduction (the wrapping int32 sum of `MULT32_32_Q31(a[i]<<shift, a[i]<<shift)`, where the per-band `SHL32` pre-shift is applied before the widening square so it wraps in int32 like the other Q31 primitives), and `NegWhereNeg` is a branchless conditional negate driven by a parallel float32 sign stream. Every one wraps in int32 (no saturation), except `DotProduct`, which accumulates and wraps in int64; all are bit-exact across amd64 AVX2, arm64 NEON and pure Go with no relaxed tier, and allocation-free. These are the integer-DSP and fixed-point-codec (integer Opus, FWHT) building blocks.
 
 > The FLAC-specific integer kernels (fixed predictors, quantized-LPC residual/restore, mid/side decorrelation, and the Rice cost search) that previously lived here now live in the codec that owns them ([go-flac](https://github.com/tphakala/go-flac)); this package keeps only the generic integer ops above.
 
@@ -817,6 +820,7 @@ The 16-bit integer counterpart to `i32`, serving two kinds of hot loop. First, r
 |                | `Deinterleave2(a, b, src)` | Split interleaved stereo into two channels | 16x (AVX2) / 8x (SSE2) / 8x (NEON) |
 | **Reduction**  | `DotProduct(a, b)`         | Widening dot product, wrapping int32       | 16x (AVX2) / 8x (SSE2) / 16x (NEON) |
 |                | `DotProductUnsafe(a, b)`   | As above, without the empty-slice guard    | 16x (AVX2) / 8x (SSE2) / 16x (NEON) |
+|                | `DotProductShifted(a, b, shift)` | Sum of `(a[i]*b[i]) >> shift`, each term shifted, wrapping int32 | 16x (AVX2) / 16x (NEON) |
 |                | `MaxAbs(a) int`            | Abs-max headroom probe, range `[0, 32768]` | 16x (AVX2) / 8x (NEON) |
 |                | `Sum(a) int32`             | Widening int16 total, wrapping int32       | 16x (AVX2) / 8x (NEON) |
 |                | `MinMax(a) (min, max)`     | Signed per-slice minimum and maximum, one pass | 16x (AVX2) / 8x (NEON) |
@@ -1247,7 +1251,7 @@ each package's `*_amd64.go` dispatch):
 | `f64`   | SSE2                    | AVX (no FMA), AVX+FMA, AVX2, AVX-512 | pure Go (baseline guarantees SSE2) |
 | `c128`  | SSE2                    | AVX (no FMA), AVX+FMA, AVX-512 | pure Go (baseline guarantees SSE2) |
 | `c64`   | SSE4.1 (BLENDPS)        | AVX+FMA, AVX-512        | pure Go |
-| `i16`   | SSE2 (interleave, dot, xcorr); AVX2 (Abs, MulQ15, MaxAbs) | AVX2; AVX-VNNI (xcorr) | pure Go (baseline guarantees SSE2 for the SSE2-tier ops) |
+| `i16`   | SSE2 (interleave, dot, xcorr); AVX2 (DotProductShifted, Abs, MulQ15, MaxAbs, Sum, MinMax) | AVX2; AVX-VNNI (xcorr) | pure Go (baseline guarantees SSE2 for the SSE2-tier ops) |
 | `i32`   | AVX (interleave), AVX2 (arithmetic) | -           | pure Go |
 | `i8`    | AVX2                    | -                       | pure Go |
 | `f16`   | F16C (slice conversions only) | -                 | pure Go (all f16 compute is pure Go on amd64) |
@@ -1255,8 +1259,9 @@ each package's `*_amd64.go` dispatch):
 
 SSE2 is part of the amd64 baseline, so `f32`/`f64`/`c128` always run SIMD on amd64
 (their pure-Go path is effectively a non-amd64 safety net), and so do `i16`'s
-interleave/dot/xcorr kernels; `i16`'s element-wise `Abs`/`MulQ15` and its `MaxAbs`
-reduction are AVX2-or-Go, like `i8` and the `i32` arithmetic. AVX-512 uses the
+interleave/dot/xcorr kernels; `i16`'s element-wise `Abs`/`MulQ15` and its other
+reductions (`DotProductShifted`, `MaxAbs`, `Sum`, `MinMax`) are AVX2-or-Go, like `i8`
+and the `i32` arithmetic. AVX-512 uses the
 `AVX512F && AVX512VL` gate. `cpu.Info()` reports the host-wide tier (AVX-512 /
 AVX+FMA / AVX / SSE2 / scalar); a package whose minimum is above that tier (e.g.
 `i32` on an SSE-only host) runs pure Go even though `Info()` shows SSE2.
@@ -1281,9 +1286,10 @@ and FP16-widened variants elsewhere, plus an SDOT (FEAT_DotProd) fast path for
 no SVE kernels yet, so an SVE-capable host (Graviton 3, Neoverse V1) still runs the
 NEON path, and `cpu.Info()` annotates this as `ARM64 NEON+FP16 (SVE detected, unused)`.
 
-32-bit ARM has ARMv6 kernels for `i16.DotProduct`, `i16.XCorr`, `i16.MaxAbs`,
-`i32.ScaleQ31`, `i32.GainQ31`, `i32.MaxAbs` and `cint.Mul` on Linux and Android with
-`GOARM=6` or later, and runs pure Go for everything else. On a Raspberry Pi Zero W
+32-bit ARM has ARMv6 kernels for `i16.DotProduct`, `i16.DotProductShifted`,
+`i16.XCorr`, `i16.MaxAbs`, `i32.DotProduct`, `i32.ScaleQ31`, `i32.GainQ31`,
+`i32.ShiftRight`, `i32.ShiftRightRound`, `i32.MaxAbs` and `cint.Mul` on Linux and
+Android with `GOARM=6` or later, and runs pure Go for everything else. On a Raspberry Pi Zero W
 (ARM1176) they are 1.8x to 4.9x faster than the pure-Go path at 240 elements and up.
 
 The f16 per-architecture summary:

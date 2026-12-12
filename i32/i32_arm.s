@@ -2,9 +2,9 @@
 
 #include "textflag.h"
 
-// ARMv6 kernels built on SMMUL and SMMLA, which keep the high word of a signed
-// 32x32 -> 64 bit product; SMMLA adds a register to it. Go's assembler calls them
-// MMUL and MMULA.
+// scaleQ31ARMv6 and gainQ31ARMv6 are built on SMMUL and SMMLA, which keep the high word
+// of a signed 32x32 -> 64 bit product; SMMLA adds a register to it. Go's assembler calls
+// them MMUL and MMULA.
 //
 // The Q31 product int32(x*k >> 31) is the high word of x*2k, so with c = int32(2*k):
 //
@@ -320,4 +320,90 @@ max_signed_loop:
 	SUB.S   $1, R1
 	BGT     max_signed_loop
 	MOVW    R2, ret+12(FP)
+	RET
+
+// func dotARMv6(a, b []int32) int64
+// Sums int64(a[i])*int64(b[i]) over len(a) elements; b must be at least as long. MULAL
+// is SMLAL. Only a is loaded with MOVM, so b may have any alignment.
+TEXT ·dotARMv6(SB), NOSPLIT, $0-32
+	MOVW  a_base+0(FP), R0
+	MOVW  a_len+4(FP), R2
+	MOVW  b_base+12(FP), R1
+	MOVW  $0, R3              // R12:R3 = sum
+	MOVW  $0, R12
+	SUB.S $4, R2
+	BLT   dot_tail
+	TST   $3, R0
+	BNE   dot_tail
+
+dot_loop4:
+	MOVM.IA.W (R0), [R4-R7]
+	MOVW.P    4(R1), R8
+	MOVW.P    4(R1), R9
+	MULAL     R4, R8, (R12, R3)
+	MOVW.P    4(R1), R8
+	MULAL     R5, R9, (R12, R3)
+	MOVW.P    4(R1), R9
+	MULAL     R6, R8, (R12, R3)
+	SUB.S     $4, R2
+	MULAL     R7, R9, (R12, R3)
+	BGE       dot_loop4
+
+dot_tail:
+	ADD.S $4, R2              // the elements left: n % 4, or n if not aligned
+	BEQ   dot_done
+
+dot_loop1:
+	MOVW.P 4(R0), R4
+	MOVW.P 4(R1), R8
+	SUB.S  $1, R2
+	MULAL  R4, R8, (R12, R3)
+	BGT    dot_loop1
+
+dot_done:
+	MOVW R3, ret_lo+24(FP)
+	MOVW R12, ret_hi+28(FP)
+	RET
+
+// func shiftRightARMv6(dst, a []int32, bias int32, shift int)
+// dst[i] = (a[i] + bias) >> shift for len(dst) elements; a must be at least as long.
+TEXT ·shiftRightARMv6(SB), NOSPLIT, $0-32
+	MOVW  dst_base+0(FP), R0
+	MOVW  dst_len+4(FP), R2
+	MOVW  a_base+12(FP), R1
+	MOVW  bias+24(FP), R8
+	MOVW  shift+28(FP), R9
+	ORR   R0, R1, R3          // low two bits are 0 when dst and a are word aligned
+	SUB.S $4, R2
+	BLT   shift_tail
+	TST   $3, R3
+	BNE   shift_tail
+
+shift_loop4:
+	MOVM.IA.W (R1), [R4-R7]
+	ADD       R8, R4
+	ADD       R8, R5
+	ADD       R8, R6
+	ADD       R8, R7
+	MOVW      R4->R9, R4
+	MOVW      R5->R9, R5
+	MOVW      R6->R9, R6
+	MOVW      R7->R9, R7
+	SUB.S     $4, R2
+	MOVM.IA.W [R4-R7], (R0)
+	BGE       shift_loop4
+
+shift_tail:
+	ADD.S $4, R2              // the elements left: n % 4, or n if not aligned
+	BEQ   shift_done
+
+shift_loop1:
+	MOVW.P 4(R1), R4
+	ADD    R8, R4
+	MOVW   R4->R9, R4
+	SUB.S  $1, R2
+	MOVW.P R4, 4(R0)
+	BGT    shift_loop1
+
+shift_done:
 	RET

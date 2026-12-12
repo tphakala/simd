@@ -413,3 +413,34 @@ func BenchmarkFIRSymValidQ15_8(b *testing.B) { benchmarkFIRSymValidQ15(b, 8, FIR
 
 func BenchmarkFIRSymValidQ15Go_2(b *testing.B) { benchmarkFIRSymValidQ15(b, 2, firSymValidQ15Go) }
 func BenchmarkFIRSymValidQ15Go_8(b *testing.B) { benchmarkFIRSymValidQ15(b, 8, firSymValidQ15Go) }
+
+// DotProduct and ShiftRightRound run at lengths a fixed-point codec calls them with. 11
+// leaves three elements to the scalar tail of every kernel.
+
+func benchmarkDot(b *testing.B, n int, fn func(a, c []int32) int64) {
+	b.Helper()
+	a, c := genI32(n, 1), genI32(n, 2)
+	b.SetBytes(int64(n) * 4 * 2)
+	for b.Loop() {
+		_ = fn(a, c)
+	}
+}
+
+func BenchmarkDotProduct_8(b *testing.B)   { benchmarkDot(b, 8, DotProduct) }
+func BenchmarkDotProduct_11(b *testing.B)  { benchmarkDot(b, 11, DotProduct) }
+func BenchmarkDotProduct_120(b *testing.B) { benchmarkDot(b, 120, DotProduct) }
+
+func BenchmarkDotProductGo_8(b *testing.B)   { benchmarkDot(b, 8, dotGo) }
+func BenchmarkDotProductGo_11(b *testing.B)  { benchmarkDot(b, 11, dotGo) }
+func BenchmarkDotProductGo_120(b *testing.B) { benchmarkDot(b, 120, dotGo) }
+
+// The right shifts read a and write dst as Abs does, so benchmarkAbs drives them.
+
+func shiftRightRound12(dst, a []int32)   { ShiftRightRound(dst, a, 12) }
+func shiftRightRound12Go(dst, a []int32) { shiftRightGo(dst, a, 1<<11, 12) }
+
+func BenchmarkShiftRightRound_8(b *testing.B)   { benchmarkAbs(b, 8, shiftRightRound12) }
+func BenchmarkShiftRightRound_960(b *testing.B) { benchmarkAbs(b, 960, shiftRightRound12) }
+
+func BenchmarkShiftRightRoundGo_8(b *testing.B)   { benchmarkAbs(b, 8, shiftRightRound12Go) }
+func BenchmarkShiftRightRoundGo_960(b *testing.B) { benchmarkAbs(b, 960, shiftRightRound12Go) }

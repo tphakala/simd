@@ -28,16 +28,18 @@
 //     for its slice conversions only (every other f16 op is pure Go on amd64).
 //     SSE2 is part of the amd64 baseline, so f32/f64/c128 always get SIMD on
 //     amd64, as do i16's interleave/dot/xcorr kernels; i16's element-wise ops
-//     (Abs, MulQ15) and its MaxAbs reduction are AVX2-or-Go, like i8 and the
-//     i32 arithmetic.
+//     (Abs, MulQ15) and its other reductions (DotProductShifted, MaxAbs, Sum,
+//     MinMax) are AVX2-or-Go, like i8 and the i32 arithmetic.
 //   - ARM64: NEON/ASIMD throughout (2x float64, 4x float32), with an FP16
 //     (FEAT_FP16) fast path in the f16 package and an SDOT (FEAT_DotProd) fast
 //     path for i8.DotProduct, and SMLAL/SMLAL2 widening multiply-accumulate
 //     for i16.DotProduct. SVE/SVE2 is detected by cpu.Info() but no SVE
 //     kernels exist yet, so SVE hosts run the NEON path.
 //   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct
-//     and i16.XCorr (SMLAD), i32.ScaleQ31 and i32.GainQ31 (SMMUL), cint.Mul
-//     (SMULL), i16.MaxAbs (SSUB16, SEL) and i32.MaxAbs; pure Go for the rest.
+//     and i16.XCorr (SMLAD), i16.DotProductShifted (SMULBB, SMULTT),
+//     i32.ScaleQ31 and i32.GainQ31 (SMMUL), i32.DotProduct (SMLAL), cint.Mul
+//     (SMULL), i16.MaxAbs (SSUB16, SEL), i32.ShiftRight, i32.ShiftRightRound
+//     and i32.MaxAbs; pure Go for the rest.
 //   - Other: Pure Go fallback
 //
 // f16 is a storage type: SIMD acceleration is ARM64-only for compute (NEON+FP16),
@@ -107,9 +109,9 @@
 //
 // FFT primitives (f64, f32): ButterflyComplex (radix-2 butterfly with twiddle multiply, split-complex), RealFFTUnpack (real-FFT even/odd unpack step), RealFFTPower (the fused power-writing counterpart of RealFFTUnpack that emits the |X_k|^2 power spectrum in one pass), ButterflyComplexStage (one whole radix-2 decimation-in-time stage at any span, which picks its vectorization axis from the span; the f64 stage is bit-identical on every path) and ButterflyComplexStage4 (one whole radix-4 stage, two radix-2 stages in one pass)
 //
-// Integer DSP (i16): Interleave2, Deinterleave2, DotProduct, DotProductUnsafe, XCorr (widening int16 x int16 -> wrapping int32; ARM64 SMLAL/SMLAL2, amd64 PMADDWD/VPMADDWD; XCorr evaluates 4 correlation lags per kernel call), Abs, MaxAbs, MulQ15 (wrapping 16-bit absolute value, widened abs-max, rounding Q15 multiply)
+// Integer DSP (i16): Interleave2, Deinterleave2, DotProduct, DotProductUnsafe, XCorr (widening int16 x int16 -> wrapping int32; ARM64 SMLAL/SMLAL2, amd64 PMADDWD/VPMADDWD; XCorr evaluates 4 correlation lags per kernel call), DotProductShifted (the same products, each shifted right before it is added), Abs, MaxAbs, MulQ15 (wrapping 16-bit absolute value, widened abs-max, rounding Q15 multiply)
 //
-// Integer DSP (i32): Interleave2, Deinterleave2, Add, Sub, Abs, Sum, MinMax, MaxAbs, NegWhereNeg, ScaleQ31, ScaleQ15, GainQ31, Butterfly, FIRValidQ15, FIRSymValidQ15
+// Integer DSP (i32): Interleave2, Deinterleave2, Add, Sub, Abs, Sum, DotProduct (int64), MinMax, MaxAbs, NegWhereNeg, ScaleQ31, ScaleQ15, GainQ31, ShiftRight, ShiftRightRound, Butterfly, FIRValidQ15, FIRSymValidQ15
 //
 // Integer DSP (i8): AddSaturate, SubSaturate, AddScalarSaturate, SubScalarSaturate, Min, Max, Clamp, Abs, Neg, AbsDiff, MaxAbs, SumAbs, SAD, ToInt16, ToInt32, Sum, MinMax, DotProduct (int32-accumulated; ARM64 SDOT / amd64 VPMADDWD)
 //

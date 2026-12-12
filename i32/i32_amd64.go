@@ -291,3 +291,34 @@ func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {
 
 //go:noescape
 func firSymValidQ15AVX2(dst, x []int32, center int16, pairs []int16)
+
+// minAVX2Dot and minAVX2ShiftRight are one 8-wide (256-bit) block each. Both kernels are
+// correct at any length, so these are performance cuts only. A call on an i7-1260P is
+// ahead of the same call with the kernels turned off at every length from 8 up.
+// DotProduct takes 3.4 vs 5.4 ns at 8, 4.0 vs 5.9 at 11 and 11 vs 44 at 120, and
+// ShiftRightRound 4.1 vs 7.1 at 8, 4.8 vs 6.1 at 11 and 53 vs 323 at 960.
+const (
+	minAVX2Dot        = 8
+	minAVX2ShiftRight = 8
+)
+
+func dotI32(a, b []int32) int64 {
+	if hasAVX2 && len(a) >= minAVX2Dot {
+		return dotAVX2(a, b)
+	}
+	return dotGo(a, b)
+}
+
+func shiftRightI32(dst, a []int32, bias int32, shift int) {
+	if hasAVX2 && len(dst) >= minAVX2ShiftRight {
+		shiftRightAVX2(dst, a, bias, shift)
+		return
+	}
+	shiftRightGo(dst, a, bias, shift)
+}
+
+//go:noescape
+func dotAVX2(a, b []int32) int64
+
+//go:noescape
+func shiftRightAVX2(dst, a []int32, bias int32, shift int)

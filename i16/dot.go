@@ -41,3 +41,25 @@ func DotProduct(a, b []int16) int32 {
 func DotProductUnsafe(a, b []int16) int32 {
 	return dotI16(a, b)
 }
+
+// DotProductShifted returns sum_i (int32(a[i]) * int32(b[i])) >> shift over i in
+// [0, n), n = min(len(a), len(b)). Each product is shifted before it is added, so the
+// result differs from a shifted [DotProduct]. The shift is arithmetic: it rounds toward
+// minus infinity. A product always fits an int32, and the int32 sum wraps as in
+// DotProduct, so the result is bit-identical on every target.
+//
+// shift must be in [0, 31]; DotProductShifted panics otherwise. A shift of 0 gives the
+// same result as DotProduct. An empty operand returns 0.
+func DotProductShifted(a, b []int16, shift int) int32 {
+	if shift < 0 || shift > dotShiftMax {
+		panic("i16.DotProductShifted: shift must be in [0, 31]")
+	}
+	n := min(len(a), len(b))
+	if n == 0 {
+		return 0
+	}
+	if shift == 0 {
+		return dotI16(a[:n], b[:n])
+	}
+	return dotShiftedI16(a[:n], b[:n], shift)
+}

@@ -226,11 +226,11 @@ func scaleQ15Go(dst, a []int32, k int16) {
 	}
 }
 
-// gainShiftMax is the largest valid preShift/postShift for GainQ31: a 32-bit lane
-// admits shift counts 0..31. Public GainQ31 rejects anything outside [0, gainShiftMax];
-// gainQ31Go reuses it as the low-5-bit mask (31 == 2^5-1) so the compiler can prove
-// the per-element variable shifts take a count in [0,31] and drop the
-// runtime.panicshift and range-clamp guards from the hot loop.
+// gainShiftMax is the largest shift count GainQ31, SumSqShiftedQ31, ShiftRight and
+// ShiftRightRound take: a 32-bit lane admits shift counts 0..31. They reject anything
+// outside [0, gainShiftMax]; their Go references reuse it as the low-5-bit mask
+// (31 == 2^5-1) so the compiler can prove the per-element variable shifts take a count
+// in [0,31] and drop the runtime.panicshift and range-clamp guards from the hot loop.
 const gainShiftMax = 31
 
 // gainQ31Go writes the fused Q31 gain that is GainQ31's source of truth:
@@ -268,6 +268,27 @@ func gainQ31Go(dst, a []int32, gain int32, preShift, postShift int) {
 		x := int32(uint32(a[i]) << ps)
 		p := int32(int64(x) * int64(gain) >> scaleQ31Shift)
 		dst[i] = (p + bias) >> qs
+	}
+}
+
+// dotGo is DotProduct's source of truth. b must be at least as long as a.
+func dotGo(a, b []int32) int64 {
+	b = b[:len(a)]
+	var sum int64
+	for i, v := range a {
+		sum += int64(v) * int64(b[i])
+	}
+	return sum
+}
+
+// shiftRightGo is the source of truth of ShiftRight, which passes a bias of 0, and of
+// ShiftRightRound. The addition wraps. a must be at least as long as dst and may be the
+// same slice. The mask on shift serves the purpose it has in gainQ31Go.
+func shiftRightGo(dst, a []int32, bias int32, shift int) {
+	s := uint(shift) & gainShiftMax
+	a = a[:len(dst)]
+	for i := range dst {
+		dst[i] = (a[i] + bias) >> s
 	}
 }
 

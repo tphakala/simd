@@ -165,3 +165,19 @@ func interleave2NEON(dst, a, b []int16)
 
 //go:noescape
 func deinterleave2NEON(a, b, src []int16)
+
+// minNEONDotShifted is the kernel's 8-wide block, between its 16-wide body and a 4-wide
+// block. The kernel is correct at any length, so this is a performance cut only. A
+// DotProductShifted call on a Cortex-A76 is ahead of the same call with the kernels
+// turned off at every length from 8 up: 14.6 vs 19.2 ns at 8, 15.1 vs 24.6 at 12 and 104 vs 790 at 480.
+const minNEONDotShifted = 8
+
+func dotShiftedI16(a, b []int16, shift int) int32 {
+	if hasNEON && len(a) >= minNEONDotShifted {
+		return dotShiftedNEON(a, b, shift)
+	}
+	return dotShiftedGo(a, b, shift)
+}
+
+//go:noescape
+func dotShiftedNEON(a, b []int16, shift int) int32

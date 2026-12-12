@@ -247,4 +247,11 @@ func TestDotProduct_AllocFree(t *testing.T) {
 	if n := testing.AllocsPerRun(100, func() { _ = DotProductUnsafe(a, b) }); n != 0 {
 		t.Errorf("DotProductUnsafe allocates %v times per run, want 0", n)
 	}
+	// The buffer is inside the closure, so an operand that escapes shows as an allocation.
+	if n := testing.AllocsPerRun(100, func() {
+		var c [100]int16
+		_ = DotProductShifted(c[:], c[:], 3)
+	}); n != 0 {
+		t.Errorf("DotProductShifted allocates %v times per run, want 0", n)
+	}
 }

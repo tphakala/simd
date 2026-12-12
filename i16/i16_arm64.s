@@ -570,3 +570,76 @@ mm_i16_done:
     MOVH R5, minVal+24(FP)
     MOVH R6, maxVal+26(FP)
     RET
+
+// func dotShiftedNEON(a, b []int16, shift int) int32
+// Sums (a[i]*b[i]) >> shift in wrapping int32 lanes over len(a) elements; b must be at
+// least as long. SMLAL would add a product before the shift, so each product is formed
+// on its own. SSHL by a negative count is an arithmetic right shift.
+TEXT ·dotShiftedNEON(SB), NOSPLIT, $0-60
+    MOVD a_base+0(FP), R0
+    MOVD a_len+8(FP), R2
+    MOVD b_base+24(FP), R1
+    MOVD shift+48(FP), R4
+    NEG  R4, R5
+    VDUP R5, V16.S4              // -shift in every lane
+    VEOR V0.B16, V0.B16, V0.B16
+    VEOR V1.B16, V1.B16, V1.B16
+    SUBS $16, R2
+    BLT  dotshifted_neon_block8
+
+dotshifted_neon_loop16:
+    VLD1.P 32(R0), [V2.H8, V3.H8]
+    VLD1.P 32(R1), [V4.H8, V5.H8]
+    WORD $0x0E64C046             // SMULL V6.4S, V2.4H, V4.4H
+    WORD $0x4E64C047             // SMULL2 V7.4S, V2.8H, V4.8H
+    WORD $0x0E65C071             // SMULL V17.4S, V3.4H, V5.4H
+    WORD $0x4E65C072             // SMULL2 V18.4S, V3.8H, V5.8H
+    WORD $0x4EB044C6             // SSHL V6.4S, V6.4S, V16.4S
+    WORD $0x4EB044E7             // SSHL V7.4S, V7.4S, V16.4S
+    WORD $0x4EB04631             // SSHL V17.4S, V17.4S, V16.4S
+    WORD $0x4EB04652             // SSHL V18.4S, V18.4S, V16.4S
+    VADD V6.S4, V0.S4, V0.S4
+    VADD V7.S4, V1.S4, V1.S4
+    VADD V17.S4, V0.S4, V0.S4
+    VADD V18.S4, V1.S4, V1.S4
+    SUBS $16, R2
+    BGE  dotshifted_neon_loop16
+
+dotshifted_neon_block8:
+    TBZ  $3, R2, dotshifted_neon_block4  // R2 = n % 16 - 16: its low four bits are n % 16
+    VLD1.P 16(R0), [V2.H8]
+    VLD1.P 16(R1), [V4.H8]
+    WORD $0x0E64C046             // SMULL V6.4S, V2.4H, V4.4H
+    WORD $0x4E64C047             // SMULL2 V7.4S, V2.8H, V4.8H
+    WORD $0x4EB044C6             // SSHL V6.4S, V6.4S, V16.4S
+    WORD $0x4EB044E7             // SSHL V7.4S, V7.4S, V16.4S
+    VADD V6.S4, V0.S4, V0.S4
+    VADD V7.S4, V1.S4, V1.S4
+
+dotshifted_neon_block4:
+    TBZ  $2, R2, dotshifted_neon_fold
+    VLD1.P 8(R0), [V2.H4]
+    VLD1.P 8(R1), [V4.H4]
+    WORD $0x0E64C046             // SMULL V6.4S, V2.4H, V4.4H
+    WORD $0x4EB044C6             // SSHL V6.4S, V6.4S, V16.4S
+    VADD V6.S4, V0.S4, V0.S4
+
+dotshifted_neon_fold:
+    VADD  V1.S4, V0.S4, V0.S4
+    VADDV V0.S4, V0
+    VMOV  V0.S[0], R5            // R5 = sum
+    ANDS  $3, R2
+    BEQ   dotshifted_neon_done
+
+dotshifted_neon_scalar:
+    MOVH.P 2(R0), R6
+    MOVH.P 2(R1), R7
+    MULW R7, R6, R6
+    ASRW R4, R6, R6
+    ADDW R6, R5
+    SUBS $1, R2
+    BNE  dotshifted_neon_scalar
+
+dotshifted_neon_done:
+    MOVW R5, ret+56(FP)
+    RET

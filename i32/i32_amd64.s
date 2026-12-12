@@ -1077,3 +1077,116 @@ sym_avx2_tail_store:
 sym_avx2_done:
     VZEROUPPER
     RET
+
+// func dotAVX2(a, b []int32) int64
+// Sums int64(a[i])*int64(b[i]) in wrapping int64 lanes over len(a) elements; b must be
+// at least as long. VPMULDQ multiplies the even lanes, so the odd ones are moved down
+// for a second multiply.
+TEXT ·dotAVX2(SB), NOSPLIT, $0-56
+    MOVQ a_base+0(FP), SI
+    MOVQ a_len+8(FP), CX
+    MOVQ b_base+24(FP), DI
+    VPXOR Y0, Y0, Y0
+    VPXOR Y1, Y1, Y1
+    SUBQ $8, CX
+    JLT  dot_avx2_block4
+
+dot_avx2_loop8:
+    VMOVDQU (SI), Y2
+    VMOVDQU (DI), Y3
+    VPMULDQ Y3, Y2, Y4               // products of lanes 0, 2, 4, 6
+    VPSRLQ  $32, Y2, Y2
+    VPSRLQ  $32, Y3, Y3
+    VPMULDQ Y3, Y2, Y2               // products of lanes 1, 3, 5, 7
+    VPADDQ  Y4, Y0, Y0
+    VPADDQ  Y2, Y1, Y1
+    ADDQ $32, SI
+    ADDQ $32, DI
+    SUBQ $8, CX
+    JGE  dot_avx2_loop8
+
+dot_avx2_block4:
+    TESTQ $4, CX                     // CX = n % 8 - 8, whose low three bits are n % 8
+    JZ   dot_avx2_fold
+    VPMOVSXDQ (SI), Y2
+    VPMOVSXDQ (DI), Y3
+    VPMULDQ Y3, Y2, Y2
+    VPADDQ  Y2, Y0, Y0
+    ADDQ $16, SI
+    ADDQ $16, DI
+
+dot_avx2_fold:
+    VPADDQ Y1, Y0, Y0
+    VEXTRACTI128 $1, Y0, X1
+    VPADDQ X1, X0, X0
+    VPSHUFD $0x4E, X0, X1
+    VPADDQ X1, X0, X0
+    VMOVQ X0, AX
+    ANDQ $3, CX
+    JZ   dot_avx2_done
+
+dot_avx2_scalar:
+    MOVLQSX (SI), R8
+    MOVLQSX (DI), R9
+    IMULQ R9, R8
+    ADDQ R8, AX
+    ADDQ $4, SI
+    ADDQ $4, DI
+    DECQ CX
+    JNZ  dot_avx2_scalar
+
+dot_avx2_done:
+    MOVQ AX, ret+48(FP)
+    VZEROUPPER
+    RET
+
+// func shiftRightAVX2(dst, a []int32, bias int32, shift int)
+// dst[i] = (a[i] + bias) >> shift for len(dst) elements, the addition wrapping; a must
+// be at least as long. The bias and the count go through VEX moves, see gainQ31AVX2.
+TEXT ·shiftRightAVX2(SB), NOSPLIT, $0-64
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), DX
+    MOVQ a_base+24(FP), SI
+    MOVL bias+48(FP), AX
+    MOVQ shift+56(FP), CX            // CL = shift for the scalar tail
+    VMOVD AX, X1
+    VPBROADCASTD X1, Y1
+    VMOVQ CX, X2
+    SUBQ $8, DX
+    JLT  shift_avx2_tail
+
+shift_avx2_loop8:
+    VPADDD (SI), Y1, Y0
+    VPSRAD X2, Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $32, SI
+    ADDQ $32, DI
+    SUBQ $8, DX
+    JGE  shift_avx2_loop8
+
+shift_avx2_tail:
+    TESTQ $4, DX                     // DX = n % 8 - 8, whose low three bits are n % 8
+    JZ   shift_avx2_tail4
+    VPADDD (SI), X1, X0
+    VPSRAD X2, X0, X0
+    VMOVDQU X0, (DI)
+    ADDQ $16, SI
+    ADDQ $16, DI
+
+shift_avx2_tail4:
+    ANDQ $3, DX
+    JZ   shift_avx2_done
+
+shift_avx2_scalar:
+    MOVL (SI), R8
+    ADDL AX, R8
+    SARL CX, R8
+    MOVL R8, (DI)
+    ADDQ $4, SI
+    ADDQ $4, DI
+    DECQ DX
+    JNZ  shift_avx2_scalar
+
+shift_avx2_done:
+    VZEROUPPER
+    RET

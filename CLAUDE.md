@@ -74,7 +74,7 @@ no SMLAD, and unaligned word loads are checked on Linux only. An operation with 
 ARMv6 kernel has its fallback for the remaining targets in `<pkg>_noasm.go`; every
 other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too. SMULL, SMMUL
 and SMMLA have mnemonics: `MULL Rm, Rn, (RdHi, RdLo)`, `MMUL Rm, Rn, Rd` and
-`MMULA Rm, Rn, Ra, Rd`. SMLAD, SSUB16 and SEL have none, so each is a `WORD` with
+`MMULA Rm, Rn, Ra, Rd`. SMLAD, SMULTT, SSUB16 and SEL have none, so each is a `WORD` with
 its GNU-order name in the comment, which the suite checks against
 `golang.org/x/arch/arm/armasm` (it prints `R12` as `IP`).
 
