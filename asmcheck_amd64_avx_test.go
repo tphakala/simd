@@ -32,17 +32,16 @@ import (
 // avxGateIdents are the identifiers that establish AVX, restricted to flags that
 // imply it in this repo.
 //
-// AVX2, AVX512F and AVX512VL are detected by golang.org/x/sys/cpu v0.47.0 only
-// when the OS supports AVX (cpu_x86.go:180 for AVX, :188 for AVX2, and :194-201
-// for AVX512F and AVX512VL via osSupportsAVX512, which requires osSupportsAVX).
-// SIMD_DISABLE=avx clears AVX2 and the AVX-512 flags with AVX (clearAVX calls
-// clearAVX2 calls clearAVX512, cpu/cpu.go:166-188). AVXVNNI is defined as
-// X86.AVX2 plus the VNNI bit (cpu/cpu_amd64.go:41), and F16C as X86.AVX plus its
-// bit (cpu/cpu_amd64.go:33).
+// golang.org/x/sys/cpu sets HasAVX, HasAVX2 and, through osSupportsAVX512,
+// HasAVX512F and HasAVX512VL only when the OS supports AVX (osSupportsAVX in its
+// archInit). SIMD_DISABLE=avx clears AVX2 and the AVX-512 flags with AVX
+// (clearAVX calls clearAVX2 calls clearAVX512 in cpu/cpu.go). The cpu package
+// defines AVXVNNI as X86.AVX2 plus the VNNI bit, and F16C as X86.AVX plus its
+// bit (init in cpu/cpu_amd64.go).
 //
-// FMA is deliberately absent. x/sys sets X86.HasFMA from the CPUID bit alone
-// (cpu_x86.go:155), with none of the OS-support check HasAVX gets (:180), so
-// cpu.X86.FMA can be true while cpu.X86.AVX is false.
+// FMA is deliberately absent. x/sys sets HasFMA from the CPUID bit alone, with
+// none of the OS-support check HasAVX gets, so cpu.X86.FMA can be true while
+// cpu.X86.AVX is false.
 var avxGateIdents = map[string]bool{
 	"AVX": true, "AVX2": true, "AVX512F": true, "AVX512VL": true,
 	"AVXVNNI": true, "F16C": true,
