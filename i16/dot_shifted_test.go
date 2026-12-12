@@ -54,7 +54,7 @@ func TestDotProductShifted_WrapAndPerTerm(t *testing.T) {
 		{"wraps", math.MinInt16, math.MinInt16, 5, 1, -3 << 29},
 		{"wraps", math.MinInt16, math.MinInt16, 19, 1, 3 << 29},
 		{"wraps", math.MinInt16, math.MinInt16, 37, 1, -3 << 29},
-		{"wraps", math.MinInt16, math.MinInt16, 5, 2, 5 << 28},
+		{"fits", math.MinInt16, math.MinInt16, 5, 2, 5 << 28},
 		{"wraps", math.MinInt16, math.MinInt16, 19, 2, 3 << 28},
 		{"wraps", math.MinInt16, math.MinInt16, 37, 2, 5 << 28},
 		{"shifts each term", -1, 1, 20, 1, -20}, // the sum shifted once is -10

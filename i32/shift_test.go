@@ -58,7 +58,15 @@ func TestShiftRight(t *testing.T) {
 				}
 				op.fn(got, a, shift)
 				equalI32(t, op.name, got, want)
-				op.fn(got[:n/2], a, shift) // a longer than dst
+
+				// a longer than dst: nothing from n/2 on may change.
+				for i := range got {
+					got[i], want[i] = sentinel, sentinel
+				}
+				for i, v := range a[:n/2] {
+					want[i] = shiftRightOracle(v, shift, op.round)
+				}
+				op.fn(got[:n/2], a, shift)
 				equalI32(t, op.name+" short dst", got, want)
 			}
 		}
