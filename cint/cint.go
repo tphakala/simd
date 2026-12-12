@@ -1,6 +1,6 @@
 // Package cint provides SIMD-accelerated fixed-point complex arithmetic on
 // interleaved int32 slices, the integer FFT butterfly kernels of libopus
-// kiss_fft.
+// kiss_fft and its complete FFT stages.
 //
 // # Data model
 //
@@ -22,7 +22,8 @@
 //
 // # Length handling
 //
-// Every function clamps to n = min of the applicable slice lengths and then masks
+// Every function but the FFT stages, which take one slice of data and run on whole
+// blocks, clamps to n = min of the applicable slice lengths and then masks
 // n down to a whole number of complex pairs (an even lane count, n &^= 1). This
 // is not a claimed precondition the caller must meet: a mismatched or odd-length
 // slice is not an error, it simply bounds the work to the leading whole complex
@@ -30,6 +31,45 @@
 // untouched. Masking to even also guarantees Mul and MulConj never read the
 // second half a[2k+1] / tw[2k+1] of a pair the slice does not fully contain.
 // Empty inputs write nothing.
+//
+// # FFT stages
+//
+// Butterfly4x1, Butterfly2x4, Butterfly3, Butterfly4 and Butterfly5 each run one whole
+// stage of a forward mixed-radix FFT in place, bit-exact with kf_bfly2 to kf_bfly5 of the
+// fixed-point libopus. For radix 4 with m = 1 that is Butterfly4x1: kf_bfly4 multiplies
+// by nothing there, while Butterfly4 multiplies by its table for every m.
+//
+// A stage of radix p and run length m works on blocks of p*m complex values. The block is
+// p consecutive runs of m, and column k, the k-th value of each run, goes through one
+// p-point butterfly. tw holds p-1 consecutive runs of m complex twiddles for runs 1 to
+// p-1 of the block, run r being W^(r*k) for k = 0 to m-1 with W = exp(-2*pi*j/(p*m)), and
+// every block uses the same table. Both counts follow from the lengths:
+//
+//	m      = len(tw) / (2*(p-1))
+//	blocks = len(x) / (2*p*m)
+//
+// Up to 2*(p-1)-1 values past the last whole column of tw are ignored; more than that
+// change m. A partial block at the end of x is left untouched. The call is a no-op when tw
+// is too short for one column and when x is shorter than the one block that tw stands for.
+// Butterfly4x1 (m = 1) and Butterfly2x4 (m = 4) have fixed run lengths and twiddles, and
+// take x alone.
+//
+// A transform runs its stages from the shortest runs to the longest: the first has m = 1,
+// each next one the product of the radices before it. 480 points take
+//
+//	cint.Butterfly4x1(x)      // m = 1
+//	cint.Butterfly2x4(x)      // m = 4
+//	cint.Butterfly4(x, tw8)   // m = 8
+//	cint.Butterfly3(x, tw32)  // m = 32
+//	cint.Butterfly5(x, tw96)  // m = 96
+//
+// and the output is in natural order when the caller has put the input in digit-reversed
+// order first. No stage scales its output, so a caller that needs headroom shifts the
+// data down before a stage, with ShiftRight or ShiftRightRound of package i32.
+//
+// On amd64 and arm64 Butterfly3, Butterfly4 and Butterfly5 have SIMD kernels for an m that
+// is a multiple of 4, and on arm64 for a tw without -32768. With any other m or tw
+// these three run in Go, with the same result.
 //
 // # Aliasing
 //

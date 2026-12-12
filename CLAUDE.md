@@ -57,6 +57,9 @@ suite cross-checks every `WORD` against `golang.org/x/arch/arm64asm` (see
 `asmcheck_test.go` / the public `asmcheck` package). When you add or change a `WORD`,
 verify the encoding with `aarch64-linux-gnu-as` + objdump or `arm64asm`.
 
+`SQDMULH` of x by `c<<16` is the truncating Q15 multiply `int32(int64(x)*int64(c) >> 15)`
+for every int16 c except -32768, where MinInt32 saturates instead of wrapping.
+
 ### ARM (32-bit)
 
 | Register | Reserved meaning | Safe to clobber? |
@@ -64,7 +67,7 @@ verify the encoding with `aarch64-linux-gnu-as` + objdump or `arm64asm`.
 | `g` (R10) | Current goroutine `g` | No (the assembler rejects the name `R10`, but takes `g` and `R(10)`) |
 | `R11`    | Assembler scratch (large constants and offsets, DIV/MOD) | No |
 | `R13`, `R15` | Stack pointer, program counter | No |
-| `R14`    | Link register | Not in a leaf kernel: `$0` frames do not save it |
+| `R14`    | Link register | Not in a leaf kernel: `$0` frames do not save it. A kernel with a frame may use it |
 | `R12`    | Linker trampoline scratch | Yes in a leaf kernel |
 | `R9`     | GOT temporary when dynamically linked | Yes in a kernel that references no global |
 | `R0`-`R8` | General use (arguments arrive on the stack) | Yes |
@@ -74,7 +77,7 @@ no SMLAD, and unaligned word loads are checked on Linux only. An operation with 
 ARMv6 kernel has its fallback for the remaining targets in `<pkg>_noasm.go`; every
 other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too. SMULL, SMMUL
 and SMMLA have mnemonics: `MULL Rm, Rn, (RdHi, RdLo)`, `MMUL Rm, Rn, Rd` and
-`MMULA Rm, Rn, Ra, Rd`. SMLAD, SMULTT, SSUB16 and SEL have none, so each is a `WORD` with
+`MMULA Rm, Rn, Ra, Rd`. SMLAD, SMULTT, SMULBT, SSUB16 and SEL have none, so each is a `WORD` with
 its GNU-order name in the comment, which the suite checks against
 `golang.org/x/arch/arm/armasm` (it prints `R12` as `IP`).
 

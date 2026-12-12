@@ -2,6 +2,12 @@
 
 package cint
 
-// The operation cint_arm.go has a kernel for, on targets with no assembly at all.
+// The operations cint_arm.go has kernels for, on targets with no assembly at all.
 
 func mulCint(dst, a []int32, tw []int16) { mulGo(dst, a, tw) }
+
+func butterfly4x1Cint(x []int32)                  { butterfly4x1Go(x) }
+func butterfly2x4Cint(x []int32)                  { butterfly2x4Go(x) }
+func butterfly3Cint(x []int32, tw []int16, m int) { butterfly3Go(x, tw, m) }
+func butterfly4Cint(x []int32, tw []int16, m int) { butterfly4Go(x, tw, m) }
+func butterfly5Cint(x []int32, tw []int16, m int) { butterfly5Go(x, tw, m) }

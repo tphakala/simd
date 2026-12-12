@@ -16,8 +16,8 @@ var hasNEON = cpu.ARM64.NEON
 
 // Tier thresholds: one vector block each. Add, Sub and MulByScalar step 4 int32
 // (one .4S register) per block, so they gate at 4. Mul and MulConj deinterleave 4
-// complex (8 int32) per block via LD2/ST2, so they gate at 8. Every kernel is
-// correct at any length (each falls through to a scalar tail), so these are
+// complex (8 int32) per block via LD2/ST2, so they gate at 8. Each of the five is
+// correct at any length (it falls through to a scalar tail), so these are
 // performance cuts, never a safety requirement, and are independent literals so
 // retuning one cannot move another.
 const (
@@ -68,6 +68,46 @@ func mulConjCint(dst, a []int32, tw []int16) {
 	mulConjGo(dst, a, tw)
 }
 
+func butterfly4x1Cint(x []int32) {
+	if hasNEON {
+		butterfly4x1NEON(x)
+		return
+	}
+	butterfly4x1Go(x)
+}
+
+func butterfly2x4Cint(x []int32) {
+	if hasNEON {
+		butterfly2x4NEON(x)
+		return
+	}
+	butterfly2x4Go(x)
+}
+
+func butterfly3Cint(x []int32, tw []int16, m int) {
+	if hasNEON && m&3 == 0 && !hasMinInt16NEON(tw) {
+		butterfly3NEON(x, tw, m)
+		return
+	}
+	butterfly3Go(x, tw, m)
+}
+
+func butterfly4Cint(x []int32, tw []int16, m int) {
+	if hasNEON && m&3 == 0 && !hasMinInt16NEON(tw) {
+		butterfly4NEON(x, tw, m)
+		return
+	}
+	butterfly4Go(x, tw, m)
+}
+
+func butterfly5Cint(x []int32, tw []int16, m int) {
+	if hasNEON && m&3 == 0 && !hasMinInt16NEON(tw) {
+		butterfly5NEON(x, tw, m)
+		return
+	}
+	butterfly5Go(x, tw, m)
+}
+
 //go:noescape
 func addNEON(dst, a, b []int32)
 
@@ -82,3 +122,32 @@ func mulNEON(dst, a []int32, tw []int16)
 
 //go:noescape
 func mulConjNEON(dst, a []int32, tw []int16)
+
+// hasMinInt16NEON reports whether tw holds a -32768, the one twiddle the kernels of the
+// FFT stages cannot multiply by. It looks at whole blocks of eight elements, needs at
+// least one, and does not see elements past the last one. Whole runs with m a multiple
+// of 4 are always whole blocks.
+//
+//go:noescape
+func hasMinInt16NEON(tw []int16) bool
+
+// The kernels of the FFT stages take whole blocks of x, at least one, and tw as whole
+// runs of m. The three that have twiddles need m to be a multiple of 4, as they have no
+// scalar tail, and a tw without -32768: they multiply with SQDMULH, which saturates where
+// S_MUL wraps when that twiddle meets MinInt32. Every other call runs in Go. There is no
+// threshold, because they are ahead of Go from one block with m = 4, scan included.
+
+//go:noescape
+func butterfly4x1NEON(x []int32)
+
+//go:noescape
+func butterfly2x4NEON(x []int32)
+
+//go:noescape
+func butterfly3NEON(x []int32, tw []int16, m int)
+
+//go:noescape
+func butterfly4NEON(x []int32, tw []int16, m int)
+
+//go:noescape
+func butterfly5NEON(x []int32, tw []int16, m int)
