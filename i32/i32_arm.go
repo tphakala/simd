@@ -35,8 +35,9 @@ func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int) {
 	gainQ31Go(dst, a, gain, preShift, postShift)
 }
 
-// maxAbsI32 has no length threshold: on ARM1176 the kernel is ahead of maxAbsGo at
-// every length.
+// maxAbsI32 has no length threshold: on ARM1176 calling the kernel from here is faster
+// than calling maxAbsGo at every length measured, from 1 up. On a Cortex-A72 in 32-bit
+// mode it loses up to 16 ns below 7 elements.
 func maxAbsI32(a []int32) int32 {
 	if hasARMv6 {
 		return maxAbsARMv6(a)
