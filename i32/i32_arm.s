@@ -90,10 +90,29 @@ q31_mid_loop1:
 	BGT    q31_mid_loop1
 	RET
 
-// k < -2^30, one element at a time: coefficients below -0.5 are rare.
 q31_low:
-	CMP $0, R2
-	BEQ q31_done
+	SUB.S $4, R2
+	BLT   q31_low_tail
+	TST   $3, R8
+	BNE   q31_low_tail
+
+q31_low_loop4:
+	MOVM.IA.W (R1), [R4-R7]
+	MMUL      R3, R4, R8
+	MMUL      R3, R5, R9
+	MMUL      R3, R6, R12
+	SUB       R4, R8, R4      // R4 = SMMUL(R4, c) - R4
+	MMUL      R3, R7, R8
+	SUB       R5, R9, R5
+	SUB       R6, R12, R6
+	SUB.S     $4, R2
+	SUB       R7, R8, R7
+	MOVM.IA.W [R4-R7], (R0)
+	BGE       q31_low_loop4
+
+q31_low_tail:
+	ADD.S $4, R2
+	BEQ   q31_done
 
 q31_low_loop1:
 	MOVW.P 4(R1), R4
@@ -205,7 +224,7 @@ gain_mid_loop1:
 	BGT    gain_mid_loop1
 	RET
 
-// gain < -2^30, one element at a time as in scaleQ31ARMv6.
+// gain < -2^30. One element at a time: gains below -0.5 are rare.
 gain_low:
 	CMP $0, R2
 	BEQ gain_done

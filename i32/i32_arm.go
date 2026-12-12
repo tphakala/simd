@@ -9,10 +9,11 @@ import "github.com/tphakala/simd/cpu"
 var hasARMv6 = cpu.ARM.ARMv6
 
 // Dispatch thresholds, set for ARM1176 (Raspberry Pi Zero W), the core these kernels
-// are for. A public call there is ahead of a pure-Go build by 1.25x for ScaleQ31 at 4
-// elements, 1.4x for GainQ31 at 8 and 1.5x for MaxAbs at 4. On a Cortex-A72 in 32-bit
-// mode ScaleQ31 breaks even at 7 and GainQ31 at 8, and MaxAbs is ahead from 4. The
-// kernels are correct at any length, so these are performance cuts only.
+// are for. A public call there is ahead of a pure-Go build by 1.2x for ScaleQ31 at 4
+// elements, by 1.4x for GainQ31 at 8 (1.2x for a gain below -0.5) and by 1.5x for
+// MaxAbs at 4. On a Cortex-A72 in 32-bit mode ScaleQ31 breaks even at 7, GainQ31 is
+// about 5% behind at 8 and ahead from 12, and MaxAbs is ahead from 4. The kernels are
+// correct at any length, so these are performance cuts only.
 const (
 	minARMv6ScaleQ31 = 4
 	minARMv6GainQ31  = 8
