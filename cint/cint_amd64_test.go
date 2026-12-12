@@ -212,3 +212,18 @@ func TestDispatchReachesSIMD_AVX2(t *testing.T) {
 		}
 	}
 }
+
+// TestButterflyAVX2_Parity covers both loops of butterfly4x1AVX2, which takes two blocks
+// per pass, and one to three passes of the others per run.
+func TestButterflyAVX2_Parity(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	checkKernels(t, []stageKernel{
+		{"butterfly4x1AVX2", stage4x1, noTwiddles(butterfly4x1AVX2)},
+		{"butterfly2x4AVX2", stage2x4, noTwiddles(butterfly2x4AVX2)},
+		{"butterfly3AVX2", stage3, butterfly3AVX2},
+		{"butterfly4AVX2", stage4, butterfly4AVX2},
+		{"butterfly5AVX2", stage5, butterfly5AVX2},
+	}, 4, 8, 12)
+}

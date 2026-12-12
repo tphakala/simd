@@ -9,19 +9,21 @@ a toolchain bump, since the assembler's accepted set can change between releases
 
 ## ARM (32-bit): the halfword SIMD instructions need a WORD, the multiplies mostly do not
 
-Go's arm assembler rejects `SMLAD`, `SMUAD`, `SMLSD`, `SMULTT`, `SSUB16` and `SEL` with
-`unrecognized instruction`, so the `i16` kernels spell the ones they use as `WORD`:
+Go's arm assembler rejects `SMLAD`, `SMUAD`, `SMLSD`, `SMULTT`, `SMULBT`, `SSUB16` and
+`SEL` with `unrecognized instruction`, so the `i16` and `cint` kernels spell the ones
+they use as `WORD`:
 
 ```
 SMLAD Rd, Rn, Rm, Ra  =  0xE7000010 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
 SMULTT Rd, Rn, Rm     =  0xE16000E0 | Rd<<16 | Rm<<8 | Rn
+SMULBT Rd, Rn, Rm     =  0xE16000C0 | Rd<<16 | Rm<<8 | Rn
 SSUB16 Rd, Rn, Rm     =  0xE6100F70 | Rn<<16 | Rd<<12 | Rm
 SEL Rd, Rn, Rm        =  0xE6800FB0 | Rn<<16 | Rd<<12 | Rm
 ```
 
 These are native under Go's names: `MULL` (SMULL), `MULAL` (SMLAL), `MMUL` (SMMUL), `MMULA` (SMMLA),
-`MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB) and `MULAWB`
-(SMLAWB). The operand order is `MMUL Rm, Rn, Rd`, `MMULA Rm, Rn, Ra, Rd` and
+`MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB), `MULWT` (SMULWT) and
+`MULAWB` (SMLAWB). The operand order is `MMUL Rm, Rn, Rd`, `MMULA Rm, Rn, Ra, Rd` and
 `MULAL Rm, Rn, (RdHi, RdLo)`.
 
 ## ARM64: Go's assembler cannot express integer vector multiply
@@ -48,8 +50,8 @@ one against `golang.org/x/arch/arm64asm` (see the `asmcheck` package and
 ### These ARE native, do not hand-encode them
 
 ```
-VADD (.S4/.H8), VSHL, VADDV, VEXT, VDUP, VMOV, VEOR, VUMAX,
-VLD1/VLD1.P/VST1/VST1.P (including the multi-register forms),
+VADD (.S4/.H8), VSHL, VADDV, VEXT, VDUP, VMOV, VEOR, VUMAX, VTBL, VBIT, VREV64,
+VLD1/VLD1.P/VST1/VST1.P (including the multi-register forms), VLD2/VST2 (and .P),
 VZIP1/VZIP2/VUZP1/VUZP2 (any arrangement),
 VFMLA/VFMLS (.S2/.S4/.D2 only, NOT the FP16 .H4/.H8)
 ```
@@ -143,6 +145,15 @@ assembly guide and follows the reference for the full rationale:
 listed in `singleRoundingKernels`, which is the #156 contract about where rounding
 happens, not a CPU-feature check, and it applies to both architectures (it is the
 same test flagged in the ARM64 FMA caveat above).
+
+## Macros in kernels
+
+- `go vet` reads `name+off(FP)` line by line and charges one inside a `#define` to the
+  `TEXT` above it. Keep the loads of arguments out of macros.
+- The amd64 source checks do not expand macros. A kernel whose AVX2 instructions all sit
+  in macros counts as having none and escapes the gate check, so keep some in the `TEXT`.
+- The preprocessor replaces a parameter name wherever it stands as a word. On arm64 a
+  parameter `P` breaks `VLD2.P`, and `D` or `S` breaks `V2.D[1]`. Use longer names there.
 
 ## Verifying a new WORD encoding without aarch64 binutils
 

@@ -134,3 +134,147 @@ func mulConjGo(dst, a []int32, tw []int16) {
 		dst[k+1] = sMul(ai, br) - sMul(ar, bi)
 	}
 }
+
+// Q15 constants of the FFT stages. The two fifth roots of unity are ya and yb.
+const (
+	fftSin3     = -28378 // -sin(2*pi/3)
+	fftYaR      = 10126  // cos(2*pi/5)
+	fftYaI      = -31164 // -sin(2*pi/5)
+	fftYbR      = -26510 // cos(4*pi/5)
+	fftYbI      = -19261 // -sin(4*pi/5)
+	fftSqrtHalf = 23170  // sqrt(1/2)
+)
+
+// cpx is one complex value. Its methods wrap in int32, like every operation here.
+type cpx struct{ r, i int32 }
+
+func (a cpx) add(b cpx) cpx { return cpx{a.r + b.r, a.i + b.i} }
+func (a cpx) sub(b cpx) cpx { return cpx{a.r - b.r, a.i - b.i} }
+
+// mulRe and mulIm are the two parts of the C_MUL of mulGo. One function for both is past
+// the inline budget where int is 32 bits wide, and the calls cost up to a quarter of the
+// speed of a stage on ARM1176.
+func mulRe(ar, ai int32, br, bi int16) int32 { return sMul(ar, br) - sMul(ai, bi) }
+func mulIm(ar, ai int32, br, bi int16) int32 { return sMul(ar, bi) + sMul(ai, br) }
+
+// scale is S_MUL by c on both parts.
+func (a cpx) scale(c int16) cpx { return cpx{sMul(a.r, c), sMul(a.i, c)} }
+
+// addJ and subJ return a + j*b and a - j*b.
+func (a cpx) addJ(b cpx) cpx { return cpx{a.r - b.i, a.i + b.r} }
+func (a cpx) subJ(b cpx) cpx { return cpx{a.r + b.i, a.i - b.r} }
+
+// The stages below are in place. x holds whole blocks, at least one; tw holds radix-1
+// runs of m complex twiddles and m is at least 1. The public functions see to that. The
+// runs are sliced before the inner loop: computing each index from m is up to a quarter
+// slower.
+
+// butterfly4x1Go is the radix-4 stage with m = 1: unit twiddles, no multiply.
+func butterfly4x1Go(x []int32) {
+	for ; len(x) >= lanes4x1; x = x[lanes4x1:] {
+		a, b, c, d := cpx{x[0], x[1]}, cpx{x[2], x[3]}, cpx{x[4], x[5]}, cpx{x[6], x[7]}
+		sum, diff := a.add(c), a.sub(c)
+		t, u := b.add(d), b.sub(d)
+		f0, f1, f2, f3 := sum.add(t), diff.subJ(u), sum.sub(t), diff.addJ(u)
+		x[0], x[1] = f0.r, f0.i
+		x[2], x[3] = f1.r, f1.i
+		x[4], x[5] = f2.r, f2.i
+		x[6], x[7] = f3.r, f3.i
+	}
+}
+
+// butterfly2x4Go is the radix-2 stage with m = 4. The two odd columns add or subtract
+// the parts first and multiply once; the minus sign is inside the last product, where it
+// changes the truncation.
+func butterfly2x4Go(x []int32) {
+	for ; len(x) >= lanes2x4; x = x[lanes2x4:] {
+		b1, b2, b3 := cpx{x[10], x[11]}, cpx{x[12], x[13]}, cpx{x[14], x[15]}
+		t := [...]cpx{
+			{x[8], x[9]},
+			{sMul(b1.r+b1.i, fftSqrtHalf), sMul(b1.i-b1.r, fftSqrtHalf)},
+			{b2.i, -b2.r},
+			{sMul(b3.i-b3.r, fftSqrtHalf), sMul(-(b3.r + b3.i), fftSqrtHalf)},
+		}
+		lo, hi := x[:lanes2x4/2], x[lanes2x4/2:lanes2x4]
+		for k, t := range t {
+			a := cpx{lo[2*k], lo[2*k+1]}
+			p, q := a.add(t), a.sub(t)
+			lo[2*k], lo[2*k+1] = p.r, p.i
+			hi[2*k], hi[2*k+1] = q.r, q.i
+		}
+	}
+}
+
+// butterfly3Go is the radix-3 stage.
+func butterfly3Go(x []int32, tw []int16, m int) {
+	n := lanesPerComplex * m
+	w1, w2 := tw[:n], tw[n:][:n]
+	for ; len(x) >= radix3*n; x = x[radix3*n:] {
+		x0, x1, x2 := x[:n], x[n:][:n], x[2*n:][:n]
+		for k := 0; k+1 < n; k += 2 {
+			a := cpx{x0[k], x0[k+1]}
+			s1 := cpx{mulRe(x1[k], x1[k+1], w1[k], w1[k+1]), mulIm(x1[k], x1[k+1], w1[k], w1[k+1])}
+			s2 := cpx{mulRe(x2[k], x2[k+1], w2[k], w2[k+1]), mulIm(x2[k], x2[k+1], w2[k], w2[k+1])}
+			sum := s1.add(s2)
+			d := s1.sub(s2).scale(fftSin3)
+			h := cpx{a.r - sum.r>>1, a.i - sum.i>>1}
+			f0, f1, f2 := a.add(sum), h.addJ(d), h.subJ(d)
+			x0[k], x0[k+1] = f0.r, f0.i
+			x1[k], x1[k+1] = f1.r, f1.i
+			x2[k], x2[k+1] = f2.r, f2.i
+		}
+	}
+}
+
+// butterfly4Go is the radix-4 stage.
+func butterfly4Go(x []int32, tw []int16, m int) {
+	n := lanesPerComplex * m
+	w1, w2, w3 := tw[:n], tw[n:][:n], tw[2*n:][:n]
+	for ; len(x) >= radix4*n; x = x[radix4*n:] {
+		x0, x1, x2, x3 := x[:n], x[n:][:n], x[2*n:][:n], x[3*n:][:n]
+		for k := 0; k+1 < n; k += 2 {
+			a := cpx{x0[k], x0[k+1]}
+			s1 := cpx{mulRe(x1[k], x1[k+1], w1[k], w1[k+1]), mulIm(x1[k], x1[k+1], w1[k], w1[k+1])}
+			s2 := cpx{mulRe(x2[k], x2[k+1], w2[k], w2[k+1]), mulIm(x2[k], x2[k+1], w2[k], w2[k+1])}
+			s3 := cpx{mulRe(x3[k], x3[k+1], w3[k], w3[k+1]), mulIm(x3[k], x3[k+1], w3[k], w3[k+1])}
+			sum, diff := a.add(s2), a.sub(s2)
+			t, u := s1.add(s3), s1.sub(s3)
+			f0, f1, f2, f3 := sum.add(t), diff.subJ(u), sum.sub(t), diff.addJ(u)
+			x0[k], x0[k+1] = f0.r, f0.i
+			x1[k], x1[k+1] = f1.r, f1.i
+			x2[k], x2[k+1] = f2.r, f2.i
+			x3[k], x3[k+1] = f3.r, f3.i
+		}
+	}
+}
+
+// butterfly5Go is the radix-5 stage. libopus negates one of its sums; here the sign is
+// part of the last add or subtract, which is the same because they wrap.
+func butterfly5Go(x []int32, tw []int16, m int) {
+	n := lanesPerComplex * m
+	w1, w2, w3, w4 := tw[:n], tw[n:][:n], tw[2*n:][:n], tw[3*n:][:n]
+	for ; len(x) >= radix5*n; x = x[radix5*n:] {
+		x0, x1, x2, x3, x4 := x[:n], x[n:][:n], x[2*n:][:n], x[3*n:][:n], x[4*n:][:n]
+		for k := 0; k+1 < n; k += 2 {
+			a := cpx{x0[k], x0[k+1]}
+			s1 := cpx{mulRe(x1[k], x1[k+1], w1[k], w1[k+1]), mulIm(x1[k], x1[k+1], w1[k], w1[k+1])}
+			s2 := cpx{mulRe(x2[k], x2[k+1], w2[k], w2[k+1]), mulIm(x2[k], x2[k+1], w2[k], w2[k+1])}
+			s3 := cpx{mulRe(x3[k], x3[k+1], w3[k], w3[k+1]), mulIm(x3[k], x3[k+1], w3[k], w3[k+1])}
+			s4 := cpx{mulRe(x4[k], x4[k+1], w4[k], w4[k+1]), mulIm(x4[k], x4[k+1], w4[k], w4[k+1])}
+			sum14, diff14 := s1.add(s4), s1.sub(s4)
+			sum23, diff23 := s2.add(s3), s2.sub(s3)
+
+			p := a.add(sum14.scale(fftYaR)).add(sum23.scale(fftYbR))
+			q := a.add(sum14.scale(fftYbR)).add(sum23.scale(fftYaR))
+			g := diff14.scale(fftYaI).add(diff23.scale(fftYbI))
+			h := diff23.scale(fftYaI).sub(diff14.scale(fftYbI))
+
+			f0, f1, f2, f3, f4 := a.add(sum14).add(sum23), p.addJ(g), q.subJ(h), q.addJ(h), p.subJ(g)
+			x0[k], x0[k+1] = f0.r, f0.i
+			x1[k], x1[k+1] = f1.r, f1.i
+			x2[k], x2[k+1] = f2.r, f2.i
+			x3[k], x3[k+1] = f3.r, f3.i
+			x4[k], x4[k+1] = f4.r, f4.i
+		}
+	}
+}

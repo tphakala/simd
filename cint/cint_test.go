@@ -463,6 +463,29 @@ func TestAllocFree(t *testing.T) {
 		var a, b, dst [1024]int32
 		Sub(dst[:], a[:], b[:])
 	})
+	check("Butterfly4x1", func() {
+		var x [8 * 4]int32
+		Butterfly4x1(x[:])
+	})
+	check("Butterfly2x4", func() {
+		var x [16 * 4]int32
+		Butterfly2x4(x[:])
+	})
+	check("Butterfly3", func() {
+		var x [6 * 8 * 4]int32
+		var tw [4 * 8]int16
+		Butterfly3(x[:], tw[:])
+	})
+	check("Butterfly4", func() {
+		var x [8 * 8 * 4]int32
+		var tw [6 * 8]int16
+		Butterfly4(x[:], tw[:])
+	})
+	check("Butterfly5", func() {
+		var x [10 * 8 * 4]int32
+		var tw [8 * 8]int16
+		Butterfly5(x[:], tw[:])
+	})
 }
 
 // --- Differential fuzzing over data + twiddle bytes ---

@@ -18,7 +18,7 @@ var hasAVX2 = cpu.X86.AVX2
 // Tier thresholds: the minimum lane count at which the AVX2 kernel is worth its
 // setup over the scalar loop, one 8-lane (256-bit) block each. Add, Sub and
 // MulByScalar step 8 int32 per block; Mul and MulConj step 8 int32 (4 complex)
-// per block, so all five gate at 8. Every kernel is correct at any length (each
+// per block, so all five gate at 8. Each of the five is correct at any length (it
 // falls through to a scalar tail), so these are performance cuts, never a safety
 // requirement. They are independent literals so retuning one cannot move another.
 const (
@@ -69,6 +69,46 @@ func mulConjCint(dst, a []int32, tw []int16) {
 	mulConjGo(dst, a, tw)
 }
 
+func butterfly4x1Cint(x []int32) {
+	if hasAVX2 {
+		butterfly4x1AVX2(x)
+		return
+	}
+	butterfly4x1Go(x)
+}
+
+func butterfly2x4Cint(x []int32) {
+	if hasAVX2 {
+		butterfly2x4AVX2(x)
+		return
+	}
+	butterfly2x4Go(x)
+}
+
+func butterfly3Cint(x []int32, tw []int16, m int) {
+	if hasAVX2 && m&3 == 0 {
+		butterfly3AVX2(x, tw, m)
+		return
+	}
+	butterfly3Go(x, tw, m)
+}
+
+func butterfly4Cint(x []int32, tw []int16, m int) {
+	if hasAVX2 && m&3 == 0 {
+		butterfly4AVX2(x, tw, m)
+		return
+	}
+	butterfly4Go(x, tw, m)
+}
+
+func butterfly5Cint(x []int32, tw []int16, m int) {
+	if hasAVX2 && m&3 == 0 {
+		butterfly5AVX2(x, tw, m)
+		return
+	}
+	butterfly5Go(x, tw, m)
+}
+
 //go:noescape
 func addAVX2(dst, a, b []int32)
 
@@ -83,3 +123,23 @@ func mulAVX2(dst, a []int32, tw []int16)
 
 //go:noescape
 func mulConjAVX2(dst, a []int32, tw []int16)
+
+// The kernels of the FFT stages take whole blocks of x, at least one, and tw as whole
+// runs of m. The three that have twiddles need m to be a multiple of 4: they have no scalar
+// tail, so any other m runs in Go. Nothing else is asked for, because they are ahead of
+// Go from one block with m = 4.
+
+//go:noescape
+func butterfly4x1AVX2(x []int32)
+
+//go:noescape
+func butterfly2x4AVX2(x []int32)
+
+//go:noescape
+func butterfly3AVX2(x []int32, tw []int16, m int)
+
+//go:noescape
+func butterfly4AVX2(x []int32, tw []int16, m int)
+
+//go:noescape
+func butterfly5AVX2(x []int32, tw []int16, m int)

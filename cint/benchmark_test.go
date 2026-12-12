@@ -1,6 +1,9 @@
 package cint
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // Benchmarks pair the dispatched (SIMD) path with the pure-Go baseline so the
 // speedup is visible directly. benchN is the int32 lane count (benchN/2 complex).
@@ -99,5 +102,54 @@ func BenchmarkSubGo(b *testing.B) {
 	b.SetBytes(benchN * 4 * 3)
 	for b.Loop() {
 		subGo(dst, a, c)
+	}
+}
+
+// BenchmarkButterfly runs each stage at the sizes it has in transforms of 60 to 480
+// points, and on one block of m = 4, the shortest call with a SIMD path on every target.
+func BenchmarkButterfly(b *testing.B) {
+	for _, c := range []struct {
+		*stage
+		m, blocks int
+	}{
+		{stage4x1, 1, 1}, {stage4x1, 1, 15}, {stage4x1, 1, 120},
+		{stage2x4, 4, 1}, {stage2x4, 4, 60},
+		{stage3, 4, 1}, {stage3, 4, 5}, {stage3, 32, 5},
+		{stage4, 4, 1}, {stage4, 4, 15}, {stage4, 8, 15},
+		{stage5, 4, 1}, {stage5, 12, 1}, {stage5, 96, 1},
+	} {
+		x := genI32(2*c.radix*c.m*c.blocks, 1)
+		tw := dftTwiddles(c.radix, c.m)
+		name := fmt.Sprintf("%s/m%dx%d", c.name, c.m, c.blocks)
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				c.run(x, tw)
+			}
+		})
+		b.Run(name+"/Go", func(b *testing.B) {
+			for b.Loop() {
+				c.goRef(x, tw, c.m)
+			}
+		})
+	}
+}
+
+// BenchmarkTransform runs the stages of a 60-point and of a 480-point transform.
+func BenchmarkTransform(b *testing.B) {
+	for _, tr := range []*transform{fft60, fft480} {
+		x := genI32(2*tr.points, 1)
+		name := fmt.Sprintf("%dpoints", tr.points)
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				tr.run(x)
+			}
+		})
+		b.Run(name+"/Go", func(b *testing.B) {
+			for b.Loop() {
+				for i, s := range tr.stages {
+					s.goRef(x, tr.tws[i], tr.ms[i])
+				}
+			}
+		})
 	}
 }

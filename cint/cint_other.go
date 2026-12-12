@@ -3,8 +3,8 @@
 package cint
 
 // Fallback dispatch for architectures without a SIMD kernel: every operation here
-// routes to the pure-Go reference. Mul, which has a 32-bit ARM kernel, is in
-// cint_arm.go and cint_noasm.go.
+// routes to the pure-Go reference. Mul and the FFT stages, which have 32-bit
+// ARM kernels, are in cint_arm.go and cint_noasm.go.
 
 func addCint(dst, a, b []int32)          { addGo(dst, a, b) }
 func subCint(dst, a, b []int32)          { subGo(dst, a, b) }
