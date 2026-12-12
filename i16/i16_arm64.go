@@ -48,8 +48,9 @@ func deinterleave2I16(a, b, src []int16) {
 	deinterleave2Go(a, b, src)
 }
 
-// XCorr vectorizes once x is long enough that reusing each x load across four
-// lags pays for the kernel call. Below that the Go reference runs.
+// XCorr vectorizes once x is long enough for the vector width to pay for the
+// kernel call. Below that the Go path runs, which reuses each x load across four
+// lags just as the kernel does.
 //
 // At x=8, the kernel's narrowest block, and 16 lags, the public XCorr is 1.7x
 // ahead of xcorrGo on Cortex-A76 (57.3 vs 94.6 ns). The committed benchmarks
