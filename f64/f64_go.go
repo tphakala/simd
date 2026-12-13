@@ -977,14 +977,16 @@ func pow34ZeroBound(rounding float64) float64 {
 
 // pow34BoundCache remembers the last pow34ZeroBound result, keyed by the bits of
 // its rounding, so callers that pass the same rounding band after band compute
-// it once. seq is 0 while the cache is empty, even while rounding and bound
+// it once. seq is 0 while the cache is empty (its zero rounding field would
+// otherwise match a rounding of +0), even and nonzero while rounding and bound
 // hold a matching pair, and odd while a writer replaces them. A writer takes
 // the odd value with one CompareAndSwap from the even value it read, so two
 // writers never interleave, and gives up instead of spinning when that fails.
 // A reader accepts the pair only if seq was even, nonzero and unchanged across
 // its loads. Every field is atomic, so the cache is race-free, and a miss
 // stores in place without allocating. A caller alternating roundings misses
-// on every call and pays the computation plus the store.
+// on every call, and concurrent callers with different roundings can evict
+// each other's pair and miss; a miss pays the computation plus the store.
 type pow34BoundCache struct {
 	seq, rounding, bound atomic.Uint64
 }
