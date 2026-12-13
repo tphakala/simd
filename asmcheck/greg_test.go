@@ -1,6 +1,7 @@
 package asmcheck
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,15 +39,12 @@ func TestGoroutineRegisterUses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s %q: %v", c.goarch, c.line, err)
 		}
-		if !c.want {
-			if len(uses) != 0 {
-				t.Errorf("%s %q: got %+v, want no use", c.goarch, c.line, uses)
-			}
-			continue
+		var want []RegisterUse
+		if c.want {
+			want = []RegisterUse{{Line: 2, Text: strings.TrimSpace(c.line)}}
 		}
-		want := RegisterUse{Line: 2, Text: strings.TrimSpace(c.line)}
-		if len(uses) != 1 || uses[0] != want {
-			t.Errorf("%s %q: got %+v, want [%+v]", c.goarch, c.line, uses, want)
+		if !slices.Equal(uses, want) {
+			t.Errorf("%s %q: got %+v, want %+v", c.goarch, c.line, uses, want)
 		}
 	}
 

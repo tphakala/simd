@@ -322,21 +322,14 @@ func TestNoUncheckedAmd64Encodings(t *testing.T) {
 func TestNoGoroutineRegisterClobber(t *testing.T) {
 	// g lives in R14 on amd64, R28 on arm64 and R10 on 32-bit arm; the spellings
 	// matched per architecture are documented on asmcheck.GoroutineRegisterUses.
-	gReg := []struct {
-		suffix, goarch, name string
-	}{
-		{"_amd64.s", "amd64", "R14"},
-		{"_arm64.s", "arm64", "R28/W28"},
-		{"_arm.s", "arm", "g"},
-	}
+	regName := map[string]string{"amd64": "R14", "arm64": "R28/W28", "arm": "R10"}
 
 	var violations []string
 	for _, p := range findAsm(t, ".s") {
-		var goarch, name string
-		for _, g := range gReg {
-			if strings.HasSuffix(p, g.suffix) {
-				goarch, name = g.goarch, g.name
-				break
+		var goarch string
+		for arch := range regName {
+			if strings.HasSuffix(p, "_"+arch+".s") {
+				goarch = arch
 			}
 		}
 		if goarch == "" {
@@ -352,7 +345,7 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 		}
 		for _, u := range uses {
 			violations = append(violations, p+":"+strconv.Itoa(u.Line)+
-				"  uses "+name+" (goroutine g):  "+u.Text)
+				"  uses "+regName[goarch]+" (goroutine g):  "+u.Text)
 		}
 	}
 	if len(violations) > 0 {

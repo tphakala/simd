@@ -1,4 +1,4 @@
-// Package asmcheck validates this repository's hand-written assembly.
+// Package asmcheck validates hand-written Go assembly.
 //
 // Four independent checks live here. Hand-encoded ARM64 and 32-bit ARM WORD
 // directives are decoded and compared against the instruction their comment claims,
