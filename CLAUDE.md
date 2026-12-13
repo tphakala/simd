@@ -4,6 +4,21 @@ High-performance SIMD library in pure Go assembly (no CGO). AMD64 (SSE2/AVX/AVX-
 ARM64 (NEON) and a few 32-bit ARM integer kernels (ARMv6), with a Go fallback.
 Cross-compiles cleanly because there is no C.
 
+## Scope: generic primitives only
+
+This library holds generic primitives: operations whose contract can be stated
+without naming any consumer's algorithm, such as dot products, shifted or rounded
+sums, elementwise ops and reductions. A generic primitive belongs here even if only
+one consumer uses it today.
+
+A kernel shaped by one consumer's algorithm does not belong here: a codec's
+reference routine (an Opus `haar1` or `celt_fir5`, a libopus FFT radix stage), a
+walk over a format's tables, a filter in one codec's in-place form. It belongs in
+that consumer as an internal package with its own assembly, a scalar reference, a
+parity test and a fuzz target. Consumers can check hand-encoded `WORD`s with the
+public `asmcheck` package. When unsure, the kernel starts in the consumer and moves
+here once a second consumer needs the same contract.
+
 ## Hand-written assembly: reserved registers
 
 The single biggest footgun in this repo is clobbering a register the Go runtime
