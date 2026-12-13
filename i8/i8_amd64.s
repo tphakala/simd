@@ -292,7 +292,7 @@ sum_reduce:
     VPADDD X3, X2, X2
     VPSHUFD $0xB1, X2, X3      // swap 32-bit within pairs
     VPADDD X3, X2, X2
-    MOVQ X2, AX                // low int32 = vector total (in EAX)
+    VMOVQ X2, AX               // low int32 = vector total (in EAX)
 
     ANDQ $7, CX                // the 8-wide block took n % 16 down to n % 8
     JZ   sum_done
@@ -356,7 +356,7 @@ dot_reduce:
     VPADDD X3, X2, X2
     VPSHUFD $0xB1, X2, X3
     VPADDD X3, X2, X2
-    MOVQ X2, AX                // EAX = vector total
+    VMOVQ X2, AX               // EAX = vector total
 
     ANDQ $7, CX                // the 8-wide block took n % 16 down to n % 8
     JZ   dot_done
@@ -428,7 +428,7 @@ mm_reduce:
     VPMINSB X3, X0, X0         // 2 bytes
     VPSRLDQ $1, X0, X3
     VPMINSB X3, X0, X0         // 1 byte
-    MOVD X0, AX                // AL = running min
+    VMOVQ X0, AX               // AL = running min
 
     // Fold the 256-bit max accumulator to one byte.
     VEXTRACTI128 $1, Y1, X3
@@ -441,7 +441,7 @@ mm_reduce:
     VPMAXSB X3, X1, X1
     VPSRLDQ $1, X1, X3
     VPMAXSB X3, X1, X1
-    MOVD X1, DX                // DL = running max
+    VMOVQ X1, DX               // DL = running max
 
 mm_done:
     MOVB AX, minVal+24(FP)
@@ -846,7 +846,7 @@ maxabs_reduce:
     VPMAXUB X1, X0, X0         // 2 bytes
     VPSRLDQ $1, X0, X1
     VPMAXUB X1, X0, X0         // 1 byte
-    MOVD X0, AX
+    VMOVQ X0, AX
     ANDQ $0xFF, AX             // running abs-max (unsigned byte) in [0, 128]
 
 maxabs_done:
@@ -1124,7 +1124,7 @@ sumabs_reduce:
     VPADDQ X3, X2, X2          // fold 4 -> 2 u64
     VPSHUFD $0x4E, X2, X3      // swap 64-bit halves
     VPADDQ X3, X2, X2          // -> total in low qword
-    MOVQ X2, AX                // u64 running total
+    VMOVQ X2, AX               // u64 running total
 
     ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
     JZ   sumabs_done
@@ -1210,7 +1210,7 @@ sad_reduce:
     VPADDQ X3, X2, X2
     VPSHUFD $0x4E, X2, X3
     VPADDQ X3, X2, X2
-    MOVQ X2, AX                // u64 running total
+    VMOVQ X2, AX               // u64 running total
 
     ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
     JZ   sad_done
@@ -1605,7 +1605,7 @@ b4_reduce:
     VPADDD X3, X8, X8
     VPSHUFD $0xB1, X8, X3
     VPADDD X3, X8, X8
-    MOVQ X8, AX
+    VMOVQ X8, AX
     MOVL AX, 0(DI)
 
     VEXTRACTI128 $1, Y9, X3
@@ -1614,7 +1614,7 @@ b4_reduce:
     VPADDD X3, X9, X9
     VPSHUFD $0xB1, X9, X3
     VPADDD X3, X9, X9
-    MOVQ X9, AX
+    VMOVQ X9, AX
     MOVL AX, 4(DI)
 
     VEXTRACTI128 $1, Y10, X3
@@ -1623,7 +1623,7 @@ b4_reduce:
     VPADDD X3, X10, X10
     VPSHUFD $0xB1, X10, X3
     VPADDD X3, X10, X10
-    MOVQ X10, AX
+    VMOVQ X10, AX
     MOVL AX, 8(DI)
 
     VEXTRACTI128 $1, Y11, X3
@@ -1632,7 +1632,7 @@ b4_reduce:
     VPADDD X3, X11, X11
     VPSHUFD $0xB1, X11, X3
     VPADDD X3, X11, X11
-    MOVQ X11, AX
+    VMOVQ X11, AX
     MOVL AX, 12(DI)
 
     ANDQ $7, CX                // the 8-wide block took n % 16 down to n % 8
@@ -1805,7 +1805,7 @@ b4vnni_reduce:
     VPADDD X0, X5, X5
     VPSHUFD $0xB1, X5, X0
     VPADDD X0, X5, X5
-    MOVQ X5, BX
+    VMOVQ X5, BX
     SHLL $7, BX                // BX = 128 * sum(vec) mod 2^32
 
     // Reduce each row accumulator, subtract corr, store res[k].
@@ -1815,7 +1815,7 @@ b4vnni_reduce:
     VPADDD X0, X1, X1
     VPSHUFD $0xB1, X1, X0
     VPADDD X0, X1, X1
-    MOVQ X1, AX
+    VMOVQ X1, AX
     SUBL BX, AX
     MOVL AX, 0(DI)
 
@@ -1825,7 +1825,7 @@ b4vnni_reduce:
     VPADDD X0, X2, X2
     VPSHUFD $0xB1, X2, X0
     VPADDD X0, X2, X2
-    MOVQ X2, AX
+    VMOVQ X2, AX
     SUBL BX, AX
     MOVL AX, 4(DI)
 
@@ -1835,7 +1835,7 @@ b4vnni_reduce:
     VPADDD X0, X3, X3
     VPSHUFD $0xB1, X3, X0
     VPADDD X0, X3, X3
-    MOVQ X3, AX
+    VMOVQ X3, AX
     SUBL BX, AX
     MOVL AX, 8(DI)
 
@@ -1845,7 +1845,7 @@ b4vnni_reduce:
     VPADDD X0, X4, X4
     VPSHUFD $0xB1, X4, X0
     VPADDD X0, X4, X4
-    MOVQ X4, AX
+    VMOVQ X4, AX
     SUBL BX, AX
     MOVL AX, 12(DI)
 

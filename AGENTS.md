@@ -140,6 +140,17 @@ Separately, `TestNoFMAContract` forbids fusing in the kernels listed in
 `singleRoundingKernels`. That is the #156 numerical contract about where rounding
 happens, not about CPU features, and it applies to both architectures.
 
+### AMD64: no legacy SSE while the upper state is dirty
+
+A legacy-encoded XMM instruction (any mnemonic without the VEX `V` prefix that has
+an `Xn` operand, such as `MOVQ X0, AX`) may not run while the YMM/ZMM upper halves
+may be dirty, and every path from a Y/Z use to a `RET` goes through `VZEROUPPER`.
+`TestAmd64KernelUpperState` (`asmcheck_amd64_upper_test.go`, #327) enforces both with
+`asmcheck.ScanX86UpperState`, a control-flow dataflow over each `TEXT` that expands
+macros and assumes the uppers are clean on entry. Inside a wide kernel, write XMM work
+in VEX form (`VMOVDQU`, `VMOVQ`). Go's `MOVD` is an alias of `MOVQ` on amd64, so its
+VEX form is `VMOVQ`; `VMOVD` moves 32 bits.
+
 ## Testing across architectures
 
 - AMD64 tests run on an amd64 host.

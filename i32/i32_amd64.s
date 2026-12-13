@@ -254,7 +254,7 @@ mm_reduce:
     VPMINSD X3, X0, X0
     VPSHUFD $0xB1, X0, X3           // swap 32-bit within pairs
     VPMINSD X3, X0, X0              // lane0 = min over all 8 lanes
-    MOVQ X0, AX                      // EAX = running min
+    VMOVQ X0, AX                     // EAX = running min
 
     VEXTRACTI128 $1, Y1, X3
     VPMAXSD X3, X1, X1
@@ -262,7 +262,7 @@ mm_reduce:
     VPMAXSD X3, X1, X1
     VPSHUFD $0xB1, X1, X3
     VPMAXSD X3, X1, X1
-    MOVQ X1, DX                      // EDX = running max
+    VMOVQ X1, DX                     // EDX = running max
 
     // scalar tail: (n mod 8) residuals at &res[fullBlocks*8]
     MOVQ CX, BX
@@ -326,7 +326,7 @@ sum_avx2_reduce:
     VPADDD X1, X0, X0
     VPSHUFD $0xB1, X0, X1      // swap 32-bit within pairs
     VPADDD X1, X0, X0
-    MOVQ X0, AX                // low int32 = vector total (in EAX)
+    VMOVQ X0, AX               // low int32 = vector total (in EAX)
 
     ANDQ $7, CX
     JZ   sum_avx2_done
@@ -740,7 +740,7 @@ maxabs_reduce:
     VPMINSD X3, X0, X0
     VPSHUFD $0xB1, X0, X3            // swap 32-bit within pairs
     VPMINSD X3, X0, X0               // lane0 = min over all 8 lanes
-    MOVQ X0, AX                      // EAX = running min
+    VMOVQ X0, AX                     // EAX = running min
 
     VEXTRACTI128 $1, Y1, X3
     VPMAXSD X3, X1, X1
@@ -748,7 +748,7 @@ maxabs_reduce:
     VPMAXSD X3, X1, X1
     VPSHUFD $0xB1, X1, X3
     VPMAXSD X3, X1, X1
-    MOVQ X1, DX                      // EDX = running max
+    VMOVQ X1, DX                     // EDX = running max
 
     // scalar tail: (n mod 8) residuals at &a[fullBlocks*8]
     MOVQ CX, BX
