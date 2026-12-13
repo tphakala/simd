@@ -2,6 +2,7 @@ package simd
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,6 +82,28 @@ func TestFindAsmSkipsIgnoredDirs(t *testing.T) {
 	got := findAsm(t, "_amd64.s")
 	if want := []string{"pkg/a_amd64.s"}; !slices.Equal(got, want) {
 		t.Errorf("findAsm = %q, want %q", got, want)
+	}
+}
+
+// TestPackageGlobsSkipIgnoredFiles pins that the per-package file lists the
+// dispatch checks read leave out files starting with "." or "_", which the go
+// command does not build: a stale _old copy must not fail or change a check.
+func TestPackageGlobsSkipIgnoredFiles(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for name, src := range map[string]string{
+		"a_amd64.go":    "package p\n\nfunc kept() {}\n",
+		"_old_amd64.go": "package p\n\nfunc broken( {\n",
+		"_old_amd64.s":  "TEXT ·old(SB), 4, $0\n\tVFMADD231PS Y0, Y1, Y2\n\tRET\n",
+	} {
+		if err := os.WriteFile(name, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pf := parseArchPackage(t, ".", "_amd64.go"); pf.funcs["kept"] == nil {
+		t.Errorf("parseArchPackage lost kept from a_amd64.go")
+	}
+	if got := fmaKernels(t, "."); len(got) != 0 {
+		t.Errorf("fmaKernels read an ignored file: %v", slices.Collect(maps.Keys(got)))
 	}
 }
 
