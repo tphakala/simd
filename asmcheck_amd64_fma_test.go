@@ -314,6 +314,11 @@ func fmaKernels(t *testing.T, pkgDir string) map[string]asmcheck.X86Kernel {
 		t.Fatalf("glob %s: %v", pkgDir, err)
 	}
 	for _, p := range paths {
+		// The go command does not build a file whose name starts with "." or
+		// "_", and neither does findAsm return one.
+		if n := filepath.Base(p); strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") {
+			continue
+		}
 		src, rerr := os.ReadFile(p)
 		if rerr != nil {
 			t.Fatalf("read %s: %v", p, rerr)

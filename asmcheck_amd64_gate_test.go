@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tphakala/simd/asmcheck"
@@ -380,6 +381,11 @@ func parseArchPackage(t *testing.T, dir, suffix string) *pkgFuncs {
 	if err != nil {
 		t.Fatalf("glob %s: %v", dir, err)
 	}
+	// The go command does not build a file whose name starts with "." or "_".
+	paths = slices.DeleteFunc(paths, func(p string) bool {
+		n := filepath.Base(p)
+		return strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_")
+	})
 	if len(paths) == 0 {
 		t.Fatalf("no *%s in %s, so no dispatch could be checked", suffix, dir)
 	}
