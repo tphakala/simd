@@ -145,10 +145,10 @@ func ungatedDispatches(kernel string, pf *pkgFuncs, idents map[string]bool) (ung
 			}
 			// The guard may sit one frame up. Three shapes in this repo put it
 			// there: the initXxx tier assigners, whose selecting case lives in
-			// init(); helpers such as dotProductBatchKernel that take the tier
-			// decision as a bool parameter and are only ever called from an
-			// already-gated branch; and a bool-parameter helper that is also
-			// called with a literal false from the non-SIMD tiers, which
+			// the tier switch; helpers such as dotProductBatchKernel that take
+			// the tier decision as a bool parameter and are only ever called
+			// from an already-gated branch; and a bool-parameter helper that is
+			// also called with a literal false from the non-SIMD tiers, which
 			// interleave2Kernels is in f32.
 			if callSitesGated(name, pf, idents, 0) || deadArgSitesGated(fn, path, pf, idents) {
 				continue
@@ -313,8 +313,8 @@ func passesLiteralFalse(call *ast.CallExpr, indices []int) bool {
 }
 
 // callSiteDepth bounds the walk up the call graph. This repo's deepest gated
-// chain is two hops (init -> selectImpl -> initAVX in c128), so three leaves
-// slack; the bound is what stops a recursive pair from spinning.
+// chain is two hops (bindHostTier -> selectImpl -> initAVX in c128), so three
+// leaves slack; the bound is what stops a recursive pair from spinning.
 const callSiteDepth = 3
 
 // callSitesGated reports whether EVERY call site of the named function is itself

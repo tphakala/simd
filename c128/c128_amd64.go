@@ -38,6 +38,16 @@ var (
 )
 
 func init() {
+	bindHostTier()
+}
+
+// bindHostTier assigns the dispatch tier the host's CPU features select. init
+// calls it, and a test that calls a tier function directly registers
+// t.Cleanup(bindHostTier) to put the host's tier back (aliastest.ForTiers
+// registers its own rebind). It reads cpu.X86 when called, so a test that also
+// changes a cpu flag must register t.Cleanup(bindHostTier) before the cleanup
+// that restores the flag: cleanups run last in, first out.
+func bindHostTier() {
 	selectImpl(
 		cpu.X86.AVX512F && cpu.X86.AVX512VL,
 		cpu.X86.AVX && cpu.X86.FMA,

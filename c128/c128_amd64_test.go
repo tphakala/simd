@@ -27,7 +27,7 @@ func sameImpl(a, b any) bool {
 // These tests are AMD64-specific because they test x86 SIMD initialization paths.
 
 func TestInitGo(t *testing.T) {
-	savedMul := mulImpl
+	t.Cleanup(bindHostTier)
 
 	initGo()
 
@@ -40,12 +40,10 @@ func TestInitGo(t *testing.T) {
 	if !complexClose(dst[0], want) {
 		t.Errorf("After initGo, mul = %v, want %v", dst[0], want)
 	}
-
-	mulImpl = savedMul
 }
 
 func TestInitSSE2(t *testing.T) {
-	savedMul := mulImpl
+	t.Cleanup(bindHostTier)
 
 	initSSE2()
 
@@ -58,8 +56,6 @@ func TestInitSSE2(t *testing.T) {
 	if !complexClose(dst[0], want) {
 		t.Errorf("After initSSE2, mul = %v, want %v", dst[0], want)
 	}
-
-	mulImpl = savedMul
 }
 
 func TestInitAVX512(t *testing.T) {
@@ -67,7 +63,7 @@ func TestInitAVX512(t *testing.T) {
 		t.Skip("AVX-512 not supported on this CPU")
 	}
 
-	savedMul := mulImpl
+	t.Cleanup(bindHostTier)
 
 	initAVX512()
 
@@ -80,28 +76,6 @@ func TestInitAVX512(t *testing.T) {
 	if !complexClose(dst[0], want) {
 		t.Errorf("After initAVX512, mul = %v, want %v", dst[0], want)
 	}
-
-	mulImpl = savedMul
-}
-
-// c128Impls snapshots the dispatch function pointers so a test that mutates
-// them via an init*/selectImpl call can restore them for later tests.
-type c128Impls struct {
-	mul, mulConj, add, sub binaryOpFunc
-	scale                  scaleFunc
-	abs, absSq             unaryAbsFunc
-	conj                   unaryConjFunc
-}
-
-func saveImpls() c128Impls {
-	return c128Impls{mulImpl, mulConjImpl, addImpl, subImpl, scaleImpl, absImpl, absSqImpl, conjImpl}
-}
-
-func restoreImpls(s c128Impls) {
-	mulImpl, mulConjImpl, addImpl, subImpl = s.mul, s.mulConj, s.add, s.sub
-	scaleImpl = s.scale
-	absImpl, absSqImpl = s.abs, s.absSq
-	conjImpl = s.conj
 }
 
 // TestSelectImpl exercises every dispatch arm of selectImpl on any host,
@@ -109,8 +83,7 @@ func restoreImpls(s c128Impls) {
 // FMA-capable CI hardware. It only assigns function pointers (no kernel is
 // executed), so it is safe regardless of the host's actual CPU features.
 func TestSelectImpl(t *testing.T) {
-	saved := saveImpls()
-	defer restoreImpls(saved)
+	t.Cleanup(bindHostTier)
 
 	cases := []struct {
 		name                      string
@@ -140,9 +113,7 @@ func TestInitAVXNoFMA(t *testing.T) {
 		t.Skip("AVX not supported on this CPU")
 	}
 
-	// Restore every pointer initAVXNoFMA reassigns so later tests are unaffected.
-	saved := saveImpls()
-	defer restoreImpls(saved)
+	t.Cleanup(bindHostTier)
 
 	initAVXNoFMA()
 
