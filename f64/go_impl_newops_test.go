@@ -165,4 +165,3 @@ func TestTanh64Go(t *testing.T) {
 		}
 	}
 }
-

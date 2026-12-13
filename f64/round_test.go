@@ -45,10 +45,10 @@ func TestRound_EmptySlices(_ *testing.T) {
 func TestRound_FPEdgeCases(t *testing.T) {
 	// Inputs that would break a naive trunc(abs(x)+0.5) implementation
 	// because abs(x)+0.5 rounds to a value whose trunc is one too large.
-	belowHalf := math.Nextafter(0.5, 0)              // largest float < 0.5
-	negBelowHalf := math.Nextafter(-0.5, 0)          // smallest-magnitude float > -0.5
-	belowOneHalf := math.Nextafter(1.5, 1)           // largest float < 1.5
-	negBelowOneHalf := math.Nextafter(-1.5, -1)      // smallest-magnitude float > -1.5
+	belowHalf := math.Nextafter(0.5, 0)         // largest float < 0.5
+	negBelowHalf := math.Nextafter(-0.5, 0)     // smallest-magnitude float > -0.5
+	belowOneHalf := math.Nextafter(1.5, 1)      // largest float < 1.5
+	negBelowOneHalf := math.Nextafter(-1.5, -1) // smallest-magnitude float > -1.5
 
 	src := []float64{
 		belowHalf,

@@ -231,7 +231,6 @@ func TestAbsSqKernels(t *testing.T) {
 	}
 }
 
-
 // TestFromRealKernels compares each available FromReal assembly kernel against
 // the Go reference across sizes that exercise the wide loop and the scalar
 // remainder, including odd lengths so the 2-element YMM stride and its tail both

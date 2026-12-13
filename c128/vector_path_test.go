@@ -138,7 +138,6 @@ func TestVectorPathToRealC128(t *testing.T) {
 	}
 }
 
-
 // vpMakeF64 builds a deterministic float64 source slice for FromReal sweeps.
 func vpMakeF64(n, seed int) []float64 {
 	s := make([]float64, n)

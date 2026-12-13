@@ -35,7 +35,7 @@ func TestToFloat32(t *testing.T) {
 		{"neg_one", 0xBC00, -1.0},
 		{"two", 0x4000, 2.0},
 		{"half", 0x3800, 0.5},
-		{"max_normal", 0x7BFF, 65504.0},  // Largest FP16 normal
+		{"max_normal", 0x7BFF, 65504.0},          // Largest FP16 normal
 		{"min_normal", 0x0400, 0.00006103515625}, // Smallest positive normal
 		{"inf", 0x7C00, float32(math.Inf(1))},
 		{"neg_inf", 0xFC00, float32(math.Inf(-1))},

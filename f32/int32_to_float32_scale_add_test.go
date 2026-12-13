@@ -128,9 +128,9 @@ func TestInt32ToFloat32ScaleAdd_ShortSlices(t *testing.T) {
 
 	cases := []struct{ dstLen, aLen, srcLen int }{
 		{full, full, full},
-		{full, full - 5, full},   // a shortest
-		{full, full, full - 7},   // src shortest
-		{full - 9, full, full},   // dst shortest
+		{full, full - 5, full}, // a shortest
+		{full, full, full - 7}, // src shortest
+		{full - 9, full, full}, // dst shortest
 		{full - 3, full - 6, full - 1},
 	}
 	for _, c := range cases {
