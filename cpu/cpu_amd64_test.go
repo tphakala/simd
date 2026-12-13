@@ -25,7 +25,9 @@ func TestDetectX86_GatesVEXFeatures(t *testing.T) {
 		{name: "no usable AVX", f16cBit: true, fmaBit: true, vnniBit: true},
 		{name: "AVX without AVX2", avx: true, f16cBit: true, fmaBit: true, vnniBit: true, wantF16C: true, wantFMA: true},
 		{name: "AVX2", avx: true, avx2: true, f16cBit: true, fmaBit: true, vnniBit: true, wantF16C: true, wantFMA: true, wantVNNI: true},
-		{name: "AVX with only the FMA bit", avx: true, fmaBit: true, wantFMA: true},
+		{name: "AVX2 with only the F16C bit", avx: true, avx2: true, f16cBit: true, wantF16C: true},
+		{name: "AVX2 with only the FMA bit", avx: true, avx2: true, fmaBit: true, wantFMA: true},
+		{name: "AVX2 with only the VNNI bit", avx: true, avx2: true, vnniBit: true, wantVNNI: true},
 		{name: "AVX2 without any of the bits", avx: true, avx2: true},
 	}
 	for _, tt := range tests {
