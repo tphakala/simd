@@ -23,8 +23,9 @@ func x86Features(goos, disable string) Features {
 	// runtime signals itself for preemption, so a VEX kernel could return wrong
 	// numbers. Go's internal/cpu turns AVX off there for the same reason. x/sys
 	// has an override in cpu_netbsd_amd64.go too, but as of v0.51.0 nothing calls
-	// it on amd64, and it leaves FMA set. Once x/sys applies it, this can go if
-	// detectX86 gates FMA on AVX, as it does F16C.
+	// it on amd64. It clears AVX, AVX2, AVXVNNI and the AVX-512 flags and leaves
+	// FMA and F16C, which detectX86 derives from AVX, so once x/sys applies it
+	// this block can go.
 	if goos == "netbsd" {
 		clearAVX(&f)
 	}
@@ -49,16 +50,16 @@ func detectX86() Features {
 	f.AVX2 = cpu.X86.HasAVX2
 	f.AVX512F = cpu.X86.HasAVX512F
 	f.AVX512VL = cpu.X86.HasAVX512VL
-	f.FMA = cpu.X86.HasFMA
 	f.BMI1 = cpu.X86.HasBMI1
 	f.BMI2 = cpu.X86.HasBMI2
 	f.POPCNT = cpu.X86.HasPOPCNT
 	f.PCLMULQDQ = cpu.X86.HasPCLMULQDQ
 
-	// x/sys sets HasF16C from the CPUID bit alone. Gate it on AVX, whose flag
-	// includes the OSXSAVE/XGETBV OS-support check that F16C needs because it
-	// operates on VEX/YMM state.
+	// x/sys sets HasF16C and HasFMA from their CPUID bits alone. Gate both on
+	// AVX, whose flag includes the OSXSAVE/XGETBV OS-support check they need
+	// because they operate on VEX/YMM state.
 	f.F16C = f.AVX && cpu.X86.HasF16C
+	f.FMA = f.AVX && cpu.X86.HasFMA
 
 	// x/sys gates HasAVXVNNI on AVX only. The kernels that consume the flag are
 	// AVX2 kernels, so require AVX2 as well.

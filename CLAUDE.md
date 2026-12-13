@@ -110,10 +110,11 @@ suite rather than SIGILLing on hardware CI does not own.
   `V...` mnemonic at any width, a YMM or ZMM operand, or a hand-encoded byte run)
   must be dispatched from a branch that requires `cpu.X86.AVX` or a flag implying
   it: `AVX2`, `AVX512F`, `AVX512VL`, `AVXVNNI` or `F16C`. `cpu.X86.FMA` does not
-  count, because golang.org/x/sys/cpu sets it from the CPUID bit without checking
-  that the OS enabled YMM state. A helper that takes the tier as a bool parameter,
-  such as `interleave2Kernels(avx bool)`, passes when every call site is either
-  gated or passes the literal `false` for that parameter.
+  count, although the cpu package sets it only with AVX (#350): every FMA guard
+  names AVX or AVX2 as well, so the rule keeps asking for that conjunct rather
+  than relying on how the cpu package derives FMA. A helper that takes the tier
+  as a bool parameter, such as `interleave2Kernels(avx bool)`, passes when every
+  call site is either gated or passes the literal `false` for that parameter.
 
 All three checks are pure source analysis, so they run on any host. They resolve a
 guard spelled through a cached package var, a function parameter or a local, so

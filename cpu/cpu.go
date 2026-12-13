@@ -59,7 +59,9 @@ func HasAVX2() bool { return X86.AVX2 }
 // it. Detection gates on AVX2 (the VEX form runs on YMM state).
 func HasAVXVNNI() bool { return X86.AVXVNNI }
 
-// HasFMA returns true if FMA is available.
+// HasFMA returns true if the FMA3 instructions (VFMADD and family) are
+// available. Detection gates on AVX: they are VEX-encoded and need the YMM
+// state the OS enables for AVX.
 func HasFMA() bool { return X86.FMA }
 
 // HasNEON returns true if ARM NEON is available.

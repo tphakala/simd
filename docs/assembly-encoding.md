@@ -139,7 +139,9 @@ assembly guide and follows the reference for the full rationale:
   `asmcheck_amd64_avx_test.go`). A kernel with any VEX or EVEX encoding, including
   a 128-bit one such as `VMOVD`, must be dispatched only behind `cpu.X86.AVX` or a
   flag implying it (`AVX2`, `AVX512F`, `AVX512VL`, `AVXVNNI`, `F16C`). `cpu.X86.FMA`
-  does not imply AVX.
+  is not accepted, although the cpu package sets it only with AVX (#350): every
+  FMA guard names AVX or AVX2 as well, and the rule keeps asking for that
+  conjunct.
 
 `TestNoFMAContract` is unrelated despite the name. It forbids fusing in the kernels
 listed in `singleRoundingKernels`, which is the #156 contract about where rounding

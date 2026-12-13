@@ -39,9 +39,14 @@ import (
 // defines AVXVNNI as X86.AVX2 plus the VNNI bit, and F16C as X86.AVX plus its
 // bit (detectX86 in cpu/cpu_amd64.go).
 //
-// FMA is deliberately absent. x/sys sets HasFMA from the CPUID bit alone, with
-// none of the OS-support check HasAVX gets, so cpu.X86.FMA can be true while
-// cpu.X86.AVX is false.
+// FMA is deliberately absent. The cpu package sets FMA only together with AVX
+// (detectX86 gates x/sys's CPUID-only HasFMA on it, #350), so a guard naming
+// FMA does imply AVX. F16C and AVXVNNI are accepted on the same kind of
+// derivation because their kernels are dispatched on that flag alone (f16,
+// i8, i16). No FMA kernel is: every FMA guard names AVX or AVX2 as well, and
+// the FMA axis checks the FMA conjunct on its own. Leaving FMA out costs
+// nothing and keeps each guard naming the vector tier its kernel needs,
+// rather than reaching it through how the cpu package derives FMA.
 var avxGateIdents = map[string]bool{
 	"AVX": true, "AVX2": true, "AVX512F": true, "AVX512VL": true,
 	"AVXVNNI": true, "F16C": true,
@@ -96,13 +101,13 @@ func TestAmd64KernelDispatchRequiresAVX(t *testing.T) {
 	}
 }
 
-// TestAVXGateIdentsExcludeFMA pins the deliberate omission. FMA3 is a CPUID bit
-// that x/sys reports without checking OS support for YMM state, so a branch
-// testing only cpu.X86.FMA is not an AVX guard.
+// TestAVXGateIdentsExcludeFMA pins the deliberate omission of FMA (see
+// avxGateIdents) and that the SSE flags, which never imply AVX, are not
+// accepted either.
 func TestAVXGateIdentsExcludeFMA(t *testing.T) {
 	for _, ident := range []string{"FMA", "SSE2", "SSE41", "SSE42"} {
 		if avxGateIdents[ident] {
-			t.Errorf("avxGateIdents accepts %q as establishing AVX, but it does not imply it.", ident)
+			t.Errorf("avxGateIdents accepts %q as establishing AVX. The SSE flags do not imply AVX, and FMA is left out on purpose (see avxGateIdents).", ident)
 		}
 	}
 	if !avxGateIdents["AVX"] {
