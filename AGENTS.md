@@ -15,9 +15,10 @@ A kernel shaped by one consumer's algorithm does not belong here: a codec's
 reference routine (an Opus `haar1` or `celt_fir5`, a libopus FFT radix stage), a
 walk over a format's tables, a filter in one codec's in-place form. It belongs in
 that consumer as an internal package with its own assembly, a scalar reference, a
-parity test and a fuzz target. Consumers can check hand-encoded `WORD`s with the
-public `asmcheck` package. When unsure, the kernel starts in the consumer and moves
-here once a second consumer needs the same contract.
+parity test and a fuzz target. Consumers can check hand-encoded `WORD`s, the
+goroutine register (`GoroutineRegisterUses`) and the amd64 upper state
+(`ScanX86UpperState`) with the public `asmcheck` package. When unsure, the kernel
+starts in the consumer and moves here once a second consumer needs the same contract.
 
 ## Hand-written assembly: reserved registers
 

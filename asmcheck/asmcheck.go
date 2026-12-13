@@ -1,14 +1,16 @@
-// Package asmcheck validates this repository's hand-written assembly.
+// Package asmcheck validates hand-written Go assembly.
 //
-// Three independent checks live here. Hand-encoded ARM64 and 32-bit ARM WORD
+// Four independent checks live here. Hand-encoded ARM64 and 32-bit ARM WORD
 // directives are decoded and compared against the instruction their comment claims,
 // using the same disassemblers go tool objdump uses. AMD64 kernels are classified by
 // the x86 SIMD feature level their instructions require, so a kernel's body cannot
 // outrun the CPU feature its dispatch guard demands. AMD64 kernels are also checked
 // for legacy SSE instructions, and returns, reached while the YMM/ZMM upper state
-// may be dirty (ScanX86UpperState).
+// may be dirty (ScanX86UpperState). AMD64, ARM64 and 32-bit ARM sources are checked
+// for operands that use the register holding the current goroutine g
+// (GoroutineRegisterUses).
 //
-// All three are pure source analysis, so they run on any architecture with no ARM
+// All four are pure source analysis, so they run on any architecture with no ARM
 // or x86 hardware.
 package asmcheck
 
