@@ -1,19 +1,19 @@
 // Package cint provides SIMD-accelerated fixed-point complex arithmetic on
-// interleaved int32 slices, the integer FFT butterfly kernels of libopus
-// kiss_fft.
+// interleaved int32 slices: truncating Q15 multiplies and wrapping adds, the
+// building blocks of an integer FFT (libopus kiss_fft is one consumer).
 //
 // # Data model
 //
 // Complex data is a []int32 of length 2*N laid out interleaved as
 // [r0,i0,r1,i1,...], one int32 per real or imaginary part. A twiddle factor is a
 // []int16 of length 2*N in Q15, laid out the same interleaved way. This matches
-// the C kiss_fft_cpx arrays libopus operates on.
+// the layout of C complex arrays such as kiss_fft_cpx.
 //
 // # Fixed-point semantics
 //
 // The scalar multiply is S_MUL(x, c) = int32(int64(x) * int64(c) >> 15): a
 // TRUNCATING Q15 multiply (an arithmetic right shift, NO rounding constant),
-// exactly the integer MULT16_32_Q15 of libopus. Every add and subtract wraps in
+// the same operation as libopus's integer MULT16_32_Q15. Every add and subtract wraps in
 // int32 (two's complement, no saturation). The result is always that of the full
 // product, which never overflows 64 bits (|int32 * int16| <= 2^46), so only the
 // final int32 cast wraps: the extreme MinInt32 * MinInt16 = 2^46 shifts to 2^31
@@ -75,7 +75,7 @@ func Sub(dst, a, b []int32) {
 
 // MulByScalar scales the complex data a in place by the Q15 scalar s:
 // a[j] = S_MUL(a[j], s) for every int32 lane, scaling both the real and the
-// imaginary part of each complex sample. It is the integer MULT16_32_Q15 applied
+// imaginary part of each complex sample. It is the truncating Q15 multiply applied
 // flat over the interleaved layout, truncating and wrapping in int32. The length
 // is masked to a whole number of complex pairs, so a trailing lone real lane in
 // an odd-length slice is left unscaled.
@@ -87,7 +87,8 @@ func MulByScalar(a []int32, s int16) {
 	mulByScalarCint(a[:n], s)
 }
 
-// Mul writes the C_MUL complex multiply of a by the twiddle tw:
+// Mul writes the complex product of a and the twiddle tw (C_MUL in kiss_fft
+// notation):
 //
 //	dst[2k]   = S_MUL(ar, br) - S_MUL(ai, bi)   // real
 //	dst[2k+1] = S_MUL(ar, bi) + S_MUL(ai, br)   // imag
@@ -105,8 +106,7 @@ func Mul(dst, a []int32, tw []int16) {
 	mulCint(dst[:n], a[:n], tw[:n])
 }
 
-// MulConj writes the C_MUL complex multiply of a by the conjugated twiddle
-// conj(tw):
+// MulConj writes the complex product of a and the conjugated twiddle conj(tw):
 //
 //	dst[2k]   = S_MUL(ar, br) + S_MUL(ai, bi)   // real
 //	dst[2k+1] = S_MUL(ai, br) - S_MUL(ar, bi)   // imag

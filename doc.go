@@ -12,7 +12,7 @@
 //   - [github.com/tphakala/simd/i8] - int8 SIMD operations (saturating arithmetic, int32-accumulated reductions, quantized DSP)
 //   - [github.com/tphakala/simd/c64] - complex64 SIMD operations (FFT-pipeline helpers)
 //   - [github.com/tphakala/simd/c128] - complex128 SIMD operations (FFT-pipeline helpers)
-//   - [github.com/tphakala/simd/cint] - fixed-point complex SIMD operations (int32 data x int16 Q15 twiddle; integer FFT butterflies)
+//   - [github.com/tphakala/simd/cint] - fixed-point complex SIMD operations (int32 data x int16 Q15 twiddle, truncating Q15 complex arithmetic)
 //   - [github.com/tphakala/simd/crc] - CRC checksums (carry-less-multiply folding)
 //
 // # Architecture Support
@@ -95,7 +95,7 @@
 // Transcendental (f32/f64): Log, Log2, Log10, Pow, PowElem (plus LogInPlace, PowInPlace),
 // SIMD-accelerated on AVX2+FMA and NEON; ExpE1 (f32 only, plus ExpE1InPlace)
 //
-// Audio DSP: Interleave2, Deinterleave2, ConvolveValid, ConvolveValidMulti, ConvolveValidMaxAbs, ConvolveValidMaxAbsMulti, ConvolveDecimate, AccumulateAdd, CumulativeSum, CubicInterpDot, Int32ToFloat32Scale, Int32ToFloat32ScaleAdd (fused dequantize-accumulate dst[i] = a[i] + float32(src[i])*scale, two roundings), PairSumScaleAdd (fused symmetric-tap accumulate dst[i] = acc[i] + c*(a[i]+b[i]), three roundings), Int16ToFloat32Scale, Float32ToInt16Scale, QuantizePow34Bands (f64: MP3-style signed power-law quantizer to int32 with per-band scales, bit-exact on every path)
+// Audio DSP: Interleave2, Deinterleave2, ConvolveValid, ConvolveValidMulti, ConvolveValidMaxAbs, ConvolveValidMaxAbsMulti, ConvolveDecimate, AccumulateAdd, CumulativeSum, CubicInterpDot, Int32ToFloat32Scale, Int32ToFloat32ScaleAdd (fused dequantize-accumulate dst[i] = a[i] + float32(src[i])*scale, two roundings), PairSumScaleAdd (fused symmetric-tap accumulate dst[i] = acc[i] + c*(a[i]+b[i]), three roundings), Int16ToFloat32Scale, Float32ToInt16Scale, QuantizePow34Bands (f64: signed |x|^(3/4) power-law quantizer, as in MP3 and AAC, to int32 with per-band scales, bit-exact on every path)
 //
 // IIR filtering (f32): BiquadCascade (Direct Form I biquad cascade with state in and out; bit-exact with the scalar no-FMA recurrence), BiquadCascadeN (planar multichannel form with shared coefficients and per-channel state; each channel is identical to BiquadCascade, NaN bit patterns aside)
 //
@@ -117,7 +117,7 @@
 //
 // Complex (c64/c128): Add, Sub, Mul, MulConj, DotProduct, DotProductConj, Conj, Abs, AbsSq, Scale
 //
-// Fixed-point complex (cint): Add, Sub, Mul, MulConj, MulByScalar (int32 data x int16 Q15 twiddle, truncating C_MUL; for integer FFT butterflies)
+// Fixed-point complex (cint): Add, Sub, Mul, MulConj, MulByScalar (int32 data x int16 Q15 twiddle, truncating C_MUL; the building blocks of an integer FFT)
 //
 // CRC (crc): Checksum16 (CRC-16, poly 0x8005, MSB-first, no reflection; used by FLAC among others, PCLMULQDQ/PMULL carry-less-multiply fold)
 //

@@ -5,8 +5,8 @@ package i32
 //
 //	MULT32_32_Q31(p, q) = int32(int64(p) * int64(q) >> 31)
 //
-// and a[i]<<shift is a wrapping int32 left shift (SHL32). It is the band-energy
-// reduction of a fixed-point Opus/CELT encoder's compute_band_energies: for each
+// and a[i]<<shift is a wrapping int32 left shift (SHL32). It is a band-energy
+// reduction (a fixed-point codec's compute_band_energies, for example): for each
 // band the caller derives a per-band shift from the band peak, sums the shifted
 // squares with this primitive, then takes a Q-domain sqrt. Only the inner
 // reduction lives here; the shift derivation and the sqrt stay in the caller.

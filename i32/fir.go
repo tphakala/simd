@@ -3,7 +3,8 @@ package i32
 // FIRValidQ15 writes the int32 valid convolution of x with the Q15 taps into
 // dst, computing min(len(dst), len(x)-len(taps)+1) outputs in correlation
 // orientation. It is the integer analog of the f32 ConvolveValidMaxAbs
-// orientation and covers libopus combFilterConst.
+// orientation; a fixed-point comb filter (libopus combFilterConst) is one
+// consumer.
 //
 // For output i it computes:
 //
@@ -16,7 +17,7 @@ package i32
 //
 // Each tap product is Q15-TRUNCATED before it is added: the 64-bit product
 // int64(taps[j])*int64(x[i+j]) is arithmetically shifted right by 15 (toward
-// -inf, no rounding constant), matching go-opus MULT16_32_Q15 bit-for-bit. The
+// -inf, no rounding constant), the same operation as libopus MULT16_32_Q15. The
 // truncation is per product, NOT a single truncation of the final sum, so a
 // fault that quantized only the final accumulator instead would diverge. The running accumulator is
 // two's-complement wrapping int32: intermediate and final sums wrap rather than
@@ -62,12 +63,12 @@ func FIRValidQ15(dst, x []int32, taps []int16) {
 // The load-bearing difference from FIRValidQ15 is the mirror FOLD: the two mirror
 // samples x[c-k] and x[c+k] are summed with a two's-complement WRAPPING int32 add
 // BEFORE the single Q15 truncation, so each pair contributes exactly ONE
-// truncation, not two. This is what makes the result bit-identical to libopus
-// comb_filter_const_c (FIXED_POINT), which pre-adds each mirror pair with ADD32
-// and then does one MULT16_32_Q15. Because trunc((p+q)>>15) != trunc(p>>15) +
-// trunc(q>>15) in general, running FIRValidQ15 over a folded tap set is NOT a
-// bit-exact comb filter, so this variant exists to fold the pairs the way the
-// codec does. Each product's int64(coeff)*int64(sample) is arithmetically shifted
+// truncation, not two: the fixed-point twin of f32.PairSumScaleAdd's
+// pair-then-scale order. A fixed-point comb filter computes exactly this (libopus
+// comb_filter_const_c with FIXED_POINT pre-adds each mirror pair with ADD32 and
+// then does one MULT16_32_Q15). Because trunc((p+q)>>15) != trunc(p>>15) +
+// trunc(q>>15) in general, running FIRValidQ15 over a folded tap set does NOT
+// give the same result, so this variant folds the pairs first. Each product's int64(coeff)*int64(sample) is arithmetically shifted
 // right by 15 (toward -inf, no rounding constant) and the accumulator is wrapping
 // int32; the SIMD and pure-Go paths are bit-identical and there is no relaxed
 // tier. This variant is NON-saturating; a saturating companion

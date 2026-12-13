@@ -334,8 +334,9 @@ func Sqrt(dst, a []float64) {
 	sqrt64(dst[:n], a[:n])
 }
 
-// QuantizePow34Bands applies the MP3 (ISO 11172-3 annex C) power-law quantizer
-// band by band, with one scale per band:
+// QuantizePow34Bands applies a signed |x|^(3/4) power-law quantizer band by
+// band, with one scale per band (the quantizer of MP3, ISO 11172-3 annex C, and
+// of AAC):
 //
 //	t := math.Abs(src[i]) * scale
 //	n := math.Sqrt(t*math.Sqrt(t)) + rounding // |x*scale|^(3/4) + rounding
@@ -345,8 +346,8 @@ func Sqrt(dst, a []float64) {
 //	dst[i] = m
 //
 // Band b covers widths[b] lines after the previous bands and uses scales[b]; a
-// single-scale caller passes []int{len(src)} and []float64{s}. The motivating
-// call is the MP3 encoder's, rounding = 0.4054 and limit = 8206.
+// single-scale caller passes []int{len(src)} and []float64{s}. An MP3 encoder,
+// for example, calls it with rounding = 0.4054 and limit = 8206.
 //
 // Every operation is a separate IEEE-754 float64 rounding and is never fused,
 // so the result is bit-identical on SSE2, NEON and the portable path; there is

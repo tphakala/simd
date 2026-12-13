@@ -163,8 +163,8 @@ FFT butterfly building blocks (`ButterflyComplex`, `ButterflyComplexStage`,
 `ButterflyComplexStage4`, `RealFFTUnpack`, `RealFFTPower`) that a
 double-precision FFT/STFT path needs, plus `FFTPlan`, an in-place power-of-two
 complex FFT built on them, and `DFTPlan`, an in-place complex DFT of any length
-built on that. `QuantizePow34Bands` is the bit-exact MP3 power-law quantizer
-with per-band scales. The broader
+built on that. `QuantizePow34Bands` is a bit-exact |x|^(3/4) power-law
+quantizer (the MP3 and AAC one) with per-band scales. The broader
 audio/ML helpers (PCM conversions, the general split-format complex ops such as
 `MulComplex` / `AbsSqComplex`, indexed/strided dot products) live in `f32`
 instead, so the two float surfaces remain intentionally asymmetric.
@@ -731,7 +731,7 @@ c64.Abs(magnitude, signalFFT)              // Extract magnitude
 
 ### `cint` - fixed-point complex Operations
 
-SIMD-accelerated fixed-point (integer) complex arithmetic for integer FFT butterflies, the integer analog of `c64`/`c128`. Complex data is int32 real/imaginary interleaved (`[r0, i0, r1, i1, ...]`); twiddle factors are int16 Q15, laid out the same interleaved way. This is what a fixed-point codec (a bit-exact integer Opus port, kissfft-style FFTs) needs, since float complex arithmetic would not reproduce the twiddle multiply's defined Q15 rounding bit-for-bit. On amd64 the SIMD floor is AVX2 (`VPMULDQ`).
+SIMD-accelerated fixed-point (integer) complex arithmetic (truncating Q15 multiplies, wrapping adds), the integer analog of `c64`/`c128`. Complex data is int32 real/imaginary interleaved (`[r0, i0, r1, i1, ...]`); twiddle factors are int16 Q15, laid out the same interleaved way. This is what a fixed-point codec (a bit-exact integer Opus port, kissfft-style FFTs) needs, since float complex arithmetic would not reproduce the twiddle multiply's defined Q15 rounding bit-for-bit. On amd64 the SIMD floor is AVX2 (`VPMULDQ`).
 
 | Category       | Function              | Description                                                            | SIMD Width            |
 | -------------- | --------------------- | --------------------------------------------------------------------- | --------------------- |
@@ -753,7 +753,7 @@ cint.MulByScalar(data, 16384)  // in-place Q15 scale, 16384 = 0.5 in Q15
 cint.Add(dst, dst, data)       // wrapping complex add: dst = dst + data
 ```
 
-`S_MUL(x, c) = int32(int64(x)*int64(c) >> 15)` is a single truncating Q15 shift per product (no rounding constant, matching go-opus `MULT16_32_Q15`); adds and subtracts wrap in int32. The AVX2 `Mul` keeps the data interleaved and reuses the `ScaleQ15` `VPMULDQ` recombine (four even-lane half-products, `VPBLENDD` to re-interleave), while NEON deinterleaves with `LD2` and re-interleaves with `ST2`. Every op clamps to the minimum length and masks to whole complex pairs, `dst` may alias `a` in place, and all are zero-allocation and bit-exact across the amd64 AVX2, arm64 NEON and pure-Go backends.
+`S_MUL(x, c) = int32(int64(x)*int64(c) >> 15)` is a single truncating Q15 shift per product (no rounding constant, the same operation as libopus `MULT16_32_Q15`); adds and subtracts wrap in int32. The AVX2 `Mul` keeps the data interleaved and reuses the `ScaleQ15` `VPMULDQ` recombine (four even-lane half-products, `VPBLENDD` to re-interleave), while NEON deinterleaves with `LD2` and re-interleaves with `ST2`. Every op clamps to the minimum length and masks to whole complex pairs, `dst` may alias `a` in place, and all are zero-allocation and bit-exact across the amd64 AVX2, arm64 NEON and pure-Go backends.
 
 ### `i32` - int32 Operations
 
@@ -769,9 +769,9 @@ SIMD-accelerated integer-domain operations for integer-DSP hot loops, where the 
 | **Sign**       | `NegWhereNeg(dst, mag, sign)` | Branchless conditional negate: `dst[i] = -mag[i]` where `sign[i]`'s float32 sign bit is set, else `mag[i]` | 8x (AVX2) / 4x (NEON) |
 | **Reduction**  | `MinMax(res) (min, max)`   | Signed int32 per-slice minimum and maximum in one pass | 8x (AVX2) / 4x (NEON) |
 |                | `Sum(a) int32`             | Wrapping int32 total of a slice                        | 8x (AVX2) / 4x (NEON) |
-|                | `MaxAbs(a) int32`          | Peak magnitude as `max(maxVal, -minVal)`, the libopus `celtMaxabs32` form (not per-lane abs) | 8x (AVX2) / 4x (NEON) |
+|                | `MaxAbs(a) int32`          | Peak magnitude as `max(maxVal, -minVal)` with a wrapping negate (not per-lane abs; libopus `celtMaxabs32` uses this form) | 8x (AVX2) / 4x (NEON) |
 |                | `DotProduct(a, b) int64`   | Dot product of int32 slices, wrapping int64            | 8x (AVX2) / 8x (NEON) |
-|                | `SumSqShiftedQ31(a, shift) int32` | Wrapping int32 sum of `MULT32_32_Q31(a[i]<<shift, a[i]<<shift)`, the libopus `compute_band_energies` band-energy reduction | 8x (AVX2) / 4x (NEON) |
+|                | `SumSqShiftedQ31(a, shift) int32` | Wrapping int32 sum of `MULT32_32_Q31(a[i]<<shift, a[i]<<shift)`, a band-energy reduction (as in libopus `compute_band_energies`) | 8x (AVX2) / 4x (NEON) |
 | **Fixed-point** | `ScaleQ31(dst, a, k)`      | Truncating Q31 scale-by-scalar, `dst[i] = int32(int64(a[i])*int64(k) >> 31)` (`MULT32_32_Q31`) | 8x (AVX2) / 8x (NEON) |
 |                 | `ScaleQ15(dst, a, k)`      | Truncating Q15 scale-by-scalar, `dst[i] = int32(int64(k)*int64(a[i]) >> 15)` (`MULT16_32_Q15`) | 8x (AVX2) / 8x (NEON) |
 |                 | `GainQ31(dst, a, g, preShift, postShift)` | Fused Q31 gain: input pre-shift, `MULT32_32_Q31` core, rounding requant, `dst[i] = PSHR32(MULT32_32_Q31(SHL32(a[i], preShift), g), postShift)` | 8x (AVX2) / 8x (NEON) |
@@ -798,7 +798,7 @@ i32.Abs(dst, left)        // element-wise |left|, wrapping at MinInt32
 
 mn, mx := i32.MinMax(left) // smallest and largest value in one signed pass
 total := i32.Sum(left)     // wrapping int32 total
-peak := i32.MaxAbs(left)   // celtMaxabs32 peak magnitude = max(max, -min)
+peak := i32.MaxAbs(left)   // peak magnitude = max(max, -min)
 
 i32.ScaleQ15(dst, left, 16384) // truncating Q15 scale, 16384 = 0.5 in Q15
 i32.Butterfly(left, right)     // in-place Haar step: left,right = left+right, left-right

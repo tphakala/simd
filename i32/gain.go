@@ -14,7 +14,8 @@ package i32
 //
 //	dst[i] = PSHR32(MULT32_32_Q31(SHL32(a[i], preShift), g), postShift)
 //
-// It is the integer denormalise-bands requant: the ScaleQ31 core
+// It is a pre-shifted, rounded Q31 gain (the band denormalisation of a
+// fixed-point codec, for example): the ScaleQ31 core
 // MULT32_32_Q31(x, g) = int32(int64(x) * int64(g) >> 31) applied to a
 // pre-shifted sample and then rounded back down. The three stages each wrap in
 // int32, so the result is bit-identical to the ScaleQ31 + shift composition and
