@@ -465,51 +465,6 @@ func TestAllocFree(t *testing.T) {
 		var a, b, dst [1024]int32
 		Sub(dst[:], a[:], b[:])
 	})
-	check("Butterfly4x1", func() {
-		var x [8 * 4]int32
-		Butterfly4x1(x[:])
-	})
-	check("Butterfly2x4", func() {
-		var x [16 * 4]int32
-		Butterfly2x4(x[:])
-	})
-	check("Butterfly3", func() {
-		var x [6 * 8 * 4]int32
-		var tw [4 * 8]int16
-		Butterfly3(x[:], tw[:])
-	})
-	check("Butterfly4", func() {
-		var x [8 * 8 * 4]int32
-		var tw [6 * 8]int16
-		Butterfly4(x[:], tw[:])
-	})
-	check("Butterfly5", func() {
-		var x [10 * 8 * 4]int32
-		var tw [8 * 8]int16
-		Butterfly5(x[:], tw[:])
-	})
-	check("MDCTPreRotate", func() {
-		var a, dst [2 * 8]int32
-		var tw [2 * 8]int16
-		var perm [8]int16
-		MDCTPreRotate(dst[:], a[:], tw[:], perm[:], 17476)
-	})
-	check("MDCTPostRotate", func() {
-		var a, dst [2 * 8]int32
-		var tw [2 * 8]int16
-		MDCTPostRotate(dst[:], a[:], tw[:], 1, 3)
-	})
-	check("IMDCTPreRotate", func() {
-		var a, dst [2 * 8]int32
-		var tw [2 * 8]int16
-		var perm [8]int16
-		IMDCTPreRotate(dst[:], a[:], tw[:], perm[:], 1, 3)
-	})
-	check("IMDCTPostRotate", func() {
-		var a, dst [2 * 8]int32
-		var tw [2 * 8]int16
-		IMDCTPostRotate(dst[:], a[:], tw[:], 3)
-	})
 }
 
 // --- Differential fuzzing over data + twiddle bytes ---

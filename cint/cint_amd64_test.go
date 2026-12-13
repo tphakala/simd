@@ -205,43 +205,10 @@ func TestDispatchReachesSIMD_AVX2(t *testing.T) {
 	for name, th := range map[string]int{
 		"minAVX2Add": minAVX2Add, "minAVX2Sub": minAVX2Sub,
 		"minAVX2MulByScalar": minAVX2MulByScalar, "minAVX2Mul": minAVX2Mul,
-		"minAVX2MulConj": minAVX2MulConj, "minAVX2Rotate": lanesPerComplex * minAVX2Rotate,
+		"minAVX2MulConj": minAVX2MulConj,
 	} {
 		if th > 16 {
 			t.Fatalf("%s = %d exceeds two vector blocks: the op would not vectorize at the lengths it was written for", name, th)
 		}
 	}
-}
-
-// TestButterflyAVX2_Parity covers both loops of butterfly4x1AVX2, which takes two blocks
-// per pass, and one to three passes of the others per run.
-func TestButterflyAVX2_Parity(t *testing.T) {
-	if !cpu.X86.AVX2 {
-		t.Skip("AVX2 not available")
-	}
-	checkKernels(t, []stageKernel{
-		{"butterfly4x1AVX2", stage4x1, noTwiddles(butterfly4x1AVX2)},
-		{"butterfly2x4AVX2", stage2x4, noTwiddles(butterfly2x4AVX2)},
-		{"butterfly3AVX2", stage3, butterfly3AVX2},
-		{"butterfly4AVX2", stage4, butterfly4AVX2},
-		{"butterfly5AVX2", stage5, butterfly5AVX2},
-	}, 4, 8, 12)
-}
-
-// TestRotationsAVX2_Parity covers none to three passes of the two pre-rotations, the
-// columns they leave to Go, and the post-rotation with and without its middle group.
-func TestRotationsAVX2_Parity(t *testing.T) {
-	if !cpu.X86.AVX2 {
-		t.Skip("AVX2 not available")
-	}
-	k := &rotationKernels{
-		name: "AVX2", group: 4, pre: mdctPreRotateAVX2,
-		invPre: func(dst, a []int32, tw, perm []int16, _, shift int) int {
-			return imdctPreRotateAVX2(dst, a, tw, perm, shift)
-		},
-		post: func(dst, a []int32, tw []int16, _, shift int, inverse bool) {
-			postRotateAVX2(dst, a, tw, shift, inverse)
-		},
-	}
-	k.check(t, []int{4, 5, 6, 7, 8, 12, 13, 16, 20}, []int{1})
 }

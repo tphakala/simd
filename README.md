@@ -740,15 +740,6 @@ SIMD-accelerated fixed-point (integer) complex arithmetic for integer FFT butter
 |                | `MulByScalar(a, s)`   | In-place scale every lane by an int16 Q15 scalar (`C_MULBYSCALAR`)     | 4x (AVX2) / 4x (NEON) |
 |                | `Add(dst, a, b)`      | Wrapping complex add (`C_ADD`)                                        | 4x (AVX2) / 4x (NEON) |
 |                | `Sub(dst, a, b)`      | Wrapping complex subtract (`C_SUB`)                                   | 4x (AVX2) / 4x (NEON) |
-| **FFT stages** | `Butterfly4x1(x)`     | First radix-4 stage, runs of 1, no twiddles                           | 4x (AVX2) / 4x (NEON) |
-|                | `Butterfly2x4(x)`     | Radix-2 stage, runs of 4, fixed eighth roots of unity                 | 4x (AVX2) / 4x (NEON) |
-|                | `Butterfly3(x, tw)`   | One whole radix-3 stage in place                                      | 4x (AVX2) / 4x (NEON) |
-|                | `Butterfly4(x, tw)`   | One whole radix-4 stage in place                                      | 4x (AVX2) / 4x (NEON) |
-|                | `Butterfly5(x, tw)`   | One whole radix-5 stage in place                                      | 4x (AVX2) / 4x (NEON) |
-| **MDCT rotations** | `MDCTPreRotate(dst, a, tw, perm, scale)` | Twiddle, scale and scatter before the FFT of a forward MDCT, returns the peak | 4x (AVX2) / 4x (NEON) |
-|                | `MDCTPostRotate(dst, a, tw, stride, shift)` | Twiddle, rounding shift and mirrored strided store after it | 4x (AVX2) / 4x (NEON) |
-|                | `IMDCTPreRotate(dst, a, tw, perm, stride, shift)` | Mirrored strided load, shift, twiddle and scatter before the FFT of an inverse MDCT | 4x (AVX2) / 4x (NEON) |
-|                | `IMDCTPostRotate(dst, a, tw, shift)` | Twiddle, rounding shift and mirrored store after it           | 4x (AVX2) / 4x (NEON) |
 
 ```go
 import "github.com/tphakala/simd/cint"
@@ -762,7 +753,7 @@ cint.MulByScalar(data, 16384)  // in-place Q15 scale, 16384 = 0.5 in Q15
 cint.Add(dst, dst, data)       // wrapping complex add: dst = dst + data
 ```
 
-`S_MUL(x, c) = int32(int64(x)*int64(c) >> 15)` is a single truncating Q15 shift per product (no rounding constant, matching go-opus `MULT16_32_Q15`); adds and subtracts wrap in int32. The AVX2 `Mul` keeps the data interleaved and reuses the `ScaleQ15` `VPMULDQ` recombine (four even-lane half-products, `VPBLENDD` to re-interleave), while NEON deinterleaves with `LD2` and re-interleaves with `ST2`. The FFT stages are the forward `kf_bfly2` to `kf_bfly5` of the fixed-point libopus and run on whole blocks. The MDCT rotations are the loops around that FFT in `clt_mdct_forward` and `clt_mdct_backward`: the twiddle table fixes their size, a slice that is too short panics, and `dst` must not overlap `a`. Every other op clamps to the minimum length and masks to whole complex pairs, and `dst` may alias `a` in place. All are zero-allocation and bit-exact across the amd64 AVX2, arm64 NEON and pure-Go backends.
+`S_MUL(x, c) = int32(int64(x)*int64(c) >> 15)` is a single truncating Q15 shift per product (no rounding constant, matching go-opus `MULT16_32_Q15`); adds and subtracts wrap in int32. The AVX2 `Mul` keeps the data interleaved and reuses the `ScaleQ15` `VPMULDQ` recombine (four even-lane half-products, `VPBLENDD` to re-interleave), while NEON deinterleaves with `LD2` and re-interleaves with `ST2`. Every op clamps to the minimum length and masks to whole complex pairs, `dst` may alias `a` in place, and all are zero-allocation and bit-exact across the amd64 AVX2, arm64 NEON and pure-Go backends.
 
 ### `i32` - int32 Operations
 
@@ -1297,10 +1288,9 @@ NEON path, and `cpu.Info()` annotates this as `ARM64 NEON+FP16 (SVE detected, un
 
 32-bit ARM has ARMv6 kernels for `i16.DotProduct`, `i16.DotProductShifted`,
 `i16.XCorr`, `i16.MaxAbs`, `i32.DotProduct`, `i32.ScaleQ31`, `i32.GainQ31`,
-`i32.ShiftRight`, `i32.ShiftRightRound`, `i32.MaxAbs`, `cint.Mul`, the `cint` FFT stages
-and the `cint` MDCT rotations (any stride) on Linux and Android with `GOARM=6` or later,
-and runs pure Go for everything else. On a Raspberry Pi Zero W (ARM1176) they are 1.8x to
-4.9x faster than the pure-Go path at 240 elements and up.
+`i32.ShiftRight`, `i32.ShiftRightRound`, `i32.MaxAbs` and `cint.Mul` on Linux and
+Android with `GOARM=6` or later, and runs pure Go for everything else. On a Raspberry Pi Zero W
+(ARM1176) they are 1.8x to 4.9x faster than the pure-Go path at 240 elements and up.
 
 The f16 per-architecture summary:
 

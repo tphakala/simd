@@ -95,7 +95,7 @@ no SMLAD, and unaligned word loads are checked on Linux only. An operation with 
 ARMv6 kernel has its fallback for the remaining targets in `<pkg>_noasm.go`; every
 other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too. SMULL, SMMUL
 and SMMLA have mnemonics: `MULL Rm, Rn, (RdHi, RdLo)`, `MMUL Rm, Rn, Rd` and
-`MMULA Rm, Rn, Ra, Rd`. SMLAD, SMULTT, SMULBT, SSUB16 and SEL have none, so each is a `WORD` with
+`MMULA Rm, Rn, Ra, Rd`. SMLAD, SMULTT, SSUB16 and SEL have none, so each is a `WORD` with
 its GNU-order name in the comment, which the suite checks against
 `golang.org/x/arch/arm/armasm` (it prints `R12` as `IP`).
 
@@ -172,8 +172,7 @@ VEX form is `VMOVQ`; `VMOVD` moves 32 bits.
 
 - Zero allocations: every operation writes into caller-provided slices.
 - Public `XxxScale`/`Xxx` functions validate inputs and clamp `n := min(len(dst), ...)`;
-  the `Unsafe` variants skip bounds reconciliation. The MDCT rotations in `cint` panic
-  on a short slice instead, because the table `tw` fixes their size.
+  the `Unsafe` variants skip bounds reconciliation.
 - `golangci-lint run ./...` runs with `new: false` (lints the whole tree), so
   dupl/goconst/mnd/modernize all apply to new code.
 - Issues are tracked on GitHub (this repo), not elsewhere.
