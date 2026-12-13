@@ -230,8 +230,8 @@ jobs:
     #
     # go vet is not enough: on its own it runs only asm -gensymabis and asmdecl,
     # which accept an unknown instruction, and it assembles a package fully only
-    # when another vetted package depends on it. go build and go test -c always
-    # run the assembler.
+    # when another vetted package depends on it. go test -c always runs the
+    # assembler.
     #
     # GOTOOLCHAIN=local keeps the go command from switching to a newer
     # toolchain, and the step checks that the toolchain matches the go line, so
@@ -276,14 +276,11 @@ jobs:
           set -euo pipefail
           go version
           want=$(go list -m -f '{{.GoVersion}}' | cut -d. -f1,2)
-          case "$(go env GOVERSION)." in
-            "go$want."*) ;;
-            *)
-              echo "::error::go.mod asks for Go $want, but this job runs $(go env GOVERSION); set GO_MIN_VERSION to $want"
-              exit 1
-              ;;
-          esac
-          go build ./...
+          if [ "$(go env GOVERSION | cut -d. -f1,2)" != "go$want" ]; then
+            echo "::error::go.mod asks for Go $want, but this job runs $(go env GOVERSION); set GO_MIN_VERSION to $want"
+            exit 1
+          fi
+          # Also compiles the packages that have no tests.
           go test -c -o "$RUNNER_TEMP/tests/" ./...
 
   cross-isa:
