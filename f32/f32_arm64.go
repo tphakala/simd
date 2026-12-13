@@ -1096,7 +1096,8 @@ func biquadCascade32(dst, src, coeffs, state []float32) {
 // first pass reads src, later ones run in place over dst. lanes is 8 (the
 // 8-section kernel, and the 4-section one for blocks of up to 4), 4 (only the
 // 4-section kernel), or 0 (no kernel: the whole cascade runs in Go). A block
-// takes a kernel only when biquadKernelOK holds for it, otherwise the Go path.
+// takes a kernel only when hasNEON and biquadKernelOK hold for it, otherwise
+// the Go path.
 // len(dst) == len(src) >= 1 is the caller's contract.
 func biquadCascadeBlocks(dst, src, coeffs, state []float32, lanes, minWork int) {
 	if lanes <= 0 {
@@ -1114,12 +1115,12 @@ func biquadCascadeBlocks(dst, src, coeffs, state []float32, lanes, minWork int) 
 		co := coeffs[biquadCoeffs*s : biquadCoeffs*(s+b)]
 		st := state[biquadStateLen*s : biquadStateLen*(s+b)]
 		switch {
-		case b > biquadNarrowLanes && biquadKernelOK(n, b, minWork):
+		case b > biquadNarrowLanes && hasNEON && biquadKernelOK(n, b, minWork):
 			var l biquadLanes
 			l.pack(co, st, neonSelector(b))
 			biquadCascade8NEON(dst, in, &l.co[0], &l.st[0], &l.sel[0], b)
 			l.unpack(st)
-		case b <= biquadNarrowLanes && biquadKernelOK(n, b, minWork):
+		case b <= biquadNarrowLanes && hasNEON && biquadKernelOK(n, b, minWork):
 			var l biquadLanes
 			l.pack(co, st, neonSelector(b))
 			biquadCascade4NEON(dst, in, &l.co[0], &l.st[0], &l.sel[0], b)
@@ -1162,14 +1163,13 @@ func biquadPairSel(sections int) (sel0, sel1 uint32) {
 // samples of each; the remainder of the longer channel, or both whole channels
 // when there is no kernel run, then go through biquadCascadeChannel from the
 // written-back state, which gives the bits of one uninterrupted call (NaN bit
-// patterns aside). Like biquadCascadeBlocks it does not consult hasNEON: the
-// caller's lanes carries that.
+// patterns aside).
 func biquadCascadePair(dst, src [][]float32, coeffs []float32, state [][]float32, c, lanes, minWork, pairMinWork int) {
 	d0, d1, s0, s1 := dst[c], dst[c+1], src[c], src[c+1]
 	n0, n1 := min(len(d0), len(s0)), min(len(d1), len(s1))
 	m := min(n0, n1)
 	sections := len(coeffs) / biquadCoeffs
-	if sections <= biquadPairSections && biquadKernelOK(m, sections, pairMinWork) {
+	if sections <= biquadPairSections && hasNEON && biquadKernelOK(m, sections, pairMinWork) {
 		var l biquadLanes
 		sel0, sel1 := biquadPairSel(sections)
 		l.packPair(coeffs, state[c], state[c+1], sel0, sel1)

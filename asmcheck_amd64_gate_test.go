@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -389,8 +390,18 @@ func parseArchPackage(t *testing.T, dir, suffix string) *pkgFuncs {
 	if len(paths) == 0 {
 		t.Fatalf("no *%s in %s, so no dispatch could be checked", suffix, dir)
 	}
+	return parseFiles(t, paths)
+}
+
+// parseFiles parses the given files of one package into a pkgFuncs. A package
+// may declare init more than once; each one after the first is kept under the
+// key "(init <n>)", so no body is dropped. The key does not start with "init",
+// which isInitTier would take for an init tier.
+func parseFiles(t *testing.T, paths []string) *pkgFuncs {
+	t.Helper()
 	pf := &pkgFuncs{funcs: map[string]*ast.FuncDecl{}, varInits: map[string]ast.Expr{}}
 	fset := token.NewFileSet()
+	inits := 0
 	for _, p := range paths {
 		f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 		if perr != nil {
@@ -399,9 +410,17 @@ func parseArchPackage(t *testing.T, dir, suffix string) *pkgFuncs {
 		for _, d := range f.Decls {
 			switch decl := d.(type) {
 			case *ast.FuncDecl:
-				if decl.Recv == nil {
-					pf.funcs[decl.Name.Name] = decl
+				if decl.Recv != nil {
+					continue
 				}
+				key := decl.Name.Name
+				if key == "init" {
+					if inits > 0 {
+						key = "(init " + strconv.Itoa(inits+1) + ")"
+					}
+					inits++
+				}
+				pf.funcs[key] = decl
 			case *ast.GenDecl:
 				collectVarInits(decl, pf.varInits)
 			}
@@ -454,11 +473,13 @@ func referencePaths(fn *ast.FuncDecl, name string) [][]ast.Node {
 // dominatedByGate reports whether the reference at the end of path is reached
 // only when a condition in idents held.
 //
-// Two shapes count, and they are the two this repo uses. First, the reference
-// sits inside the taken branch of an `if` (or a `case`) whose condition requires
-// the feature positively. Second, an earlier statement in an enclosing block is
-// an early-out guard, `if !hasAVX2 { return }`, which is a negated gate whose
-// body leaves the function.
+// Three shapes count. First, the reference sits inside the taken branch of an
+// `if` (or a `case`) whose condition requires the feature positively. Second,
+// an earlier statement in an enclosing block is an early-out guard,
+// `if !hasAVX2 { return }`, which is a negated gate whose body leaves the
+// function. Third, the reference sits in the right operand of an && whose left
+// operand is true only when the feature is present, or of an || whose left
+// operand is false only when it is present.
 func dominatedByGate(path []ast.Node, pf *pkgFuncs, idents map[string]bool) bool {
 	for i, n := range path {
 		switch node := n.(type) {
@@ -475,13 +496,26 @@ func dominatedByGate(path []ast.Node, pf *pkgFuncs, idents map[string]bool) bool
 			// none held. A tagged switch compares its case values with the tag
 			// instead of evaluating them, and a fallthrough from the clause
 			// before enters this one without testing its list, so neither
-			// counts.
-			if len(node.List) > 0 && i >= 2 && tagless(path[i-2]) &&
+			// counts. Only the body is guarded: a reference in the list itself
+			// runs while the list is being tested.
+			inBody := i+1 < len(path) && path[i+1].Pos() > node.Colon
+			if len(node.List) > 0 && inBody && i >= 2 && tagless(path[i-2]) &&
 				!fallsIntoClause(path[i-1], node) && allPositiveGates(node.List, pf, idents) {
 				return true
 			}
 		case *ast.BlockStmt:
 			if i+1 < len(path) && earlyOutGuardBefore(node, path[i+1], pf, idents) {
+				return true
+			}
+		case *ast.BinaryExpr:
+			// Go evaluates the right operand of && only when the left one was
+			// true, and of || only when it was false, whatever encloses the
+			// expression, so this holds under a negation too. `A && B && k()`
+			// parses as `(A && B) && k()`, so the gate may sit anywhere in the
+			// left chain. A reference in the left operand runs before the gate.
+			if i+1 < len(path) && path[i+1] == ast.Node(node.Y) &&
+				(node.Op == token.LAND && positiveGate(node.X, pf, idents) ||
+					node.Op == token.LOR && negativeGate(node.X, pf, idents)) {
 				return true
 			}
 		}

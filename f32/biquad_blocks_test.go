@@ -43,10 +43,8 @@ func TestBiquadCascadeNGo(t *testing.T) {
 // off at every lane count the host can execute, so every pair of channels of a
 // 1- or 2-section cascade that has a sample reaches the pair kernel at its
 // shortest legal length. Lanes 4 and 8 differ only in the kernels the leftover
-// channels and longer cascades use. biquadCascadeNBlocks takes the lane count as
-// an argument, so on arm64 this stays covered when SIMD_DISABLE sends the public
-// path to Go; on amd64 biquadRunnableLanes reads the cpu flags and the test
-// skips when SIMD_DISABLE clears AVX.
+// channels and longer cascades use. biquadRunnableLanes reads the cpu flags, so
+// the test skips when SIMD_DISABLE clears AVX on amd64 or NEON on arm64.
 func TestBiquadCascadeNPairDirect(t *testing.T) {
 	lanesList := biquadRunnableLanes()
 	if len(lanesList) == 0 {

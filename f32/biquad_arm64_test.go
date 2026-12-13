@@ -10,11 +10,15 @@ import (
 )
 
 // TestBiquadCascadeNEONDirect runs the suite against the NEON kernels through
-// biquadCascadeBlocks, which does not consult hasNEON, so it stays covered when
-// SIMD_DISABLE sends the public path to Go. Lanes 8 uses the 4-section kernel for
-// blocks of up to 4 sections and the 8-section kernel above that; lanes 4 runs
-// every cascade in passes of 4 sections on the 4-section kernel.
+// biquadCascadeBlocks. Lanes 8 uses the 4-section kernel for blocks of up to 4
+// sections and the 8-section kernel above that; lanes 4 runs every cascade in
+// passes of 4 sections on the 4-section kernel. It skips when hasNEON is false,
+// which is also the case when SIMD_DISABLE clears the flag, since
+// biquadCascadeBlocks then runs every block in Go.
 func TestBiquadCascadeNEONDirect(t *testing.T) {
+	if !hasNEON {
+		t.Skip("NEON not available")
+	}
 	for _, lanes := range []int{biquadMaxLanes, biquadNarrowLanes} {
 		t.Run(fmt.Sprintf("lanes=%d", lanes), func(t *testing.T) {
 			runBiquadSuite(t, biquadBlocksFunc(lanes))
@@ -22,9 +26,13 @@ func TestBiquadCascadeNEONDirect(t *testing.T) {
 	}
 }
 
-// biquadRunnableLanes lists the lane counts the host can execute. biquadCascadeBlocks
-// does not consult hasNEON, so both are always runnable on arm64.
+// biquadRunnableLanes lists the lane counts the host can execute: both need NEON.
+// It reads hasNEON, so when SIMD_DISABLE clears the flag the direct tests built
+// on it skip and cover nothing on that run.
 func biquadRunnableLanes() []int {
+	if !hasNEON {
+		return nil
+	}
 	return []int{biquadMaxLanes, biquadNarrowLanes}
 }
 
