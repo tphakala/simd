@@ -14,14 +14,7 @@ import (
 // hardware/CI. The AVX-without-FMA path shares the SSE2 dot, matching its
 // convolveDecimateImpl, so it is held to the same bit-exact oracle.
 func TestConvolveDecimate_Backends(t *testing.T) {
-	savedConv := convolveDecimateImpl
-	savedDot := dotProductImpl
-	savedMin := minSIMDElements
-	t.Cleanup(func() {
-		convolveDecimateImpl = savedConv
-		dotProductImpl = savedDot
-		minSIMDElements = savedMin
-	})
+	t.Cleanup(bindHostTier)
 
 	backends := []struct {
 		name string

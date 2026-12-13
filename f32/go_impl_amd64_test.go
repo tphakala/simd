@@ -20,13 +20,12 @@ var tierInits = []struct {
 	name      string
 	init      func()
 	supported func() bool
-	// minSIMD is the value the tier must leave in minSIMDElements, or 0 when the
-	// tier does not set it.
+	// minSIMD is the value the tier must leave in minSIMDElements.
 	minSIMD int
 }{
-	{"Go", initGo, func() bool { return true }, 0},
-	{"SSE", initSSE, func() bool { return cpu.X86.SSE2 }, 0},
-	{"AVX", initAVX, func() bool { return cpu.X86.AVX && cpu.X86.FMA }, 0},
+	{"Go", initGo, func() bool { return true }, minAVXElements},
+	{"SSE", initSSE, func() bool { return cpu.X86.SSE2 }, minAVXElements},
+	{"AVX", initAVX, func() bool { return cpu.X86.AVX && cpu.X86.FMA }, minAVXElements},
 	{"AVX512", initAVX512, func() bool { return cpu.X86.AVX512F && cpu.X86.AVX512VL }, minAVX512Elements},
 }
 
@@ -41,25 +40,17 @@ func TestInitTiers(t *testing.T) {
 	// several AVX-512 blocks.
 	lengths := []int{4, 8, 16, 17, 33, 64}
 
-	// init* reassigns convolveValidMaxAbsImpl too; restore it so the fused kernel
-	// stays consistent with dotProductImpl for the exact-equality convolution tests.
-	savedDotProduct := dotProductImpl
-	savedConvolveValidMaxAbs := convolveValidMaxAbsImpl
-	savedMinSIMD := minSIMDElements
-	t.Cleanup(func() {
-		dotProductImpl = savedDotProduct
-		convolveValidMaxAbsImpl = savedConvolveValidMaxAbs
-		minSIMDElements = savedMinSIMD
-	})
+	t.Cleanup(bindHostTier)
 
 	for _, tier := range tierInits {
 		t.Run(tier.name, func(t *testing.T) {
 			if !tier.supported() {
 				t.Skipf("%s not supported on this CPU", tier.name)
 			}
+			minSIMDElements = -1 // no tier uses it: the check sees only this tier
 			tier.init()
 
-			if tier.minSIMD != 0 && minSIMDElements != tier.minSIMD {
+			if minSIMDElements != tier.minSIMD {
 				t.Errorf("init%s left minSIMDElements = %d, want %d",
 					tier.name, minSIMDElements, tier.minSIMD)
 			}

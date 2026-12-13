@@ -75,6 +75,16 @@ var (
 )
 
 func init() {
+	bindHostTier()
+}
+
+// bindHostTier assigns the dispatch tier the host's CPU features select. init
+// calls it, and a test that calls a tier function directly registers
+// t.Cleanup(bindHostTier) to put the host's tier back (aliastest.ForTiers
+// registers its own rebind). It reads cpu.X86 when called, so a test that also
+// changes a cpu flag must register t.Cleanup(bindHostTier) before the cleanup
+// that restores the flag: cleanups run last in, first out.
+func bindHostTier() {
 	// Select optimal implementation based on CPU features.
 	// Priority: AVX-512 > AVX+FMA > AVX (no FMA) > SSE2 > Go
 	switch {
@@ -195,6 +205,7 @@ func initAVXNoFMA() {
 
 func initSSE2() {
 	butterflyStageTier = stageTierSSE2
+	minSIMDElements = minAVXElements
 	dotProductImpl = dotProductSSE2
 	addImpl = addSSE2
 	subImpl = subSSE2
@@ -225,6 +236,7 @@ func initSSE2() {
 
 func initGo() {
 	butterflyStageTier = stageTierGo
+	minSIMDElements = minAVXElements
 	dotProductImpl = dotProductGo
 	addImpl = addGo
 	subImpl = subGo

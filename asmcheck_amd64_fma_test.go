@@ -49,11 +49,11 @@ var initTierFMA = map[string]bool{
 	"initGo":       false,
 }
 
-// noFMATierPackages are the packages that keep an explicit AVX-without-FMA tier.
-// f32 and c64 do not: their init() falls from AVX+FMA straight to SSE, so an
-// AVX1-only part gets SSE kernels rather than a separate AVX tier. The list is
-// asserted rather than derived so that renaming initAVXNoFMA, or adding one to a
-// third package, has to be a deliberate edit here.
+// noFMATierPackages are the packages that keep an explicit AVX-without-FMA
+// tier. f32 and c64 do not: their tier switch falls from AVX+FMA straight to
+// SSE, so an AVX1-only part gets SSE kernels rather than a separate AVX tier.
+// The list is asserted rather than derived so that renaming initAVXNoFMA, or
+// adding one to a third package, has to be a deliberate edit here.
 var noFMATierPackages = []string{"c128", "f64"}
 
 // TestAmd64InitTierFMA asserts that no kernel needing FMA3 is assigned by a tier
@@ -67,10 +67,6 @@ func TestAmd64InitTierFMA(t *testing.T) {
 
 		for _, name := range sortedFuncNames(pf.funcs) {
 			if !isInitTier(name) {
-				continue
-			}
-			// "init" itself is the entry point that picks a tier, not a tier.
-			if name == "init" {
 				continue
 			}
 			guaranteed, known := initTierFMA[name]
@@ -143,7 +139,8 @@ func assertAVXTierNamesFMA(t *testing.T, pkgDir string, pf *pkgFuncs) {
 // together with the name of the function holding the switch.
 //
 // Two shapes occur. f32, f64 and c64 switch on the feature expressions directly
-// inside init(). c128 passes them as booleans into selectImpl, so the case reads
+// (f32 and f64 in bindHostTier, c64 in init()). c128 passes them as booleans
+// into selectImpl, so the case reads
 // `case avxFMA:` and the real condition is the matching argument at the single
 // call site; bindParams resolves that, which is why the returned condition can
 // be evaluated the same way in both shapes.
@@ -177,8 +174,8 @@ func tierSelector(pf *pkgFuncs, tier string) (ast.Expr, *pkgFuncs, string) {
 // both are real dispatch idioms here:
 //
 //   - Parameters, from the arguments at the function's single call site. This is
-//     what makes c128's `case avxFMA:` resolve to the expression init() passed
-//     into selectImpl.
+//     what makes c128's `case avxFMA:` resolve to the expression bindHostTier
+//     passes into selectImpl.
 //   - Local declarations, `useAVX := !useAVX512 && cpu.X86.AVX && cpu.X86.FMA`,
 //     which f32's indexed batch dot uses before an early-out guard. Without this
 //     the guard reads as a test of an opaque bool and the kernel looks ungated.
@@ -257,9 +254,10 @@ func bindParams(pf *pkgFuncs, name string) *pkgFuncs {
 }
 
 // isInitTier reports whether a dispatch function is one of the init-time tier
-// assigners rather than a per-call dispatcher.
+// assigners rather than a per-call dispatcher. "init" itself is the entry point
+// that picks a tier, not a tier.
 func isInitTier(name string) bool {
-	return strings.HasPrefix(name, "init")
+	return strings.HasPrefix(name, "init") && name != "init"
 }
 
 // callsFunc reports whether any statement in body calls the named function.
@@ -356,11 +354,11 @@ func amd64PackageDirs(t *testing.T) []string {
 }
 
 // fmaAxis is the FMA3 dispatch axis. Unlike the AVX2 axis it also reaches the
-// initXxx tier assigners, because their guard is at the call site in init() and
-// checkKernelGated walks up to it. TestAmd64InitTierFMA covers the same ground
-// from the other direction, naming the tier rather than the kernel, so a tier
-// that stops being FMA-guaranteed is reported once per tier and not once per
-// kernel it assigns.
+// initXxx tier assigners, because their guard is at the call site in the tier
+// switch and checkKernelGated walks up to it. TestAmd64InitTierFMA covers the
+// same ground from the other direction, naming the tier rather than the kernel,
+// so a tier that stops being FMA-guaranteed is reported once per tier and not
+// once per kernel it assigns.
 var fmaAxis = gateAxis{
 	name:   "FMA3",
 	idents: fmaGateIdents,

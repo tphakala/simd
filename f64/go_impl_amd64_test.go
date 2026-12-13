@@ -9,97 +9,6 @@ import (
 	"github.com/tphakala/simd/cpu"
 )
 
-// snapshotImpls captures every dispatch function pointer plus minSIMDElements
-// so a test that calls one of the init* functions can restore them in t.Cleanup.
-type implSnapshot struct {
-	dotProduct          dotProductFunc
-	add                 binaryOpFunc
-	sub                 binaryOpFunc
-	mul                 binaryOpFunc
-	div                 binaryOpFunc
-	scale               scaleFunc
-	addScalar           scaleFunc
-	sum                 reduceFunc
-	min                 reduceFunc
-	max                 reduceFunc
-	maxAbs              reduceFunc
-	abs                 unaryOpFunc
-	neg                 unaryOpFunc
-	sqrt                unaryOpFunc
-	reciprocal          unaryOpFunc
-	round               unaryOpFunc
-	fma                 fmaFunc
-	clamp               clampFunc
-	variance            varianceFunc
-	euclideanDistance   euclideanDistanceFunc
-	interleave2         interleave2Func
-	deinterleave2       deinterleave2Func
-	addScaled           addScaledFunc
-	convolveValidMaxAbs convolveValidMaxAbsFunc
-	minSIMDElements     int
-	butterflyStageTier  int
-}
-
-func snapshotDispatch() implSnapshot {
-	return implSnapshot{
-		dotProduct:          dotProductImpl,
-		add:                 addImpl,
-		sub:                 subImpl,
-		mul:                 mulImpl,
-		div:                 divImpl,
-		scale:               scaleImpl,
-		addScalar:           addScalarImpl,
-		sum:                 sumImpl,
-		min:                 minImpl,
-		max:                 maxImpl,
-		maxAbs:              maxAbsImpl,
-		abs:                 absImpl,
-		neg:                 negImpl,
-		sqrt:                sqrtImpl,
-		reciprocal:          reciprocalImpl,
-		round:               roundImpl,
-		fma:                 fmaImpl,
-		clamp:               clampImpl,
-		variance:            varianceImpl,
-		euclideanDistance:   euclideanDistanceImpl,
-		interleave2:         interleave2Impl,
-		deinterleave2:       deinterleave2Impl,
-		addScaled:           addScaledImpl,
-		convolveValidMaxAbs: convolveValidMaxAbsImpl,
-		minSIMDElements:     minSIMDElements,
-		butterflyStageTier:  butterflyStageTier,
-	}
-}
-
-func restoreDispatch(s *implSnapshot) {
-	dotProductImpl = s.dotProduct
-	addImpl = s.add
-	subImpl = s.sub
-	mulImpl = s.mul
-	divImpl = s.div
-	scaleImpl = s.scale
-	addScalarImpl = s.addScalar
-	sumImpl = s.sum
-	minImpl = s.min
-	maxImpl = s.max
-	maxAbsImpl = s.maxAbs
-	absImpl = s.abs
-	negImpl = s.neg
-	sqrtImpl = s.sqrt
-	reciprocalImpl = s.reciprocal
-	roundImpl = s.round
-	fmaImpl = s.fma
-	clampImpl = s.clamp
-	varianceImpl = s.variance
-	euclideanDistanceImpl = s.euclideanDistance
-	interleave2Impl = s.interleave2
-	deinterleave2Impl = s.deinterleave2
-	addScaledImpl = s.addScaled
-	convolveValidMaxAbsImpl = s.convolveValidMaxAbs
-	minSIMDElements = s.minSIMDElements
-	butterflyStageTier = s.butterflyStageTier
-}
-
 func samePointer(a, b any) bool {
 	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
@@ -108,11 +17,15 @@ func samePointer(a, b any) bool {
 // These tests are AMD64-specific because they test x86 SIMD initialization paths.
 
 func TestInitGo(t *testing.T) {
-	saved := snapshotDispatch()
-	t.Cleanup(func() { restoreDispatch(&saved) })
+	t.Cleanup(bindHostTier)
 
 	butterflyStageTier = -1 // no tier uses it: the check sees only this init function
+	minSIMDElements = -1    // likewise
 	initGo()
+
+	if minSIMDElements != minAVXElements {
+		t.Errorf("initGo: minSIMDElements = %d, want %d", minSIMDElements, minAVXElements)
+	}
 
 	if butterflyStageTier != stageTierGo {
 		t.Errorf("InitGo: butterflyStageTier = %d, want stageTierGo", butterflyStageTier)
@@ -132,11 +45,15 @@ func TestInitGo(t *testing.T) {
 }
 
 func TestInitSSE2(t *testing.T) {
-	saved := snapshotDispatch()
-	t.Cleanup(func() { restoreDispatch(&saved) })
+	t.Cleanup(bindHostTier)
 
 	butterflyStageTier = -1 // no tier uses it: the check sees only this init function
+	minSIMDElements = -1    // likewise
 	initSSE2()
+
+	if minSIMDElements != minAVXElements {
+		t.Errorf("initSSE2: minSIMDElements = %d, want %d", minSIMDElements, minAVXElements)
+	}
 
 	if butterflyStageTier != stageTierSSE2 {
 		t.Errorf("InitSSE2: butterflyStageTier = %d, want stageTierSSE2", butterflyStageTier)
@@ -160,11 +77,15 @@ func TestInitAVX(t *testing.T) {
 		t.Skip("AVX+FMA not supported on this CPU")
 	}
 
-	saved := snapshotDispatch()
-	t.Cleanup(func() { restoreDispatch(&saved) })
+	t.Cleanup(bindHostTier)
 
 	butterflyStageTier = -1 // no tier uses it: the check sees only this init function
+	minSIMDElements = -1    // likewise
 	initAVX()
+
+	if minSIMDElements != minAVXElements {
+		t.Errorf("initAVX: minSIMDElements = %d, want %d", minSIMDElements, minAVXElements)
+	}
 
 	if butterflyStageTier != stageTierAVX {
 		t.Errorf("initAVX: butterflyStageTier = %d, want stageTierAVX", butterflyStageTier)
@@ -176,10 +97,10 @@ func TestInitAVX512(t *testing.T) {
 		t.Skip("AVX-512 not supported on this CPU")
 	}
 
-	saved := snapshotDispatch()
-	t.Cleanup(func() { restoreDispatch(&saved) })
+	t.Cleanup(bindHostTier)
 
 	butterflyStageTier = -1 // no tier uses it: the check sees only this init function
+	minSIMDElements = -1    // likewise
 	initAVX512()
 
 	if butterflyStageTier != stageTierAVX {
@@ -210,10 +131,10 @@ func TestInitAVXNoFMA(t *testing.T) {
 		t.Skip("AVX not supported on this CPU")
 	}
 
-	saved := snapshotDispatch()
-	t.Cleanup(func() { restoreDispatch(&saved) })
+	t.Cleanup(bindHostTier)
 
 	butterflyStageTier = -1 // no tier uses it: the check sees only this init function
+	minSIMDElements = -1    // likewise
 	initAVXNoFMA()
 
 	if butterflyStageTier != stageTierAVX {

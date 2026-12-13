@@ -15,14 +15,7 @@ import (
 // to the bit-exact oracle (fused kernel == per-window DotProductUnsafe loop),
 // which on amd64 means dotProduct uses the matching backend too.
 func TestConvolveDecimate_Backends(t *testing.T) {
-	savedConv := convolveDecimateImpl
-	savedDot := dotProductImpl
-	savedMin := minSIMDElements
-	t.Cleanup(func() {
-		convolveDecimateImpl = savedConv
-		dotProductImpl = savedDot
-		minSIMDElements = savedMin
-	})
+	t.Cleanup(bindHostTier)
 
 	backends := []struct {
 		name string
