@@ -110,11 +110,13 @@ way in.
 ## AMD64: ISA-level and dispatch checks on kernels
 
 Beyond spelling, an amd64 kernel is machine-checked against the CPU features its
-name claims and its dispatch actually guards. All four checks below are pure
-source analysis, so they run on any host and fail the suite with an actionable
-message rather than letting a mis-gated kernel SIGILL on hardware CI does not own.
-The authoritative write-up is the `AGENTS.md` section "AMD64: the dispatch guard is
-machine-checked, on three axes", and the enforcing tests named below are the source
+name claims and its dispatch actually guards, and against mixing legacy SSE with a
+dirty YMM/ZMM upper state. All five checks below are pure source analysis, so they
+run on any host and fail the suite with an actionable message rather than letting a
+mis-gated kernel SIGILL, or a slow one ship, on hardware CI does not own.
+The authoritative write-ups are the `AGENTS.md` sections "AMD64: the dispatch guard
+is machine-checked, on three axes" and "AMD64: no legacy SSE while the upper state is
+dirty", and the enforcing tests named below are the source
 of truth for the exact encodings and tiers each one covers. This is the short
 pointer version, so a contributor adding a kernel meets the constraints here in the
 assembly guide and follows the reference for the full rationale:
@@ -142,6 +144,12 @@ assembly guide and follows the reference for the full rationale:
   is not accepted, although the cpu package sets it only with AVX (#350): every
   FMA guard names AVX or AVX2 as well, and the rule keeps asking for that
   conjunct.
+- **Upper state** (`TestAmd64KernelUpperState`, `asmcheck_amd64_upper_test.go`,
+  #327). No legacy-encoded XMM instruction (`MOVQ X0, AX`, `PXOR X1, X1`) may run
+  while the YMM/ZMM uppers may be dirty, and every path from a Y/Z use to a `RET`
+  goes through `VZEROUPPER`. Write XMM work in a wide kernel in VEX form. The check
+  is a dataflow over each `TEXT`'s branches that assumes clean entry, and it rejects
+  any construct it does not model (a `CALL`, a non-VEX3 hand encoding) with the line.
 
 `TestNoFMAContract` is unrelated despite the name. It forbids fusing in the kernels
 listed in `singleRoundingKernels`, which is the #156 contract about where rounding
@@ -152,8 +160,9 @@ same test flagged in the ARM64 FMA caveat above).
 
 - `go vet` reads `name+off(FP)` line by line and charges one inside a `#define` to the
   `TEXT` above it. Keep the loads of arguments out of macros.
-- The amd64 source checks do not expand macros. A kernel whose AVX2 instructions all sit
-  in macros counts as having none and escapes the gate check, so keep some in the `TEXT`.
+- The amd64 ISA-level and dispatch checks do not expand macros. A kernel whose AVX2
+  instructions all sit in macros counts as having none and escapes the gate check, so keep
+  some in the `TEXT`. The upper-state check does expand them, labels and jumps included.
 - The preprocessor replaces a parameter name wherever it stands as a word. On arm64 a
   parameter `P` breaks `VLD2.P`, and `D` or `S` breaks `V2.D[1]`. Use longer names there.
 

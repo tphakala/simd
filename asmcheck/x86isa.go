@@ -204,6 +204,18 @@ var noFeatureMnemonics = map[string]bool{
 // VERW test segment readability and writability.
 var nonVEXVMnemonics = map[string]bool{"VERR": true, "VERW": true}
 
+// isVEXMnemonic applies the V-prefix rule: it reports whether a mnemonic starts
+// with V and is not VERR or VERW, which names a VEX- or EVEX-encoded instruction.
+// VEX-encoded mnemonics without the prefix, such as SHLXQ and KMOVW, return false.
+func isVEXMnemonic(mnem string) bool {
+	return strings.HasPrefix(mnem, "V") && !nonVEXVMnemonics[mnem]
+}
+
+// hasWideOperand reports whether an operand string names a YMM or ZMM register.
+func hasWideOperand(operands string) bool {
+	return ymmRe.MatchString(operands) || zmmRe.MatchString(operands)
+}
+
 // stripAsmComment removes a trailing // comment and surrounding whitespace from
 // one line of Go assembly.
 func stripAsmComment(line string) string {
@@ -276,10 +288,10 @@ func x86InstrNeedsAVX(instr string) (needs bool, reason string) {
 		return false, ""
 	}
 	mnem, operands := m[1], m[3]
-	if strings.HasPrefix(mnem, "V") && !nonVEXVMnemonics[mnem] {
+	if isVEXMnemonic(mnem) {
 		return true, "VEX-encoded " + mnem
 	}
-	if ymmRe.MatchString(operands) || zmmRe.MatchString(operands) {
+	if hasWideOperand(operands) {
 		return true, "YMM or ZMM operand"
 	}
 	return false, ""

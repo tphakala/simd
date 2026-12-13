@@ -449,7 +449,7 @@ dot_avx2_reduce:
     VPADDD X1, X0, X0
     VPSHUFD $0xB1, X0, X1      // swap 32-bit within pairs
     VPADDD X1, X0, X0
-    MOVQ X0, AX                // low int32 = vector total (in EAX)
+    VMOVQ X0, AX               // low int32 = vector total (in EAX)
 
     ANDQ $7, CX                // the 8-wide block above took n % 16 down to n % 8
     JZ   dot_avx2_done
@@ -776,28 +776,28 @@ xcorr4_avx2_fold_tail:
     VPADDD X0, X4, X4
     VPSHUFD $0xB1, X4, X0
     VPADDD X0, X4, X4
-    MOVQ X4, R8                // lag 0 partial sum
+    VMOVQ X4, R8               // lag 0 partial sum
     VEXTRACTI128 $1, Y5, X0
     VPADDD X0, X5, X5
     VPSHUFD $0x4E, X5, X0
     VPADDD X0, X5, X5
     VPSHUFD $0xB1, X5, X0
     VPADDD X0, X5, X5
-    MOVQ X5, R9                // lag 1
+    VMOVQ X5, R9               // lag 1
     VEXTRACTI128 $1, Y6, X0
     VPADDD X0, X6, X6
     VPSHUFD $0x4E, X6, X0
     VPADDD X0, X6, X6
     VPSHUFD $0xB1, X6, X0
     VPADDD X0, X6, X6
-    MOVQ X6, R10               // lag 2
+    VMOVQ X6, R10              // lag 2
     VEXTRACTI128 $1, Y7, X0
     VPADDD X0, X7, X7
     VPSHUFD $0x4E, X7, X0
     VPADDD X0, X7, X7
     VPSHUFD $0xB1, X7, X0
     VPADDD X0, X7, X7
-    MOVQ X7, R11               // lag 3
+    VMOVQ X7, R11              // lag 3
 
 xcorr4_avx2_scalar:
     MOVWLSX (SI), AX           // x[j], sign-extended
@@ -986,28 +986,28 @@ xcorrvnni_fold_tail:
     VPADDD X0, X4, X4
     VPSHUFD $0xB1, X4, X0
     VPADDD X0, X4, X4
-    MOVQ X4, R8                // lag 0 partial sum
+    VMOVQ X4, R8               // lag 0 partial sum
     VEXTRACTI128 $1, Y5, X0
     VPADDD X0, X5, X5
     VPSHUFD $0x4E, X5, X0
     VPADDD X0, X5, X5
     VPSHUFD $0xB1, X5, X0
     VPADDD X0, X5, X5
-    MOVQ X5, R9                // lag 1
+    VMOVQ X5, R9               // lag 1
     VEXTRACTI128 $1, Y6, X0
     VPADDD X0, X6, X6
     VPSHUFD $0x4E, X6, X0
     VPADDD X0, X6, X6
     VPSHUFD $0xB1, X6, X0
     VPADDD X0, X6, X6
-    MOVQ X6, R10               // lag 2
+    VMOVQ X6, R10              // lag 2
     VEXTRACTI128 $1, Y7, X0
     VPADDD X0, X7, X7
     VPSHUFD $0x4E, X7, X0
     VPADDD X0, X7, X7
     VPSHUFD $0xB1, X7, X0
     VPADDD X0, X7, X7
-    MOVQ X7, R11               // lag 3
+    VMOVQ X7, R11              // lag 3
 
 xcorrvnni_scalar:
     MOVWLSX (SI), AX           // x[j], sign-extended
@@ -1170,7 +1170,7 @@ maxabs_avx2_reduce:
     VPMAXUW X1, X0, X0         // 2 words
     VPSRLDQ $2, X0, X1
     VPMAXUW X1, X0, X0         // 1 word
-    MOVQ X0, AX
+    VMOVQ X0, AX
     ANDQ $0xFFFF, AX           // running abs-max (unsigned word) in [0, 32768]
 
     ANDQ $15, CX
@@ -1239,7 +1239,7 @@ sum_i16_reduce:
     VPADDD X3, X2, X2
     VPSHUFD $0xB1, X2, X3      // swap 32-bit within pairs
     VPADDD X3, X2, X2
-    MOVQ X2, AX                // low int32 = vector total (in EAX)
+    VMOVQ X2, AX               // low int32 = vector total (in EAX)
 
     ANDQ $7, CX                // the 8-wide block took n % 16 down to n % 8
     JZ   sum_i16_done
@@ -1306,7 +1306,7 @@ mm_i16_reduce:
     VPMINSW X3, X0, X0         // 2 words
     VPSRLDQ $2, X0, X3
     VPMINSW X3, X0, X0         // 1 word
-    MOVD X0, AX                // AX low word = running min
+    VMOVQ X0, AX               // AX low word = running min
 
     // Fold the 256-bit max accumulator to one word.
     VEXTRACTI128 $1, Y1, X3
@@ -1317,7 +1317,7 @@ mm_i16_reduce:
     VPMAXSW X3, X1, X1
     VPSRLDQ $2, X1, X3
     VPMAXSW X3, X1, X1
-    MOVD X1, DX                // DX low word = running max
+    VMOVQ X1, DX               // DX low word = running max
 
     MOVW AX, minVal+24(FP)
     MOVW DX, maxVal+26(FP)
