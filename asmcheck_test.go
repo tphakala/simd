@@ -96,6 +96,8 @@ func TestPackageGlobsSkipIgnoredFiles(t *testing.T) {
 		"a_amd64.go":    "package p\n\nfunc kept() {}\n",
 		"_old_amd64.go": "package p\n\nfunc broken( {\n",
 		"_old_amd64.s":  "TEXT ·old(SB), 4, $0\n\tVFMADD231PS Y0, Y1, Y2\n\tRET\n",
+		".old_amd64.go": "package p\n\nfunc broken( {\n",
+		".old_amd64.s":  "TEXT ·dot(SB), 4, $0\n\tVFMADD231PS Y0, Y1, Y2\n\tRET\n",
 	} {
 		if err := os.WriteFile(name, []byte(src), 0o600); err != nil {
 			t.Fatal(err)
