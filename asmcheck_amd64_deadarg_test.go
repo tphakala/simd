@@ -258,11 +258,13 @@ func TestGatePolarityBooleanStructure(t *testing.T) {
 	}
 }
 
-// TestGateShapesThatOnlySometimesRequireTheFeature pins three shapes that read
-// like a gate but let the kernel run without the feature: a predicate with an
+// TestGateShapesThatOnlySometimesRequireTheFeature pins shapes that read like a
+// gate but let the kernel run without the feature, such as a predicate with an
 // ungated `return true`, a case list where one expression is ungated (a case
 // list is an implicit ||), and a predicate that calls itself, which must be
-// refused rather than recursing without bound.
+// refused rather than recursing without bound. Next to them it pins the shapes
+// that do require it, among them a reference in the right operand of && or ||,
+// which short-circuit evaluation reaches only after the gate held.
 func TestGateShapesThatOnlySometimesRequireTheFeature(t *testing.T) {
 	const prelude = "package p\n\nvar cpu struct{ X86 struct{ AVX bool } }\n\nfunc kernel() {}\n\n"
 	cases := []struct {
@@ -377,6 +379,52 @@ func d(n int) { switch { case cpu.X86.AVX && n > 8, cpu.X86.AVX: kernel() } }
 			name: "a case list with one ungated expression is refused",
 			body: `
 func d(n int) { switch { case cpu.X86.AVX, n > 8: kernel() } }
+`,
+			wantUngated: 1,
+		},
+		{
+			name: "the right operand of && after a gate is accepted",
+			body: `
+func d(n int) { if cpu.X86.AVX && n > 8 && !kernel() {} }
+`,
+		},
+		{
+			name: "the left operand of && before a gate is refused",
+			body: `
+func d() { if kernel() && cpu.X86.AVX {} }
+`,
+			wantUngated: 1,
+		},
+		{
+			name: "the right operand of || after a gate is refused",
+			body: `
+func d() { if cpu.X86.AVX || kernel() {} }
+`,
+			wantUngated: 1,
+		},
+		{
+			name: "the right operand of || after a negated gate is accepted",
+			body: `
+func d() { if !cpu.X86.AVX || kernel() {} }
+`,
+		},
+		{
+			name: "the right operand of && after a negated gate is refused",
+			body: `
+func d() { if !cpu.X86.AVX && kernel() {} }
+`,
+			wantUngated: 1,
+		},
+		{
+			name: "a gated && under a negation is accepted",
+			body: `
+func d() { if !(cpu.X86.AVX && kernel()) {} }
+`,
+		},
+		{
+			name: "a reference in a gated case list before the gate is refused",
+			body: `
+func d() { switch { case kernel() && cpu.X86.AVX: } }
 `,
 			wantUngated: 1,
 		},
