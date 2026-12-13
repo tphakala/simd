@@ -113,7 +113,7 @@ Beyond spelling, an amd64 kernel is machine-checked against the CPU features its
 name claims and its dispatch actually guards. All four checks below are pure
 source analysis, so they run on any host and fail the suite with an actionable
 message rather than letting a mis-gated kernel SIGILL on hardware CI does not own.
-The authoritative write-up is the `CLAUDE.md` section "AMD64: the dispatch guard is
+The authoritative write-up is the `AGENTS.md` section "AMD64: the dispatch guard is
 machine-checked, on three axes", and the enforcing tests named below are the source
 of truth for the exact encodings and tiers each one covers. This is the short
 pointer version, so a contributor adding a kernel meets the constraints here in the

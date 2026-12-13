@@ -251,7 +251,7 @@ func TestNoUncheckedAmd64Encodings(t *testing.T) {
 // TestNoGoroutineRegisterClobber fails if any hand-written assembly uses the
 // register that holds the current goroutine pointer g as an instruction
 // operand. Clobbering g is the single biggest footgun in hand-written Go
-// assembly (see CLAUDE.md): a latent, GC-time crash the moment the function
+// assembly (see AGENTS.md): a latent, GC-time crash the moment the function
 // gains a CALL into the runtime or a stack map. This is the regression guard
 // for the hazard fixed in #57 (ConvolveDecimate) and #58 (realFFTUnpackAVX):
 // scratch math must live in a non-reserved register (e.g. BX on amd64).
@@ -259,7 +259,7 @@ func TestNoUncheckedAmd64Encodings(t *testing.T) {
 // Only operands are flagged; comments that name the register for documentation
 // (the "BX (not R14) ..." convention notes) are ignored, so those reminders
 // stay legal. R15 on amd64 is intentionally not flagged: it is sanctioned
-// static scratch in this repo (see CLAUDE.md), unlike g.
+// static scratch in this repo (see AGENTS.md), unlike g.
 func TestNoGoroutineRegisterClobber(t *testing.T) {
 	// g lives in R14 on amd64, R28 on arm64 (W28 is the 32-bit view; a write to it
 	// zero-extends over g all the same) and R10 on 32-bit arm. The assembler takes the
@@ -331,7 +331,7 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 	}
 	if len(violations) > 0 {
 		t.Errorf("goroutine-pointer register used as an operand in %d location(s); move scratch "+
-			"to a non-reserved register (BX on amd64) and keep g untouched, see CLAUDE.md:\n  %s",
+			"to a non-reserved register (BX on amd64) and keep g untouched, see AGENTS.md:\n  %s",
 			len(violations), strings.Join(violations, "\n  "))
 	}
 }
