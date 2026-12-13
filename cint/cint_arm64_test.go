@@ -4,7 +4,6 @@ package cint
 
 import (
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
@@ -204,65 +203,10 @@ func TestDispatchReachesSIMD_NEON(t *testing.T) {
 	for name, th := range map[string]int{
 		"minNEONAdd": minNEONAdd, "minNEONSub": minNEONSub,
 		"minNEONMulByScalar": minNEONMulByScalar, "minNEONMul": minNEONMul,
-		"minNEONMulConj": minNEONMulConj, "minNEONRotate": lanesPerComplex * minNEONRotate,
+		"minNEONMulConj": minNEONMulConj,
 	} {
 		if th > 16 {
 			t.Fatalf("%s = %d exceeds two vector blocks: the op would not vectorize at the lengths it was written for", name, th)
 		}
 	}
-}
-
-// TestButterflyNEON_Parity calls the stage kernels directly. Their precondition, no
-// -32768 in tw, holds for the twiddles of checkKernels.
-func TestButterflyNEON_Parity(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	checkKernels(t, []stageKernel{
-		{"butterfly4x1NEON", stage4x1, noTwiddles(butterfly4x1NEON)},
-		{"butterfly2x4NEON", stage2x4, noTwiddles(butterfly2x4NEON)},
-		{"butterfly3NEON", stage3, butterfly3NEON},
-		{"butterfly4NEON", stage4, butterfly4NEON},
-		{"butterfly5NEON", stage5, butterfly5NEON},
-	}, 4, 8, 12)
-}
-
-// TestHasMinInt16NEON covers the 32-element loop, the 8-element loop and the fold of the
-// scan, and pins that elements past the last whole block of eight are not looked at. A
-// scan that reports too much costs speed alone, so no parity test finds it.
-func TestHasMinInt16NEON(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	for n := 8; n <= 200; n += 2 {
-		tw := slices.Repeat([]int16{-math.MaxInt16}, n)
-		if hasMinInt16NEON(tw) {
-			t.Fatalf("n=%d: true for a table of -32767", n)
-		}
-		for i := range tw {
-			tw[i] = math.MinInt16
-			if got, want := hasMinInt16NEON(tw), i < n&^7; got != want {
-				t.Fatalf("n=%d with -32768 at %d: got %v, want %v", n, i, got, want)
-			}
-			tw[i] = -math.MaxInt16
-		}
-	}
-}
-
-// TestRotationsNEON_Parity covers none to three passes of the two pre-rotations, the
-// columns they leave to Go, and the post-rotation with and without its middle group.
-func TestRotationsNEON_Parity(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	k := &rotationKernels{
-		name: "NEON", group: 4, pre: mdctPreRotateNEON,
-		invPre: func(dst, a []int32, tw, perm []int16, _, shift int) int {
-			return imdctPreRotateNEON(dst, a, tw, perm, shift)
-		},
-		post: func(dst, a []int32, tw []int16, _, shift int, inverse bool) {
-			postRotateNEON(dst, a, tw, shift, inverse)
-		},
-	}
-	k.check(t, []int{4, 5, 6, 7, 8, 12, 13, 16, 20}, []int{1})
 }

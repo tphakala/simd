@@ -10,8 +10,8 @@ a toolchain bump, since the assembler's accepted set can change between releases
 ## ARM (32-bit): the halfword SIMD instructions need a WORD, the multiplies mostly do not
 
 Go's arm assembler rejects `SMLAD`, `SMUAD`, `SMLSD`, `SMULTT`, `SMULBT`, `SSUB16` and
-`SEL` with `unrecognized instruction`, so the `i16` and `cint` kernels spell the ones
-they use as `WORD`:
+`SEL` with `unrecognized instruction`, so the `i16` kernels spell the ones they use as
+`WORD`:
 
 ```
 SMLAD Rd, Rn, Rm, Ra  =  0xE7000010 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
