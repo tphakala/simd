@@ -21,9 +21,11 @@ import (
 const requireObjdumpEnv = "SIMD_REQUIRE_OBJDUMP"
 
 // findAsm returns every file under the module root whose name ends in suffix,
-// skipping what the go command ignores in "./...": directories and files whose
-// name starts with "." or "_", and directories named testdata or vendor. A
-// worktree, virtualenv or stale copy on disk then cannot change a root check.
+// skipping by name what the go command ignores in "./...": directories and
+// files whose name starts with "." or "_", and directories named testdata or
+// vendor. A worktree under .claude or a stale _old copy then does not reach
+// the root checks. It does not look for go.mod, so a nested module or a
+// worktree at a plain path is still walked.
 func findAsm(t *testing.T, suffix string) []string {
 	t.Helper()
 	var files []string
@@ -59,9 +61,9 @@ func findAsm(t *testing.T, suffix string) []string {
 	return files
 }
 
-// TestFindAsmSkipsIgnoredDirs pins that findAsm sees what the go command builds
-// and nothing else: a worktree under .claude, an _old copy, testdata, a vendor
-// tree or a file starting with _ must not leak into the root checks.
+// TestFindAsmSkipsIgnoredDirs pins the names findAsm skips: a worktree under
+// .claude, an _old copy, testdata, a vendor tree or a file starting with _
+// must not leak into the root checks.
 func TestFindAsmSkipsIgnoredDirs(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, p := range []string{
