@@ -8,11 +8,14 @@ on:
 
 env:
   GO_VERSION: '1.27'
+  # Major.minor of the go line in go.mod, which the go-minimum job builds with
+  # (newest patch) and checks.
+  GO_MIN_VERSION: '1.26'
   GOLANGCI_LINT_VERSION: 'v2.16.0'
   SDE_VERSION: '10.13.1'
   # Limit for one test binary under qemu or SDE, where nothing else bounds it: a
   # compiled test binary has no default -test.timeout, and an emulated process can
-  # also hang at exit, after PASS (#320). The slowest package takes about 2.5
+  # also hang at exit, after PASS (#360). The slowest package takes about 2.5
   # minutes, and cpu may wait 5 minutes on its own re-exec (subprocessTimeout in
   # cpu/disable_test.go), so stay well above both.
   EMULATED_PKG_LIMIT: 8m
@@ -217,6 +220,71 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: go build ./...
+
+  go-minimum:
+    # go.mod asks for Go 1.26, so the assembly has to build with the 1.26
+    # assembler, which rejects some NEON mnemonics that later releases accept
+    # (VXTN, for example). Every other job runs GO_VERSION, so this one builds
+    # the packages and compiles the tests with GO_MIN_VERSION for each target
+    # that has assembly.
+    #
+    # go vet is not enough: on its own it runs only asm -gensymabis and asmdecl,
+    # which accept an unknown instruction, and it assembles a package fully only
+    # when another vetted package depends on it. go build and go test -c always
+    # run the assembler.
+    #
+    # GOTOOLCHAIN=local keeps the go command from switching to a newer
+    # toolchain, and the step checks that the toolchain matches the go line, so
+    # a GO_MIN_VERSION that drifts from go.mod in either direction fails here.
+    name: Build with the minimum Go (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: amd64
+            goarch: amd64
+          - label: arm64
+            goarch: arm64
+          # The ARMv6 kernels are tagged linux && arm.6, so GOARM 6 and 7 both
+          # assemble them and GOARM 5 assembles none.
+          - label: arm GOARM=6
+            goarch: arm
+            goarm: '6'
+          - label: arm GOARM=7
+            goarch: arm
+            goarm: '7'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_MIN_VERSION }}
+          check-latest: true
+
+      - name: Build and compile the tests
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+        run: |
+          set -euo pipefail
+          go version
+          want=$(go list -m -f '{{.GoVersion}}' | cut -d. -f1,2)
+          case "$(go env GOVERSION)." in
+            "go$want."*) ;;
+            *)
+              echo "::error::go.mod asks for Go $want, but this job runs $(go env GOVERSION); set GO_MIN_VERSION to $want"
+              exit 1
+              ;;
+          esac
+          go build ./...
+          go test -c -o "$RUNNER_TEMP/tests/" ./...
 
   cross-isa:
     # Run the amd64 test suite under qemu on CPU models below the AVX2 tier that
@@ -636,14 +704,39 @@ jobs:
             #
             # sde64 execs into the test binary, so timeout bounds the test itself.
             # SDE's pind helper runs in its own process group and can be left
-            # behind, which is harmless here because nothing waits for it.
-            if timeout -k 30s "$EMULATED_PKG_LIMIT" \
-                 "$SDE_PATH/sde64" -skx -- "$bin" -test.v; then
-              echo "ok"
-            else
-              echo "::error::$pkg failed under sde64 -skx (exit $?; the $EMULATED_PKG_LIMIT limit gives 124 or 137)"
-              fail=1
-            fi
+            # behind holding the binary's stdout. So the output goes to a file and
+            # reaches the log when the package ends: through a pipe such as tee,
+            # the reader would wait for a pind left behind and hang the step.
+            #
+            # The emulator can also hang at exit after the binary has printed its
+            # final PASS (#360). timeout then ends it with 124 or 137, and when the
+            # last line is exactly PASS and no test reported a failure, the package
+            # counts as passed, with a warning. A test that hangs prints no bare
+            # PASS line, a failing binary prints FAIL and exits 1, and anything SDE
+            # prints after PASS fails the package as before.
+            out="${bin%.test}.out"
+            rc=0
+            timeout -k 30s "$EMULATED_PKG_LIMIT" \
+              "$SDE_PATH/sde64" -skx -- "$bin" -test.v >"$out" 2>&1 || rc=$?
+            cat "$out"
+            # End a last line that lacks a newline, so the command echoed next
+            # starts its own line and GitHub still reads it.
+            echo
+            case "$rc" in
+              0) echo "ok" ;;
+              124|137)
+                if [ "$(tail -n 1 "$out")" = "PASS" ] && ! grep -qF -- '--- FAIL:' "$out"; then
+                  echo "::warning::$pkg printed PASS under sde64 -skx and then did not exit (exit $rc; the $EMULATED_PKG_LIMIT limit gives 124 or 137); counted as passed"
+                else
+                  echo "::error::$pkg did not finish under sde64 -skx (exit $rc; the $EMULATED_PKG_LIMIT limit gives 124 or 137)"
+                  fail=1
+                fi
+                ;;
+              *)
+                echo "::error::$pkg failed under sde64 -skx (exit $rc)"
+                fail=1
+                ;;
+            esac
             echo "::endgroup::"
             rm -f "$bin"
           done
