@@ -21,8 +21,10 @@ func TestGoroutineRegisterUses(t *testing.T) {
 
 		{"arm64", "MOVD R(28), R0", true},
 		{"arm64", "MOVW W28, R1", true},
-		{"arm64", "WORD $0x9100079C", true}, // decodes to add x28, x28, #0x1
+		{"arm64", "WORD $0x9100079C", true},                   // decodes to add x28, x28, #0x1
+		{"arm64", "WORD $0xD503201F; WORD $0x9100079C", true}, // nop, then add x28, x28, #0x1
 		{"arm64", "MOVD R1, R0", false},
+		{"arm64", "MOVD WORD_OFF(R0), R1 // was WORD $0x9100079C", false},
 		{"arm64", "MOVD R2, R0 // R28 holds g, not used here", false},
 
 		{"arm", "MOVW R(10), R0", true},

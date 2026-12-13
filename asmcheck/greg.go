@@ -56,9 +56,12 @@ func GoroutineRegisterUses(goarch, src string) ([]RegisterUse, error) {
 	for i, line := range strings.Split(src, "\n") {
 		code := stripAsmComment(line)
 		if reg.decode != nil {
-			if hex, _, isWord := ParseWordLine(line); isWord {
-				if dec, err := reg.decode(hex); err == nil {
-					code += "\n" + dec
+			// A line may hold several statements separated by ';'.
+			for stmt := range strings.SplitSeq(code, ";") {
+				if hex, _, isWord := ParseWordLine(stmt); isWord {
+					if dec, err := reg.decode(hex); err == nil {
+						code += "\n" + dec
+					}
 				}
 			}
 		}
