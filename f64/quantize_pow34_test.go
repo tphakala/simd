@@ -444,17 +444,53 @@ func TestQuantizePow34Bands_AllocFree(t *testing.T) {
 }
 
 // TestPow34BoundCache checks that the cache returns exactly pow34ZeroBound of
-// the rounding it is asked for. Each subtest uses its own cache, never the
-// package one.
+// the rounding it is asked for, and that a repeated rounding is served from
+// the stored pair without recomputing or storing again. Each subtest uses its
+// own cache, never the package one.
 func TestPow34BoundCache(t *testing.T) {
 	t.Run("sequence", func(t *testing.T) {
 		var c pow34BoundCache
 		// +0 first: its key bits are 0, the same as the empty cache's rounding
 		// field, so only the empty sequence keeps it from returning bound 0.
-		for i, r := range []float64{0, 0.4054, 0.4054, 0.5, 0.4054, math.Copysign(0, -1)} {
+		// A hit leaves seq alone; a miss completes one write, seq += 2.
+		for i, step := range []struct {
+			rounding float64
+			hit      bool
+		}{
+			{0, false},
+			{0.4054, false},
+			{0.4054, true},
+			{0.5, false},
+			{0.4054, false},
+			{math.Copysign(0, -1), false},
+		} {
+			r := step.rounding
+			before := c.seq.Load()
 			if got, want := c.get(r), pow34ZeroBound(r); got != want {
 				t.Errorf("call %d, rounding %v: got %v, want %v", i, r, got, want)
 			}
+			wantSeq := before + 2
+			if step.hit {
+				wantSeq = before
+			}
+			if got := c.seq.Load(); got != wantSeq {
+				t.Errorf("call %d, rounding %v: seq %d -> %d, want %d (hit %v)", i, r, before, got, wantSeq, step.hit)
+			}
+		}
+	})
+	t.Run("hit", func(t *testing.T) {
+		// A stored bound pow34ZeroBound never returns proves the hit path
+		// returns the stored value instead of recomputing it.
+		const sentinel = 12345.0
+		var c pow34BoundCache
+		c.rounding.Store(math.Float64bits(0.4054))
+		c.bound.Store(math.Float64bits(sentinel))
+		c.seq.Store(2)
+		if got := c.get(0.4054); got != sentinel {
+			t.Errorf("got %v, want the stored %v", got, sentinel)
+		}
+		if got := c.seq.Load(); got != 2 {
+			t.Errorf("seq = %d after a hit, want 2", got)
 		}
 	})
 	t.Run("concurrent", func(t *testing.T) {
