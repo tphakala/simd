@@ -836,10 +836,10 @@ func int32ToFloat32ScaleGo(dst []float32, src []int32, scale float32) {
 // dst[i] = a[i] + float32(src[i])*scale, with the product rounded to float32 before
 // the add (two roundings, never an FMA). The explicit float32() on the product is
 // load-bearing: without it the Go compiler may contract a[i] + float32(src[i])*scale
-// into a single fused multiply-add on architectures that have one (arm64), which
-// rounds once and would break bit-parity with the SIMD kernels and with the two-pass
-// Int32ToFloat32Scale + Add composition. Same contract as Float32ToInt32ScaleClamp
-// (#155/#156); see #248.
+// into a single fused multiply-add on targets that fuse (arm64, amd64 at GOAMD64=v3
+// or higher, and others), which rounds once and would break bit-parity with the SIMD
+// kernels and with the two-pass Int32ToFloat32Scale + Add composition. Same contract
+// as Float32ToInt32ScaleClamp (#155/#156); see #248.
 func int32ToFloat32ScaleAddGo(dst, a []float32, src []int32, scale float32) {
 	n := len(dst)
 	if n == 0 {
@@ -858,8 +858,9 @@ func int32ToFloat32ScaleAddGo(dst, a []float32, src []int32, scale float32) {
 // is load-bearing: the sum conversion pins the reference to a[i]+b[i] rounded
 // before the multiply (never c*a + c*b), and the product conversion stops the Go
 // compiler from contracting the multiply and the add into a fused multiply-add on
-// architectures that have one (arm64), which would round once and break bit-parity
-// with the SIMD kernels and the Add, Scale, Add composition (#156).
+// targets that fuse (arm64, amd64 at GOAMD64=v3 or higher, and others), which would
+// round once and break bit-parity with the SIMD kernels and the Add, Scale, Add
+// composition (#156).
 func pairSumScaleAddGo(dst, acc, a, b []float32, c float32) {
 	n := len(dst)
 	if n == 0 {
@@ -1202,10 +1203,11 @@ func realFFTUnpack32Go(outRe, outIm, zRe, zIm, twRe, twIm []float32, n int) {
 // realFFTPower32Go is the pure-Go reference for RealFFTPower: it unpacks each bin
 // exactly as realFFTUnpack32Go does and writes the power |X[k]|^2 for k in [1, n-1].
 // The magnitude-squared is a separate multiply and add here; the Go compiler may
-// contract it into an FMA on some architectures (arm64) and not others (amd64), so
-// dst[k] equals squaring realFFTUnpack32Go's output only to within rounding, and
-// the exact bits are not portable. The dispatched SIMD kernels fuse it with an FMA,
-// so they too agree with this reference only to within rounding. See RealFFTPower.
+// contract it into an FMA on targets that fuse (arm64, amd64 at GOAMD64=v3 or
+// higher, and others such as ppc64, s390x, riscv64 and loong64), so dst[k] equals
+// squaring realFFTUnpack32Go's output only to within rounding, and the exact bits
+// are not portable. The dispatched SIMD kernels fuse it with an FMA, so they too
+// agree with this reference only to within rounding. See RealFFTPower.
 func realFFTPower32Go(dst, zRe, zIm, twRe, twIm []float32, n int) {
 	if n < realFFTUnpackMinN {
 		return

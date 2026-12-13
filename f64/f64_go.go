@@ -881,10 +881,10 @@ func realFFTUnpack64Go(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 //
 // The magnitude-squared and odd-term multiply-adds are written as separate
 // multiply and add, but the Go compiler may contract them into hardware FMAs on
-// architectures that have one (it does on arm64, not on amd64), so the exact
-// rounding of the pure-Go path is architecture-dependent. RealFFTPower therefore
-// agrees with an independent unpack-then-square only to within rounding, not
-// bit-for-bit, on every path.
+// targets that fuse (arm64, amd64 at GOAMD64=v3 or higher, and others such as
+// ppc64, s390x, riscv64 and loong64), so the exact rounding of the pure-Go path
+// is not portable. RealFFTPower therefore agrees with an independent
+// unpack-then-square only to within rounding, not bit-for-bit, on every path.
 func realFFTPower64Go(dst, zRe, zIm, twRe, twIm []float64, n int) {
 	if n < realFFTUnpackMinN {
 		return

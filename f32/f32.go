@@ -1814,10 +1814,11 @@ func RealFFTUnpack(outRe, outIm, zRe, zIm, twRe, twIm []float32) {
 //
 // The SIMD kernels fuse the magnitude-squared with a hardware FMA on their vector
 // lanes (single rounding). The pure-Go path writes a separate multiply and add,
-// but the Go compiler contracts that into an FMA on some architectures (arm64) and
-// not others (amd64). So the results agree only to within rounding, not
-// bit-for-bit, and the exact bits can differ across architectures, exactly as the
-// RealFFTUnpack odd-term FMA already does.
+// but the Go compiler may contract that into an FMA on targets that fuse (arm64,
+// amd64 at GOAMD64=v3 or higher, and others such as ppc64, s390x, riscv64 and
+// loong64). So the results agree only to within rounding, not bit-for-bit, and
+// the exact bits can differ across targets, exactly as the RealFFTUnpack odd-term
+// FMA already does.
 //
 // # Aliasing
 //

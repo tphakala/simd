@@ -138,9 +138,10 @@ func TestRealFFTPower_GoVsSIMD(t *testing.T) {
 // TestRealFFTPower_GoMatchesUnpackSquare pins the pure-Go reference against the
 // documented unpack math: realFFTPower64Go must match squaring realFFTUnpack64Go's
 // X[k] on every bin. The comparison is tolerance-based rather than bit-for-bit: the
-// Go compiler contracts the reference's multiply-adds into hardware FMAs on some
-// architectures (arm64) and not others (amd64), so the last bit of dst[k] is not
-// portable, though the value is always |X[k]|^2 to within rounding. A gross error
+// Go compiler may contract the reference's multiply-adds into hardware FMAs on
+// targets that fuse (arm64, amd64 at GOAMD64=v3 or higher, and others such as
+// ppc64, s390x, riscv64 and loong64), so the last bit of dst[k] is not portable,
+// though the value is always |X[k]|^2 to within rounding. A gross error
 // (a wrong index, a dropped 0.5, a swapped even/odd) moves the result well outside
 // tolerance and is still caught. It holds on every tier since it never touches the
 // dispatched kernel.

@@ -462,9 +462,10 @@ func FuzzF64Pow(f *testing.F) {
 // squared) to within rounding, pinning the reference's bin math; (2) the dispatched
 // kernel (AVX/NEON, fused magnitude-squared) matches the Go reference to within
 // rounding, stressing the SIMD tail/remainder at random n. The comparisons are
-// tolerance-based, not bit-for-bit, because the Go compiler contracts the
-// reference's multiply-adds into hardware FMAs on some architectures (arm64) and
-// not others (amd64), so the last bit of the pure-Go path is not portable.
+// tolerance-based, not bit-for-bit, because the Go compiler may contract the
+// reference's multiply-adds into hardware FMAs on targets that fuse (arm64, amd64
+// at GOAMD64=v3 or higher, and others such as ppc64, s390x, riscv64 and loong64),
+// so the last bit of the pure-Go path is not portable.
 func FuzzF64RealFFTPower(f *testing.F) {
 	addByteLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {

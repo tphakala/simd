@@ -16,8 +16,9 @@ import (
 // test.
 //
 // It is not an unfused baseline: whether these expressions fuse is the Go
-// compiler's choice, and it makes different choices per architecture (it
-// contracts them on ARM64, not on AMD64). Comparisons against it are therefore
+// compiler's choice, and it makes different choices per target (it may contract
+// them on arm64, on amd64 at GOAMD64=v3 or higher, and on others such as ppc64,
+// s390x, riscv64 and loong64). Comparisons against it are therefore
 // tolerance-based, never bit-exact.
 func butterflyComplexStageRef(re, im []float32, span int, twRe, twIm []float32) {
 	if span <= 0 || len(twRe) < span || len(twIm) < span {
