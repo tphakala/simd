@@ -32,16 +32,21 @@ var goroutineRegisters = map[string]goroutineRegister{
 // gains a CALL into the runtime or a stack map.
 //
 // Everything from // to the end of a line is ignored, so a comment may name the
-// register. The rest of the line is matched per goarch:
+// register. On arm64 and arm, every WORD $0x... statement of the line is decoded
+// with Decode or DecodeARM, and its disassembly is matched together with the rest
+// of the line. The names matched per goarch are:
 //
 //   - amd64: g, R14 and its low byte R14B. R15, which holds a GOT address only when
 //     dynamically linked, is not reported. Hand-encoded BYTE directives are not
 //     decoded.
-//   - arm64: g, R(28), R28 and its 32-bit view W28. A WORD $0x... directive is also
-//     decoded with Decode and reported when the disassembly names x28 or w28.
-//   - arm: g, R(10), and a MOVM register range that spans R10, such as [R8-R11]. A
-//     WORD $0x... directive is also decoded with DecodeARM and reported when the
-//     disassembly names sl or r10.
+//   - arm64: g, R(28), R28 and its 32-bit view W28, and x28 and w28 as the
+//     disassembly spells them.
+//   - arm: g, R(10), a MOVM register range that spans R10, such as [R8-R11], and sl
+//     and r10 as the disassembly spells them.
+//
+// Each name is matched as a whole word anywhere in the source or the disassembly,
+// so an identifier spelled like one, such as a parameter g or sl or a symbol ·g, is
+// reported too.
 //
 // A WORD that does not decode is not checked; check WORDs with Verify or
 // VerifyDecoded as well. GoroutineRegisterUses returns an error for any other goarch,
