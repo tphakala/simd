@@ -1,8 +1,12 @@
 package f64
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
+	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -401,6 +405,17 @@ func TestQuantizePow34Bands_LeavesTailUntouched(t *testing.T) {
 	}
 }
 
+// pow34RoundingModes are the rounding patterns of a per-band caller, used by
+// call parity: constant hits the bound cache on every call after the first,
+// alternating misses on every call.
+var pow34RoundingModes = []struct {
+	name      string
+	roundings [2]float64
+}{
+	{"constant", [2]float64{0.4054, 0.4054}},
+	{"alternating", [2]float64{0.4054, 0.5}},
+}
+
 func TestQuantizePow34Bands_AllocFree(t *testing.T) {
 	var xr [576]float64
 	var ix [576]int32
@@ -414,12 +429,101 @@ func TestQuantizePow34Bands_AllocFree(t *testing.T) {
 		scales[i] = 1
 	}
 	widths[38] += 576 - 39*(576/39)
-	n := testing.AllocsPerRun(100, func() {
-		QuantizePow34Bands(ix[:], xr[:], widths[:], scales[:], 0.4054, 8206)
-	})
-	if n != 0 {
-		t.Errorf("allocations per call = %v, want 0", n)
+	for _, tc := range pow34RoundingModes {
+		t.Run(tc.name, func(t *testing.T) {
+			call := 0
+			n := testing.AllocsPerRun(100, func() {
+				QuantizePow34Bands(ix[:], xr[:], widths[:], scales[:], tc.roundings[call&1], 8206)
+				call++
+			})
+			if n != 0 {
+				t.Errorf("allocations per call = %v, want 0", n)
+			}
+		})
 	}
+}
+
+// TestPow34BoundCache checks that the cache returns exactly pow34ZeroBound of
+// the rounding it is asked for, and that a repeated rounding is served from
+// the stored pair without recomputing or storing again. Each subtest uses its
+// own cache, never the package one.
+func TestPow34BoundCache(t *testing.T) {
+	t.Run("sequence", func(t *testing.T) {
+		var c pow34BoundCache
+		// +0 first: its key bits are 0, the same as the empty cache's rounding
+		// field, so only the empty sequence keeps it from returning bound 0.
+		// A hit leaves seq alone; a miss completes one write, seq += 2.
+		for i, step := range []struct {
+			rounding float64
+			hit      bool
+		}{
+			{0, false},
+			{0.4054, false},
+			{0.4054, true},
+			{0.5, false},
+			{0.4054, false},
+			{math.Copysign(0, -1), false},
+		} {
+			r := step.rounding
+			before := c.seq.Load()
+			if got, want := c.get(r), pow34ZeroBound(r); got != want {
+				t.Errorf("call %d, rounding %v: got %v, want %v", i, r, got, want)
+			}
+			wantSeq := before + 2
+			if step.hit {
+				wantSeq = before
+			}
+			if got := c.seq.Load(); got != wantSeq {
+				t.Errorf("call %d, rounding %v: seq %d -> %d, want %d (hit %v)", i, r, before, got, wantSeq, step.hit)
+			}
+		}
+	})
+	t.Run("hit", func(t *testing.T) {
+		// A stored bound pow34ZeroBound never returns proves the hit path
+		// returns the stored value instead of recomputing it.
+		const sentinel = 12345.0
+		var c pow34BoundCache
+		c.rounding.Store(math.Float64bits(0.4054))
+		c.bound.Store(math.Float64bits(sentinel))
+		c.seq.Store(2)
+		if got := c.get(0.4054); got != sentinel {
+			t.Errorf("got %v, want the stored %v", got, sentinel)
+		}
+		if got := c.seq.Load(); got != 2 {
+			t.Errorf("seq = %d after a hit, want 2", got)
+		}
+	})
+	t.Run("concurrent", func(t *testing.T) {
+		// A torn rounding/bound pair shows up only with real parallelism; on
+		// one core this cannot fail. Emulated CI legs run f64 under a time cap.
+		calls := 50000
+		if os.Getenv("SIMD_TEST_EMULATED") == "1" {
+			calls = 2000
+		}
+		roundings := [...]float64{0.1, 0.4054, 0.7, 0.9}
+		var want [len(roundings)]float64
+		for i, r := range roundings {
+			want[i] = pow34ZeroBound(r)
+		}
+		const goroutines = 8
+		var c pow34BoundCache
+		var wrong atomic.Int64
+		var wg sync.WaitGroup
+		for g := range goroutines {
+			wg.Go(func() {
+				for i := range calls {
+					k := (g + i) % len(roundings)
+					if c.get(roundings[k]) != want[k] {
+						wrong.Add(1)
+					}
+				}
+			})
+		}
+		wg.Wait()
+		if n := wrong.Load(); n != 0 {
+			t.Errorf("%d of %d calls returned another rounding's bound", n, goroutines*calls)
+		}
+	})
 }
 
 func BenchmarkQuantizePow34Bands(b *testing.B) {
@@ -479,6 +583,30 @@ func BenchmarkQuantizePow34Bands(b *testing.B) {
 				b.ReportAllocs()
 				for range b.N {
 					quantPow34SpecLoop(dst, ds.src, ly.widths, scales)
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkQuantizePow34BandsPerBand calls QuantizePow34Bands once per band,
+// the way an encoder that iterates its scalefactor bands does, so the per-call
+// overhead (the zero-skip bound) is visible next to a short band's work.
+// alternating switches rounding every call, which misses the bound cache.
+func BenchmarkQuantizePow34BandsPerBand(b *testing.B) {
+	for _, w := range []int{4, 12, 18} {
+		src := make([]float64, w)
+		for i := range src {
+			src[i] = float64(i%7)*3 - 9
+		}
+		dst := make([]int32, w)
+		widths := []int{w}
+		scales := []float64{1}
+		for _, mode := range pow34RoundingModes {
+			b.Run(fmt.Sprintf("w%d/%s", w, mode.name), func(b *testing.B) {
+				b.ReportAllocs()
+				for i := range b.N {
+					QuantizePow34Bands(dst, src, widths, scales, mode.roundings[i&1], 8206)
 				}
 			})
 		}

@@ -1,6 +1,9 @@
 package f64
 
-import "math"
+import (
+	"math"
+	"sync/atomic"
+)
 
 // Loop unroll factors for SIMD-width matching
 const (
@@ -972,16 +975,55 @@ func pow34ZeroBound(rounding float64) float64 {
 	return math.Inf(-1)
 }
 
+// pow34BoundCache remembers the last pow34ZeroBound result, keyed by the bits of
+// its rounding, so callers that pass the same rounding band after band compute
+// it once. seq is 0 while the cache is empty (its zero rounding field would
+// otherwise match a rounding of +0), even and nonzero while rounding and bound
+// hold a matching pair, and odd while a writer replaces them. A writer takes
+// the odd value with one CompareAndSwap from the even value it read, so two
+// writers never interleave, and gives up instead of spinning when that fails.
+// A reader accepts the pair only if seq was even, nonzero and unchanged across
+// its loads. Every field is atomic, so the cache is race-free, and a miss
+// stores in place without allocating. A caller alternating roundings misses
+// on every call, and concurrent callers with different roundings can evict
+// each other's pair and miss; a miss pays the computation plus the store.
+type pow34BoundCache struct {
+	seq, rounding, bound atomic.Uint64
+}
+
+// get returns pow34ZeroBound(rounding), from the cache when it holds rounding.
+func (c *pow34BoundCache) get(rounding float64) float64 {
+	key := math.Float64bits(rounding)
+	s := c.seq.Load()
+	if s != 0 && s&1 == 0 && c.rounding.Load() == key {
+		b := c.bound.Load()
+		if c.seq.Load() == s {
+			return math.Float64frombits(b)
+		}
+	}
+	z := pow34ZeroBound(rounding)
+	if s&1 == 0 && c.seq.CompareAndSwap(s, s+1) {
+		c.rounding.Store(key)
+		c.bound.Store(math.Float64bits(z))
+		c.seq.Add(1)
+	}
+	return z
+}
+
+// pow34Bounds is the bound cache QuantizePow34Bands uses.
+var pow34Bounds pow34BoundCache
+
 // quantPow34Threshold returns the zero-skip threshold QuantizePow34Bands passes
-// to its kernels: pow34ZeroBound(rounding) when the proof applies (every band
-// scale is >= 0; the wrapper's domain check guarantees limit >= 0), else -Inf.
+// to its kernels: the cached pow34ZeroBound(rounding) when the proof applies
+// (every band scale is >= 0; the wrapper's domain check guarantees limit >= 0),
+// else -Inf.
 func quantPow34Threshold(scales []float64, rounding float64) float64 {
 	for _, s := range scales {
 		if !(s >= 0) {
 			return math.Inf(-1)
 		}
 	}
-	return pow34ZeroBound(rounding)
+	return pow34Bounds.get(rounding)
 }
 
 // quantizePow34BandsGo is the portable QuantizePow34Bands loop. Every product

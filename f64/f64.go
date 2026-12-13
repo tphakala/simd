@@ -352,7 +352,11 @@ func Sqrt(dst, a []float64) {
 // so the result is bit-identical on SSE2, NEON and the portable path; there is
 // no relaxed tier. Lines whose scaled magnitude is certainly below the rounding
 // boundary are stored as 0 without the square roots; this never changes a
-// result.
+// result. The skip bound depends only on rounding, and the last one stored is
+// kept in a single slot shared by every caller, so a run of calls with the same
+// rounding reuses it. Calls that alternate roundings recompute it every time,
+// and concurrent callers with different roundings can evict each other's bound
+// and recompute it.
 //
 // Edge cases: NaN input of either sign gives +int32(limit) (unlike
 // Float32ToInt32ScaleClamp, where NaN gives 0), +Inf gives int32(limit), -Inf
