@@ -57,7 +57,8 @@ suite cross-checks every `WORD` against `golang.org/x/arch/arm64asm` (see
 `asmcheck_test.go` / the public `asmcheck` package). When you add or change a `WORD`,
 verify the encoding with `aarch64-linux-gnu-as` + objdump or `arm64asm`.
 A `WORD` may only become a mnemonic that the assembler of the Go minimum in
-`go.mod` (1.26) accepts: CI's go-minimum job builds every target with that release.
+`go.mod` (1.26) accepts: CI's go-minimum job builds every assembly target with that
+release.
 
 `SQDMULH` of x by `c<<16` is the truncating Q15 multiply `int32(int64(x)*int64(c) >> 15)`
 for every int16 c except -32768, where MinInt32 saturates instead of wrapping.
