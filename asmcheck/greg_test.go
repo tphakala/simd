@@ -37,6 +37,11 @@ func TestGoroutineRegisterUses(t *testing.T) {
 		{"arm", "MOVW g, R0", true},
 		{"arm", "MOVM.IA [R8-R11], (R0)", true},
 		{"arm", "MOVM.IA [R12-R9], (R0)", true},
+		{"arm", "MOVM.IA.W (R13), [R4-LR]", true},
+		{"arm", "MOVM.IA [R8-PC], (R0)", true},
+		{"arm", "MOVM.IA [R8-SP], (R0)", true},
+		{"arm", "MOVM.IA [LR-R4], (R0)", true},
+		{"arm", "MOVM.IA.W (R13), [R4-R9, LR]", false},
 		{"arm", "WORD $0xE1A0A000", true}, // decodes to mov sl, r0
 		{"arm", "MOVM.IA [R0-R3], (R1)", false},
 		{"arm", "MOVW R1, R0", false},

@@ -23,7 +23,8 @@ var goroutineRegisters = map[string]goroutineRegister{
 	"amd64": {regexp.MustCompile(`\bg\b|\bR14B?\b`), nil},
 	"arm64": {regexp.MustCompile(`\bg\b|\bR\(28\)|\b[RWwx]28\b`), Decode},
 	"arm": {regexp.MustCompile(`\bg\b|\bR\(10\)|\bsl\b|\br10\b|` +
-		`\bR\(?\d\)?\s*-\s*R\(?1[1-5]\b|\bR\(?1[1-5]\)?\s*-\s*R\(?\d\b`), DecodeARM},
+		`\bR\(?\d\)?\s*-\s*(?:R\(?1[1-5]\b|(?:SP|LR|PC)\b)|` +
+		`\b(?:R\(?1[1-5]\)?|SP|LR|PC)\s*-\s*R\(?\d\b`), DecodeARM},
 }
 
 // GoroutineRegisterUses reports every line of the Go assembly source src, written for
