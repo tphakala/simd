@@ -320,59 +320,39 @@ func TestNoUncheckedAmd64Encodings(t *testing.T) {
 // stay legal. R15 on amd64 is intentionally not flagged: it is sanctioned
 // static scratch in this repo (see AGENTS.md), unlike g.
 func TestNoGoroutineRegisterClobber(t *testing.T) {
-	// g lives in R14 on amd64, R28 on arm64 (W28 is the 32-bit view; a write to it
-	// zero-extends over g all the same) and R10 on 32-bit arm. The assembler takes the
-	// name g on all three. On arm64 and arm it rejects R28 and R10 but takes R(28),
-	// R(10) or a MOVM range around R10 such as [R8-R11]. A WORD can name g too, so
-	// WORDs are also matched as decoded, where arm64asm prints w28 or x28 and armasm
-	// prints sl or r10.
+	// g lives in R14 on amd64, R28 on arm64 and R10 on 32-bit arm; the spellings
+	// matched per architecture are documented on asmcheck.GoroutineRegisterUses.
 	gReg := []struct {
-		suffix string
-		name   string
-		re     *regexp.Regexp
-		decode func(uint32) (string, error) // nil: no WORDs on this architecture
+		suffix, goarch, name string
 	}{
-		{"_amd64.s", "R14", regexp.MustCompile(`\bg\b|\bR14\b`), nil},
-		{"_arm64.s", "R28/W28", regexp.MustCompile(`\bg\b|\bR\(28\)|\b[RWwx]28\b`), asmcheck.Decode},
-		{"_arm.s", "g", regexp.MustCompile(`\bg\b|\bR\(10\)|\bsl\b|\br10\b|` +
-			`\bR\(?\d\)?\s*-\s*R\(?1[1-5]\b|\bR\(?1[1-5]\)?\s*-\s*R\(?\d\b`), asmcheck.DecodeARM},
+		{"_amd64.s", "amd64", "R14"},
+		{"_arm64.s", "arm64", "R28/W28"},
+		{"_arm.s", "arm", "g"},
 	}
 
 	var violations []string
 	for _, p := range findAsm(t, ".s") {
-		var name string
-		var re *regexp.Regexp
-		var decode func(uint32) (string, error)
+		var goarch, name string
 		for _, g := range gReg {
 			if strings.HasSuffix(p, g.suffix) {
-				name, re, decode = g.name, g.re, g.decode
+				goarch, name = g.goarch, g.name
 				break
 			}
 		}
-		if re == nil {
+		if goarch == "" {
 			continue
 		}
 		src, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, line := range strings.Split(string(src), "\n") {
-			code := line
-			// Drop the line comment; documentation references to the register
-			// are fine, only operands are a hazard.
-			if j := strings.Index(code, "//"); j >= 0 {
-				code = code[:j]
-			}
-			if hex, _, isWord := asmcheck.ParseWordLine(line); isWord && decode != nil {
-				// The WordEncodings tests report a word that does not decode.
-				if dec, err := decode(hex); err == nil {
-					code += "\n" + dec
-				}
-			}
-			if re.MatchString(code) {
-				violations = append(violations, p+":"+strconv.Itoa(i+1)+
-					"  uses "+name+" (goroutine g):  "+strings.TrimSpace(line))
-			}
+		uses, err := asmcheck.GoroutineRegisterUses(goarch, string(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range uses {
+			violations = append(violations, p+":"+strconv.Itoa(u.Line)+
+				"  uses "+name+" (goroutine g):  "+u.Text)
 		}
 	}
 	if len(violations) > 0 {
