@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,7 +19,10 @@ import (
 // binutils install ever breaks. Local runs without it stay green.
 const requireObjdumpEnv = "SIMD_REQUIRE_OBJDUMP"
 
-// findAsm returns every file under the module root whose name ends in suffix.
+// findAsm returns every file under the module root whose name ends in suffix,
+// skipping what the go command ignores in "./...": directories and files whose
+// name starts with "." or "_", and directories named testdata or vendor. A
+// worktree, virtualenv or stale copy on disk then cannot change a root check.
 func findAsm(t *testing.T, suffix string) []string {
 	t.Helper()
 	var files []string
@@ -26,7 +30,19 @@ func findAsm(t *testing.T, suffix string) []string {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && strings.HasSuffix(p, suffix) {
+		// The root arrives as "." and must not be skipped.
+		if p == "." {
+			return nil
+		}
+		name := d.Name()
+		ignored := strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
+		if d.IsDir() {
+			if ignored || name == "testdata" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !ignored && strings.HasSuffix(name, suffix) {
 			// Normalize to forward slashes so reporting is identical on
 			// Windows (WalkDir yields backslashes).
 			files = append(files, filepath.ToSlash(p))
@@ -40,6 +56,32 @@ func findAsm(t *testing.T, suffix string) []string {
 		t.Fatalf("no *%s files found; is the test running from the module root?", suffix)
 	}
 	return files
+}
+
+// TestFindAsmSkipsIgnoredDirs pins that findAsm sees what the go command builds
+// and nothing else: a worktree under .claude, an _old copy, testdata, a vendor
+// tree or a file starting with _ must not leak into the root checks.
+func TestFindAsmSkipsIgnoredDirs(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, p := range []string{
+		"pkg/a_amd64.s",
+		".claude/worktrees/w/pkg/b_amd64.s",
+		"_old/c_amd64.s",
+		"testdata/d_amd64.s",
+		"vendor/m/e_amd64.s",
+		"pkg/_f_amd64.s",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := findAsm(t, "_amd64.s")
+	if want := []string{"pkg/a_amd64.s"}; !slices.Equal(got, want) {
+		t.Errorf("findAsm = %q, want %q", got, want)
+	}
 }
 
 // objdumpDirective is a WORD directive that golang.org/x/arch/arm64asm cannot
@@ -218,16 +260,10 @@ func crossCheckObjdump(t *testing.T, file, tool string, deferred []objdumpDirect
 // express as mnemonics would land here too.
 func TestNoUncheckedAmd64Encodings(t *testing.T) {
 	var hits []string
-	err := filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(p, "_amd64.s") {
-			return nil
-		}
+	for _, p := range findAsm(t, "_amd64.s") {
 		src, err := os.ReadFile(p)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(src), "\n") {
 			trimmed := strings.TrimSpace(line)
@@ -237,10 +273,6 @@ func TestNoUncheckedAmd64Encodings(t *testing.T) {
 				}
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
 	}
 	if len(hits) > 0 {
 		t.Logf("WARNING: %d hand-encoded amd64 directive(s) are not decoder-checked:\n  %s",
@@ -280,16 +312,7 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 	}
 
 	var violations []string
-	err := filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		// Normalize to forward slashes at the boundary so the suffix checks and
-		// reporting are identical on Windows (WalkDir yields backslashes).
-		p = filepath.ToSlash(p)
-		if d.IsDir() || !strings.HasSuffix(p, ".s") {
-			return nil
-		}
+	for _, p := range findAsm(t, ".s") {
 		var name string
 		var re *regexp.Regexp
 		var decode func(uint32) (string, error)
@@ -300,11 +323,11 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 			}
 		}
 		if re == nil {
-			return nil
+			continue
 		}
 		src, err := os.ReadFile(p)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(src), "\n") {
 			code := line
@@ -324,10 +347,6 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 					"  uses "+name+" (goroutine g):  "+strings.TrimSpace(line))
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
 	}
 	if len(violations) > 0 {
 		t.Errorf("goroutine-pointer register used as an operand in %d location(s); move scratch "+

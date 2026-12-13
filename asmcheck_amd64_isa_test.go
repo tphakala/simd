@@ -2,7 +2,6 @@ package simd
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,28 +9,10 @@ import (
 	"github.com/tphakala/simd/asmcheck"
 )
 
-// findAmd64Asm returns every *_amd64.s file under the module root.
+// findAmd64Asm returns every *_amd64.s file findAsm sees under the module root.
 func findAmd64Asm(t *testing.T) []string {
 	t.Helper()
-	var files []string
-	err := filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && strings.HasSuffix(p, "_amd64.s") {
-			// Normalize to forward slashes so reporting is identical on
-			// Windows (WalkDir yields backslashes).
-			files = append(files, filepath.ToSlash(p))
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk: %v", err)
-	}
-	if len(files) == 0 {
-		t.Fatal("no *_amd64.s files found; is the test running from the module root?")
-	}
-	return files
+	return findAsm(t, "_amd64.s")
 }
 
 // avx2GatedAVXKernels lists kernels whose name claims only AVX but whose body
