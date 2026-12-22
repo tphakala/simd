@@ -502,6 +502,20 @@ func FuzzF64RealFFTPower(f *testing.F) {
 	})
 }
 
+// FuzzF64Int32ToFloat64Mul checks every path of Int32ToFloat64Mul against the formula bit
+// for bit (any NaN equals any NaN). Each 12 bytes hold one sample and one factor.
+func FuzzF64Int32ToFloat64Mul(f *testing.F) {
+	addByteLenSeeds(f)
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		n := len(raw) / 12
+		src, b := make([]int32, n), f64sBits(raw[4*n:])[:n]
+		for i := range src {
+			src[i] = int32(binary.LittleEndian.Uint32(raw[4*i:]))
+		}
+		checkInt32ToFloat64Mul(t, src, b)
+	})
+}
+
 // FuzzF64VecMat checks VecMat against the column-outer scalar oracle bit for bit
 // (any NaN equals any NaN). Bytes 0..2 pick R, C and the stride padding; the rest
 // is raw float64 bits cycled to fill x and m.

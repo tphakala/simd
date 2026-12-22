@@ -508,6 +508,29 @@ func convolveValid64(dst, signal, kernel []float64) {
 	}
 }
 
+// minInt32Mul is the shortest input for the Int32ToFloat64Mul kernels: below it the Go
+// loop is faster.
+const minInt32Mul = 6
+
+// int32ToFloat64Mul has no AVX2 tier: VCVTDQ2PD to a YMM register is AVX1.
+func int32ToFloat64Mul(dst []float64, src []int32, b []float64) {
+	if cpu.X86.AVX && len(dst) >= minInt32Mul {
+		int32ToFloat64MulAVX(dst, src, b)
+		return
+	}
+	if cpu.X86.SSE2 && len(dst) >= minInt32Mul {
+		int32ToFloat64MulSSE2(dst, src, b)
+		return
+	}
+	int32ToFloat64MulGo(dst, src, b)
+}
+
+//go:noescape
+func int32ToFloat64MulAVX(dst []float64, src []int32, b []float64)
+
+//go:noescape
+func int32ToFloat64MulSSE2(dst []float64, src []int32, b []float64)
+
 func convolveDecimate64(dst, signal, kernel []float64, factor, phase int) {
 	convolveDecimateImpl(dst, signal, kernel, factor, phase)
 }

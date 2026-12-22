@@ -164,7 +164,8 @@ FFT butterfly building blocks (`ButterflyComplex`, `ButterflyComplexStage`,
 double-precision FFT/STFT path needs, plus `FFTPlan`, an in-place power-of-two
 complex FFT built on them, and `DFTPlan`, an in-place complex DFT of any length
 built on that. `QuantizePow34Bands` is a bit-exact |x|^(3/4) power-law
-quantizer (the MP3 and AAC one) with per-band scales. The broader
+quantizer (the MP3 and AAC one) with per-band scales. `Int32ToFloat64Mul`
+multiplies int32 samples by a float64 window, bit-exact. The broader
 audio/ML helpers (PCM conversions, the general split-format complex ops such as
 `MulComplex` / `AbsSqComplex`, indexed/strided dot products) live in `f32`
 instead, so the two float surfaces remain intentionally asymmetric.
@@ -242,6 +243,7 @@ NEON and pure Go, NaN bit patterns aside), while the f64 `ButterflyComplex` and
 |                 | `InterleaveN(dst, srcs)`            | Pack N planar streams (any N; N-stream Interleave2) | N=2,4,8 AVX, N=3,6 AVX2 / N=2,3,4 NEON; else Go |
 |                 | `DeinterleaveN(dsts, src)`          | Unpack N interleaved streams (any N) | N=2,4,8 AVX, N=3,6 AVX2 / N=2,3,4 NEON; else Go |
 |                 | `CubicInterpDot(hist,a,b,c,d,x)`    | Fused cubic interp dot product| 4x / 2x                             |
+|                 | `Int32ToFloat64Mul(dst, src, b)`    | Int32 samples times float64 factors (window), bit-exact | 4x (AVX) / 2x (SSE2) / 2x (NEON) |
 |                 | `QuantizePow34Bands(dst,src,widths,scales,r,lim)` | Signed \|x*s\|^(3/4) + r to int32, per-band scale, bit-exact | 1.4-2.0x (SSE2) / 1.0-1.4x (NEON) |
 
 `DotProductBatch` scores its `[][]float64` rows in groups of four, keeping the
@@ -1119,7 +1121,7 @@ a Raspberry Pi 5):
 | Package  | Average Speedup | Best         | Operations   |
 | -------- | --------------- | ------------ | ------------ |
 | **f32**  | **6.6x**        | 22.6x (Sum)        | 77 functions |
-| **f64**  | **4.1x**        | 16.5x (DotProduct) | 61 functions |
+| **f64**  | **4.1x**        | 16.5x (DotProduct) | 62 functions |
 | **c128** | **2.8x**        | 3.4x (Abs)         | 11 functions |
 | **c64**  | **6.0x**        | 22.0x (Scale)      | 11 functions |
 

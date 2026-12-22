@@ -7521,6 +7521,101 @@ realfftpow64_done:
     VZEROUPPER
     RET
 
+// func int32ToFloat64MulAVX(dst []float64, src []int32, b []float64)
+// dst[i] = float64(src[i]) * b[i] for i in 0..len(dst)-1. The conversion is exact, the
+// product rounds once. Each block is loaded before it is stored and no block overlaps
+// another, so dst may be b.
+//
+// The loop leaves 4 to 11 elements to the tail. For VCVTDQ2PD from memory a CPU reads 16
+// bytes, but qemu reads 32, and this keeps its reads inside src too. Loading through a
+// register everywhere would do the same, at up to 15% of the speed.
+TEXT ·int32ToFloat64MulAVX(SB), NOSPLIT, $0-72
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), CX
+    MOVQ src_base+24(FP), SI
+    MOVQ b_base+48(FP), DX
+    XORL AX, AX                // AX = i
+    LEAQ -4(CX), BX
+    ANDQ $-8, BX               // BX = end of the loop, negative if len < 4
+    CMPQ AX, BX
+    JGE  i32mul_avx_tail4
+
+i32mul_avx_loop8:
+    VCVTDQ2PD (SI)(AX*4), Y0
+    VCVTDQ2PD 16(SI)(AX*4), Y1
+    VMULPD (DX)(AX*8), Y0, Y0
+    VMULPD 32(DX)(AX*8), Y1, Y1
+    VMOVUPD Y0, (DI)(AX*8)
+    VMOVUPD Y1, 32(DI)(AX*8)
+    ADDQ $8, AX
+    CMPQ AX, BX
+    JLT  i32mul_avx_loop8
+
+i32mul_avx_tail4:
+    LEAQ 4(AX), BX
+    CMPQ BX, CX
+    JGT  i32mul_avx_tail2
+    VMOVDQU (SI)(AX*4), X0
+    VCVTDQ2PD X0, Y0
+    VMULPD (DX)(AX*8), Y0, Y0
+    VMOVUPD Y0, (DI)(AX*8)
+    MOVQ BX, AX
+    JMP  i32mul_avx_tail4
+
+i32mul_avx_tail2:
+    TESTQ $2, CX
+    JZ   i32mul_avx_tail1
+    VMOVQ (SI)(AX*4), X0
+    VCVTDQ2PD X0, X0
+    VMULPD (DX)(AX*8), X0, X0
+    VMOVUPD X0, (DI)(AX*8)
+    ADDQ $2, AX
+
+i32mul_avx_tail1:
+    TESTQ $1, CX
+    JZ   i32mul_avx_done
+    VMOVD (SI)(AX*4), X0
+    VCVTDQ2PD X0, X0
+    VMULSD (DX)(AX*8), X0, X0
+    VMOVSD X0, (DI)(AX*8)
+
+i32mul_avx_done:
+    VZEROUPPER
+    RET
+
+// func int32ToFloat64MulSSE2(dst []float64, src []int32, b []float64)
+// int32ToFloat64MulAVX with two lanes per step. CVTPL2PD is CVTDQ2PD.
+TEXT ·int32ToFloat64MulSSE2(SB), NOSPLIT, $0-72
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), CX
+    MOVQ src_base+24(FP), SI
+    MOVQ b_base+48(FP), DX
+    XORL AX, AX                // AX = i
+    MOVQ CX, BX
+    ANDQ $-2, BX               // BX = len rounded down to 2
+    JZ   i32mul_sse2_tail1
+
+i32mul_sse2_loop2:
+    MOVQ (SI)(AX*4), X0
+    CVTPL2PD X0, X0
+    MOVUPD (DX)(AX*8), X1
+    MULPD X1, X0
+    MOVUPD X0, (DI)(AX*8)
+    ADDQ $2, AX
+    CMPQ AX, BX
+    JLT  i32mul_sse2_loop2
+
+i32mul_sse2_tail1:
+    TESTQ $1, CX
+    JZ   i32mul_sse2_done
+    MOVL (SI)(AX*4), X0
+    CVTPL2PD X0, X0
+    MULSD (DX)(AX*8), X0
+    MOVSD X0, (DI)(AX*8)
+
+i32mul_sse2_done:
+    RET
+
 // func vecMatBlock32AVX(dst, x, m []float64, stride int)
 // dst[0:32] = sum over r in [0, len(x)) of x[r]*m[r*stride+0:32]. Requires len(x) >= 1,
 // len(dst) >= 32 and m covering 32 columns of every row. Lane per output column:
