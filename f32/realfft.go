@@ -51,7 +51,8 @@ var realFFTLaneOrder8 = [realFFTMaxLanes]int{0, 1, 4, 5, 2, 3, 6, 7}
 // and payload of a NaN are not specified.
 //
 // A plan holds scratch, so one plan must not run two transforms at the same time; use one
-// plan per goroutine. Distinct plans share no state.
+// plan per goroutine. Plans from separate NewRealFFT calls share no state, but a copy of a
+// RealFFT value shares the scratch of the original.
 //
 // # Operation order
 //
