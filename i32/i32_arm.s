@@ -2,7 +2,7 @@
 
 #include "textflag.h"
 
-// scaleQ31ARMv6 and gainQ31ARMv6 are built on SMMUL and SMMLA, which keep the high word
+// scaleQ31I32 and gainQ31I32 are built on SMMUL and SMMLA, which keep the high word
 // of a signed 32x32 -> 64 bit product; SMMLA adds a register to it. Go's assembler calls
 // them MMUL and MMULA.
 //
@@ -21,10 +21,19 @@
 // loops from the start: MOVW works there on Linux. Every loop reads a block or an
 // element of a before it stores over it, so dst may alias a exactly.
 
-// func scaleQ31ARMv6(dst, a []int32, k int32)
+// GO_UNLESS_ARMV6 runs ref, the Go reference with the signature of the kernel, when
+// SIMD_DISABLE cleared the flag. Every kernel starts with it, see AGENTS.md.
+#define GO_UNLESS_ARMV6(ref) \
+	MOVBU ·hasARMv6(SB), R12 \
+	CMP   $0, R12            \
+	BNE   2(PC)              \
+	RET   ref
+
+// func scaleQ31I32(dst, a []int32, k int32)
 // dst[i] = int32(int64(a[i]) * int64(k) >> 31) for len(dst) elements; a must be at
 // least as long.
-TEXT ·scaleQ31ARMv6(SB), NOSPLIT, $0-28
+TEXT ·scaleQ31I32(SB), NOSPLIT, $0-28
+	GO_UNLESS_ARMV6(·scaleQ31Go(SB))
 	MOVW  dst_base+0(FP), R0
 	MOVW  dst_len+4(FP), R2
 	MOVW  a_base+12(FP), R1
@@ -60,7 +69,7 @@ q31_high_loop1:
 	MMULA  R3, R4, R4, R4
 	MOVW.P R4, 4(R0)
 	BGT    q31_high_loop1
-	RET
+	WORD $0xE12FFF1E // BX LR
 
 q31_mid:
 	SUB.S $4, R2
@@ -88,7 +97,7 @@ q31_mid_loop1:
 	MMUL   R3, R4, R4
 	MOVW.P R4, 4(R0)
 	BGT    q31_mid_loop1
-	RET
+	WORD $0xE12FFF1E // BX LR
 
 q31_low:
 	SUB.S $4, R2
@@ -123,12 +132,13 @@ q31_low_loop1:
 	BGT    q31_low_loop1
 
 q31_done:
-	RET
+	WORD $0xE12FFF1E // BX LR
 
-// func gainQ31ARMv6(dst, a []int32, gain int32, preShift, postShift int)
+// func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int)
 // gainQ31Go for len(dst) elements; a must be at least as long and both shifts in
 // [0, 31]. Where the product needs no correction by x, SMMLA adds the rounding bias.
-TEXT ·gainQ31ARMv6(SB), NOSPLIT, $0-36
+TEXT ·gainQ31I32(SB), NOSPLIT, $0-36
+	GO_UNLESS_ARMV6(·gainQ31Go(SB))
 	MOVW  dst_base+0(FP), R0
 	MOVW  dst_len+4(FP), R2
 	MOVW  a_base+12(FP), R1
@@ -184,7 +194,7 @@ gain_high_loop1:
 	MOVW   R4->R9, R4
 	MOVW.P R4, 4(R0)
 	BGT    gain_high_loop1
-	RET
+	WORD $0xE12FFF1E // BX LR
 
 gain_mid:
 	SUB.S $4, R2
@@ -222,7 +232,7 @@ gain_mid_loop1:
 	MOVW   R4->R9, R4
 	MOVW.P R4, 4(R0)
 	BGT    gain_mid_loop1
-	RET
+	WORD $0xE12FFF1E // BX LR
 
 // gain < -2^30. One element at a time: gains below -0.5 are rare.
 gain_low:
@@ -240,7 +250,7 @@ gain_low_loop1:
 	BGT    gain_low_loop1
 
 gain_done:
-	RET
+	WORD $0xE12FFF1E // BX LR
 
 // UPDATE_PEAK raises the unsigned peak in R2 to |R|. |MinInt32| is 2^31.
 #define UPDATE_PEAK(R) \
@@ -249,12 +259,13 @@ gain_done:
 	CMP     R2, R    \
 	MOVW.HI R, R2
 
-// func maxAbsARMv6(a []int32) int32
+// func maxAbsI32(a []int32) int32
 // The block loop of maxAbsBlockGo: v lies outside [-m, m] when v+m is above 2*m as an
 // unsigned number, and m is updated only for a block that holds such a v. MinInt32
 // lies outside for every m below 2^31 and raises m to 2^31, which no later element
 // exceeds; the result is then the signed maximum of a.
-TEXT ·maxAbsARMv6(SB), NOSPLIT, $0-16
+TEXT ·maxAbsI32(SB), NOSPLIT, $0-16
+	GO_UNLESS_ARMV6(·maxAbsGo(SB))
 	MOVW  a_base+0(FP), R0
 	MOVW  a_len+4(FP), R1
 	MOVW  $0, R2              // m
@@ -294,7 +305,7 @@ max_done:
 	CMP  $0, R2
 	BLT  max_signed
 	MOVW R2, ret+12(FP)
-	RET
+	WORD $0xE12FFF1E // BX LR
 
 max_update:
 	SUB   R2, R4
@@ -320,12 +331,13 @@ max_signed_loop:
 	SUB.S   $1, R1
 	BGT     max_signed_loop
 	MOVW    R2, ret+12(FP)
-	RET
+	WORD $0xE12FFF1E // BX LR
 
-// func dotARMv6(a, b []int32) int64
+// func dotI32(a, b []int32) int64
 // Sums int64(a[i])*int64(b[i]) over len(a) elements; b must be at least as long. MULAL
 // is SMLAL. Only a is loaded with MOVM, so b may have any alignment.
-TEXT ·dotARMv6(SB), NOSPLIT, $0-32
+TEXT ·dotI32(SB), NOSPLIT, $0-32
+	GO_UNLESS_ARMV6(·dotGo(SB))
 	MOVW  a_base+0(FP), R0
 	MOVW  a_len+4(FP), R2
 	MOVW  b_base+12(FP), R1
@@ -363,11 +375,12 @@ dot_loop1:
 dot_done:
 	MOVW R3, ret_lo+24(FP)
 	MOVW R12, ret_hi+28(FP)
-	RET
+	WORD $0xE12FFF1E // BX LR
 
-// func shiftRightARMv6(dst, a []int32, bias int32, shift int)
+// func shiftRightI32(dst, a []int32, bias int32, shift int)
 // dst[i] = (a[i] + bias) >> shift for len(dst) elements; a must be at least as long.
-TEXT ·shiftRightARMv6(SB), NOSPLIT, $0-32
+TEXT ·shiftRightI32(SB), NOSPLIT, $0-32
+	GO_UNLESS_ARMV6(·shiftRightGo(SB))
 	MOVW  dst_base+0(FP), R0
 	MOVW  dst_len+4(FP), R2
 	MOVW  a_base+12(FP), R1
@@ -406,4 +419,4 @@ shift_loop1:
 	BGT    shift_loop1
 
 shift_done:
-	RET
+	WORD $0xE12FFF1E // BX LR

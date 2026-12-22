@@ -5,32 +5,19 @@ package cint
 import (
 	"testing"
 
-	"github.com/tphakala/simd/cpu"
+	"github.com/tphakala/simd/internal/memtest"
 )
 
-// TestMulDispatch_ReachesARMv6 pins the flag and the threshold the dispatcher of Mul
-// compares with. The kernel is bit-identical to mulGo, so no parity test fails when one
-// of these sends every call to Go. TestArmKernelDispatchRequiresARMv6 in the root
-// package checks that the dispatcher tests the flag. It must not call t.Parallel(): it
-// reads package-level dispatch state.
-func TestMulDispatch_ReachesARMv6(t *testing.T) {
-	if hasARMv6 != cpu.ARM.ARMv6 {
-		t.Fatalf("hasARMv6 = %v but cpu.ARM.ARMv6 = %v: dispatch flag is not wired to the cpu package", hasARMv6, cpu.ARM.ARMv6)
-	}
-	if minARMv6Mul > 2*4 {
-		t.Fatalf("minARMv6Mul = %d lanes: short calls would run the Go loop", minARMv6Mul)
-	}
-}
-
-// TestMulARMv6_Parity calls the kernel directly, so it keeps covering the assembly,
-// and the lengths below the dispatch cut, whatever the threshold is. checkMul
-// compares with both the Go reference and the arbitrary-precision oracle.
-func TestMulARMv6_Parity(t *testing.T) {
+// TestMulCint_ByteOffsets runs the kernel on slices at every offset from a word boundary. A
+// []int32 made from bytes with unsafe can start on any of them, and a MOVM would fault there.
+func TestMulCint_ByteOffsets(t *testing.T) {
 	for _, n := range evenLengths {
-		a, tw := genI32(n, 101), genI16(n, 102)
-		plantExtremes(a, tw)
-		dst := make([]int32, n)
-		mulARMv6(dst, a, tw)
-		checkMul(t, "mulARMv6", false, dst, a, tw)
+		for off := range 4 {
+			dst, a, tw := memtest.Offset[int32](n, 3-off), memtest.Offset[int32](n, off), memtest.Offset[int16](n, off)
+			copy(a, genI32(n, 101))
+			copy(tw, genI16(n, 102))
+			mulCint(dst, a, tw)
+			checkMul(t, "mulCint", false, dst, a, tw)
+		}
 	}
 }

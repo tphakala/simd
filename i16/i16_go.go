@@ -84,7 +84,8 @@ func dotShiftedGo(a, b []int16, shift int) int32 {
 // four accumulators, y offsets and dst stores. Changing this constant compiles
 // cleanly and then breaks at runtime: raising it leaves dst words unwritten, and
 // lowering it makes the assembly write past the dst slice it is handed. Moving
-// it means rewriting every xcorr4 kernel.
+// it means rewriting every xcorr4 kernel, and the ARMv6 one, which runs the loop
+// over the blocks itself.
 const xcorrLagBlock = 4
 
 // xcorrLags returns the number of lags whose full window fits in y, which is
@@ -244,7 +245,7 @@ func minMaxGo(a []int16) (minVal, maxVal int16) {
 // from y[k]. That is in bounds precisely when k+xcorrLagBlock <= m, which is
 // the loop condition every dispatcher uses, so the slice cannot panic.
 //
-// The per-arch dispatchers each inline their own block loop rather than sharing
+// The amd64 and arm64 dispatchers each inline their own block loop rather than sharing
 // one driver parameterised by the kernel. That looks like needless duplication
 // and is not: passing the kernel as a func value makes the call indirect, and
 // escape analysis cannot see through an indirect call, so it must assume the

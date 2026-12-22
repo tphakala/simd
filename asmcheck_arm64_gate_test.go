@@ -59,13 +59,14 @@ func TestArm64KernelDispatchRequiresNEON(t *testing.T) {
 }
 
 // parseBuildPackage parses every non-test Go file in dir that the go command
-// builds for goos/goarch without cgo or extra tags. A second init function is
-// kept under a distinct key, so no body is dropped.
-func parseBuildPackage(t *testing.T, dir, goos, goarch string) *pkgFuncs {
+// builds for goos/goarch without cgo or extra tags. toolTags are the tags the go
+// command derives from settings such as GOARM, for example arm.6. A second init
+// function is kept under a distinct key, so no body is dropped.
+func parseBuildPackage(t *testing.T, dir, goos, goarch string, toolTags ...string) *pkgFuncs {
 	t.Helper()
 	ctx := build.Default
 	ctx.GOOS, ctx.GOARCH = goos, goarch
-	ctx.BuildTags = nil
+	ctx.BuildTags, ctx.ToolTags = nil, toolTags
 	ctx.CgoEnabled = false
 	entries, err := os.ReadDir(dir)
 	if err != nil {

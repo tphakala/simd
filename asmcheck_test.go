@@ -103,8 +103,8 @@ func TestPackageGlobsSkipIgnoredFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if pf := parseArchPackage(t, ".", "_amd64.go"); pf.funcs["kept"] == nil {
-		t.Errorf("parseArchPackage lost kept from a_amd64.go")
+	if pf := parseAmd64Package(t, "."); pf.funcs["kept"] == nil {
+		t.Errorf("parseAmd64Package lost kept from a_amd64.go")
 	}
 	if got := fmaKernels(t, "."); len(got) != 0 {
 		t.Errorf("fmaKernels read an ignored file: %v", slices.Collect(maps.Keys(got)))

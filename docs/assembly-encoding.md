@@ -9,21 +9,27 @@ a toolchain bump, since the assembler's accepted set can change between releases
 
 ## ARM (32-bit): the halfword SIMD instructions need a WORD, the multiplies mostly do not
 
-Go's arm assembler rejects `SMLAD`, `SMUAD`, `SMLSD`, `SMULTT`, `SMULBT`, `SSUB16` and
-`SEL` with `unrecognized instruction`, so a kernel spells them as `WORD`:
+Go's arm assembler rejects `SMLAD`, `SMUAD`, `SMLSD`, `SMULTT`, `SMULTB`, `SMULBT`, `SMLABT`,
+`SSUB16` and `SEL` with `unrecognized instruction`, so a kernel spells them as `WORD`:
 
 ```
 SMLAD Rd, Rn, Rm, Ra  =  0xE7000010 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
 SMULTT Rd, Rn, Rm     =  0xE16000E0 | Rd<<16 | Rm<<8 | Rn
+SMULTB Rd, Rn, Rm     =  0xE16000A0 | Rd<<16 | Rm<<8 | Rn
 SMULBT Rd, Rn, Rm     =  0xE16000C0 | Rd<<16 | Rm<<8 | Rn
+SMLABT Rd, Rn, Rm, Ra =  0xE10000C0 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
 SSUB16 Rd, Rn, Rm     =  0xE6100F70 | Rn<<16 | Rd<<12 | Rm
 SEL Rd, Rn, Rm        =  0xE6800FB0 | Rn<<16 | Rd<<12 | Rm
 ```
 
 These are native under Go's names: `MULL` (SMULL), `MULAL` (SMLAL), `MMUL` (SMMUL), `MMULA` (SMMLA),
-`MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB), `MULWT` (SMULWT) and
-`MULAWB` (SMLAWB). The operand order is `MMUL Rm, Rn, Rd`, `MMULA Rm, Rn, Ra, Rd` and
-`MULAL Rm, Rn, (RdHi, RdLo)`.
+`MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB), `MULWT` (SMULWT),
+`MULAWB` (SMLAWB) and `MULAWT` (SMLAWT). The operand order is `MMUL Rm, Rn, Rd`,
+`MMULA Rm, Rn, Ra, Rd` and `MULAL Rm, Rn, (RdHi, RdLo)`.
+
+`BX LR`, the return ARM1176 predicts, needs a WORD as well: `0xE12FFF1E`. `BX (R14)`
+assembles, but to a call that saves LR first, and `RET` in a function without a frame becomes
+`ADD $0, R14, R15`.
 
 ## ARM64: Go's assembler cannot express integer vector multiply
 

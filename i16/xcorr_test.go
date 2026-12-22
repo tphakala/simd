@@ -2,6 +2,7 @@ package i16
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -133,7 +134,8 @@ func TestXCorr_Degenerate(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dst := []int32{sentinel, sentinel, sentinel}
+			// Two blocks of lags, because kernels work on whole blocks.
+			dst := slices.Repeat([]int32{sentinel}, 2*xcorrLagBlock)
 			XCorr(dst, c.x, c.y)
 			for i, v := range dst {
 				if v != sentinel {
@@ -292,9 +294,10 @@ func TestXCorrGo_DegenerateDirect(t *testing.T) {
 // The sentinel tests above cannot catch that in a SIMD kernel. Those that go
 // through XCorr have m < xcorrLagBlock, so the block loop never executes and
 // only the remainder path runs; TestXCorrGo_MatchesPerLagOracle calls the Go
-// path directly. Every other test that does reach the kernel passes dst with
-// len(dst) == m exactly, which leaves no room for an over-write to land in. This
-// is the only test where a SIMD kernel's dst over-write is observable.
+// path directly. Nearly every other test that does reach the kernel passes dst
+// with len(dst) == m exactly, which leaves no room for an over-write to land in.
+// TestXCorr_StaysInBounds would see one too, but runs on Linux only, and so would
+// TestXCorr_LagsAroundParts on 32-bit ARM.
 func TestXCorr_KernelHonoursDstBounds(t *testing.T) {
 	const sentinel = int32(-31337)
 	for _, xn := range []int{8, 16, 17, 32} {

@@ -88,21 +88,46 @@ for every int16 c except -32768, where MinInt32 saturates instead of wrapping.
 | `R13`, `R15` | Stack pointer, program counter | No |
 | `R14`    | Link register | Not in a leaf kernel: `$0` frames do not save it. A kernel with a frame may use it |
 | `R12`    | Linker trampoline scratch | Yes in a leaf kernel |
-| `R9`     | GOT temporary when dynamically linked | Yes in a kernel that references no global |
+| `R9`     | GOT temporary when dynamically linked | Yes after `GO_UNLESS_ARMV6`, in a kernel that references no other global |
 | `R0`-`R8` | General use (arguments arrive on the stack) | Yes |
 
 The kernels live in `*_arm.s` and `*_arm.go`, tagged `linux && arm.6`: `GOARM=5` has
 no SMLAD, and unaligned word loads are checked on Linux only. An operation with an
 ARMv6 kernel has its fallback for the remaining targets in `<pkg>_noasm.go`; every
-other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too. SMULL, SMMUL
-and SMMLA have mnemonics: `MULL Rm, Rn, (RdHi, RdLo)`, `MMUL Rm, Rn, Rd` and
-`MMULA Rm, Rn, Ra, Rd`. SMLAD, SMULTT, SSUB16 and SEL have none, so each is a `WORD` with
-its GNU-order name in the comment, which the suite checks against
-`golang.org/x/arch/arm/armasm` (it prints `R12` as `IP`).
+other operation stays in `<pkg>_other.go`, which 32-bit ARM builds too.
+`docs/assembly-encoding.md` lists the ARM instructions that Go has a mnemonic for and the
+encodings of the others, such as SMLAD. Each of those is a `WORD` with its GNU-order name in
+the comment, which the suite checks against `golang.org/x/arch/arm/armasm` (it prints `R12`
+as `IP` and `R14` as `LR`).
+
+Order a loop for ARM1176, which issues one instruction per cycle. A multiply can use
+a word four cycles after its load and an accumulator two cycles after the multiply before it,
+and an ALU instruction can use a word three cycles after its load. `MOVM` moves two registers
+in one cycle, two `MOVW` take two, and an unaligned `MOVW` keeps the load unit busy for two.
 
 `MOVM` faults on an address that is not word aligned. A `[]int16` often has one, and so
 can a `[]int32` made from bytes with unsafe. A kernel either does without `MOVM` or
-tests its pointers first and runs such a slice through a `MOVW` loop.
+tests its pointers first and runs such a slice through a loop without it.
+
+A kernel has no Go dispatcher, because a Go frame costs about 50 cycles per call on
+ARM1176. It is declared without a body in `<pkg>_arm.go` under the name the other targets
+use for the dispatcher (`dotI16`), and its first statement is `GO_UNLESS_ARMV6(·dotGo(SB))`,
+which jumps to the Go reference when `SIMD_DISABLE` cleared `hasARMv6`. A length threshold
+is rarely worth it: called like this, every kernel so far is at least as fast as its
+reference behind a dispatcher from one element up. `TestArmKernelDispatchRequiresARMv6`
+checks these rules:
+
+- The reference has exactly the signature of the kernel, because it finds the arguments
+  where the caller left them. It must not let its slices escape either: the `//go:noescape`
+  of the kernel speaks for it too (`TestArmReferencesDoNotEscape`).
+- A kernel never writes to its argument slots, and it leaves for a Go function only with
+  `RET ·f(SB)`, which drops the frame first. The garbage collector scans those slots with the
+  argument map of the Go function.
+- After the gate a kernel does not jump to its reference, which would hide that it never runs:
+  the results are bit-identical. Input that is left over goes to a Go function for that part.
+- A kernel without a frame returns with `WORD $0xE12FFF1E // BX LR`. Its `RET` would
+  assemble to `ADD $0, R14, R15`, which ARM1176 does not predict as a return. `BX (R14)` is
+  not an alternative: in Go assembly it is a call. A kernel with a frame returns with `RET`.
 
 ### AMD64: the dispatch guard is machine-checked, on three axes
 

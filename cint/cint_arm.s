@@ -2,7 +2,15 @@
 
 #include "textflag.h"
 
-// func mulARMv6(dst, a []int32, tw []int16)
+// GO_UNLESS_ARMV6 runs ref, the Go reference with the signature of the kernel, when
+// SIMD_DISABLE cleared the flag. Every kernel starts with it, see AGENTS.md.
+#define GO_UNLESS_ARMV6(ref) \
+	MOVBU ·hasARMv6(SB), R12 \
+	CMP   $0, R12            \
+	BNE   2(PC)              \
+	RET   ref
+
+// func mulCint(dst, a []int32, tw []int16)
 // C_MUL over len(dst)/2 complex pairs; a and tw must be at least as long as dst.
 //
 //	re = S_MUL(ar, br) - S_MUL(ai, bi)
@@ -12,7 +20,8 @@
 // each product from three multiplies instead. Each S_MUL is bits 15 to 46 of its
 // product, so it is truncated to int32 before the combine, as in mulGo. Both lanes of
 // a are read before either dst lane is stored, so dst may alias a exactly.
-TEXT ·mulARMv6(SB), NOSPLIT, $0-36
+TEXT ·mulCint(SB), NOSPLIT, $0-36
+	GO_UNLESS_ARMV6(·mulGo(SB))
 	MOVW  dst_base+0(FP), R0
 	MOVW  dst_len+4(FP), R3
 	MOVW  a_base+12(FP), R1
@@ -45,4 +54,4 @@ mul_loop:
 	BGE    mul_loop
 
 mul_done:
-	RET
+	WORD $0xE12FFF1E // BX LR
