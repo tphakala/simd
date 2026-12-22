@@ -775,7 +775,8 @@ func TestTier3AVX2Kernels_AllocFree(t *testing.T) {
 // passes ParityWithGo across the whole sweep and dies here.
 //
 // Neither test detects a pure over-READ, a widened load whose extra lanes never
-// reach the sum. That needs a guard page, which this suite does not do.
+// reach the sum. That needs a guard page: TestXCorr_StaysInBounds has one, for the kernel that
+// the host dispatches to.
 func TestXCorr4AMD64_LongWindowIsClamped(t *testing.T) {
 	for _, k := range xcorr4Kernels() {
 		t.Run(k.name, func(t *testing.T) {

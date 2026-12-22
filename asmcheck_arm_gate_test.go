@@ -28,17 +28,12 @@ const armGateMacro = "#define GO_UNLESS_ARMV6(ref) MOVBU ·hasARMv6(SB), R12 CMP
 const armReturn = "WORD $0xE12FFF1E"
 
 var (
-	armGateUse   = regexp.MustCompile(`^GO_UNLESS_ARMV6\(·\w+\(SB\)\)$`)
+	armGateUse   = regexp.MustCompile(`^GO_UNLESS_ARMV6\(·(\w+)\(SB\)\)$`)
 	armSymbol    = regexp.MustCompile(`·(\w+)\(SB\)`)
 	armSlotWrite = regexp.MustCompile(`, (\w+)\+\d+\(FP\)$`)
 	armComment   = regexp.MustCompile(`//.*`)
 	armContinued = regexp.MustCompile(`\\\s*\n`)
 )
-
-// armPartialKernels are the kernels that leave some of their input to a Go function
-// after the gate, with the input they leave. The results are bit-identical, so no parity
-// test notices a kernel that sends its input to Go by mistake.
-var armPartialKernels = map[string]string{}
 
 // TestArmKernelDispatchRequiresARMv6 asserts that every ARMv6 kernel runs only while
 // cpu.ARM.ARMv6 is set, and that every kernel can run. The kernels are bit-identical to
@@ -46,9 +41,9 @@ var armPartialKernels = map[string]string{}
 // or a kernel that SIMD_DISABLE turned off.
 //
 // A kernel is called without a Go dispatcher, so the gate is in the assembly: the first
-// statement is GO_UNLESS_ARMV6. A kernel without it has to be gated in Go, at every
-// reference. The package is parsed as linux/arm builds it, generic files included, because
-// that is where the callers are. AGENTS.md gives the reasons for the other rules.
+// statement is GO_UNLESS_ARMV6. The package is parsed as linux/arm builds it, generic files
+// included, because that is where the callers are. AGENTS.md gives the reasons for the other
+// rules.
 func TestArmKernelDispatchRequiresARMv6(t *testing.T) {
 	for _, file := range findAsm(t, "_arm.s") {
 		src, err := os.ReadFile(file)
@@ -89,21 +84,22 @@ func armGateProblems(src string, pf *pkgFuncs) []string {
 			report("%s: no Go declaration", k.name)
 			continue
 		}
-		if len(k.body) == 0 || !armGateUse.MatchString(k.body[0]) {
-			if ungated, refs := ungatedDispatches(k.name, pf, armv6GateIdents); refs == 0 || len(ungated) > 0 {
-				report("%s: does not start with GO_UNLESS_ARMV6, and these functions run it outside a "+
-					"branch that requires cpu.ARM.ARMv6: %q", k.name, ungated)
-			}
+		var gate []string
+		if len(k.body) > 0 {
+			gate = armGateUse.FindStringSubmatch(k.body[0])
+		}
+		if gate == nil {
+			report("%s: does not start with GO_UNLESS_ARMV6", k.name)
 			continue
 		}
-		checkArmBody(k, decl, pf, report)
+		checkArmBody(k, gate[1], decl, pf, report)
 	}
 	return problems
 }
 
-// checkArmBody reports what is wrong with the returns of a self-gating kernel, with its use of
-// the argument slots and with the Go functions it jumps to.
-func checkArmBody(k armKernel, decl *ast.FuncDecl, pf *pkgFuncs, report func(format string, args ...any)) {
+// checkArmBody reports what is wrong with the returns of a kernel, with its use of the argument
+// slots and with the Go functions it jumps to. ref is the reference that its gate names.
+func checkArmBody(k armKernel, ref string, decl *ast.FuncDecl, pf *pkgFuncs, report func(format string, args ...any)) {
 	wrongReturn := "RET"
 	if k.framed {
 		wrongReturn = armReturn
@@ -126,8 +122,8 @@ func checkArmBody(k armKernel, decl *ast.FuncDecl, pf *pkgFuncs, report func(for
 				// The jump leaves the arguments where they are, so the target reads
 				// them through its own signature.
 				report("%s %s jumps to %s %s", k.name, types.ExprString(decl.Type), sym[1], types.ExprString(target.Type))
-			case i > 0 && armPartialKernels[k.name] == "":
-				report("%s: jumps to %s after the gate and is not in armPartialKernels", k.name, sym[1])
+			case i > 0 && sym[1] == ref:
+				report("%s: jumps to its reference %s after the gate", k.name, ref)
 			}
 		}
 	}
@@ -203,22 +199,22 @@ func TestArmGateProblems(t *testing.T) {
 		ref     = "func kernelGo(a, b []int16) int32 { return 0 }\n"
 		caller  = "func Kernel(x, y []int16) int32 { return kernel(x, y) }\n"
 		prelude = "package p\n\nvar cpu struct{ ARM struct{ ARMv6 bool } }\n"
-		gated   = "func Gated(a, b []int16) int32 {\n\tif hasARMv6 {\n\t\treturn kernel(a, b)\n\t}\n\treturn kernelGo(a, b)\n}\n"
+		restGo  = "func kernelRest(a, b []int16) int32 { return 0 }\n"
 	)
 	const asm, src = macro + text + gate + rest, prelude + flag + decl + ref + caller
 	for _, tt := range []struct{ name, asm, src, want string }{
 		{"correct", asm, src, ""},
 		{"no TEXT", macro, src, "no TEXT line"},
 		{"gate after another statement", macro + text + zero + gate, src, "does not start with GO_UNLESS_ARMV6"},
-		{"no gate, one of two callers gated", macro + text + rest, src + gated, "does not start with GO_UNLESS_ARMV6"},
-		{"no gate, every caller gated", macro + text + rest, prelude + flag + decl + ref + gated, ""},
+		{"no gate", macro + text + rest, src, "does not start with GO_UNLESS_ARMV6"},
 		{"inverted gate", strings.Replace(asm, "BNE", "BEQ", 1), src, "the only macro"},
 		{"flag that is always set", asm, strings.Replace(src, flag, "var hasARMv6 = true\n", 1), "does not come from cpu.ARM.ARMv6"},
 		{"reference with another parameter", asm, strings.Replace(src, "kernelGo(a, b []int16)", "kernelGo(a []int16, b []int32)", 1), "jumps to kernelGo func(a []int16, b []int32) int32"},
 		{"reference with another result", asm, strings.Replace(src, ref, "func kernelGo(a, b []int16) int64 { return 0 }\n", 1), "jumps to kernelGo"},
 		{"reference in assembly", asm, strings.Replace(src, ref, "func kernelGo(a, b []int16) int32\n", 1), "not a Go function"},
 		{"called from dead code", asm, strings.Replace(src, "func Kernel(", "func unused(", 1), "no exported function"},
-		{"second jump to the reference", asm + "\tRET ·kernelGo(SB)\n", src, "not in armPartialKernels"},
+		{"second jump to the reference", asm + "\tRET ·kernelGo(SB)\n", src, "after the gate"},
+		{"jump to a function for the rest", asm + "\tRET ·kernelRest(SB)\n", src + restGo, ""},
 		{"jump that keeps the frame", asm + "\tB ·kernelGo(SB)\n", src, "without RET"},
 		{"jump hidden in a macro", "#define FALL_BACK RET ·kernelGo(SB)\n" + asm, src, "the only macro"},
 		{"RET without a frame", strings.Replace(asm, bxlr, "\tRET\n", 1), src, "not the return for its frame size"},

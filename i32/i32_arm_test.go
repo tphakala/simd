@@ -6,14 +6,14 @@ import (
 	"math"
 	"slices"
 	"testing"
-	"unsafe"
+
+	"github.com/tphakala/simd/internal/memtest"
 )
 
 // offsetI32 returns n elements and a MaxInt32 after them, starting off bytes past a
 // word boundary.
 func offsetI32(n, off int) []int32 {
-	buf := make([]int32, n+2)
-	s := unsafe.Slice((*int32)(unsafe.Add(unsafe.Pointer(&buf[0]), off)), n+1)
+	s := memtest.Offset[int32](n+1, off)
 	s[n] = math.MaxInt32
 	return s
 }

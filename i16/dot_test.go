@@ -74,9 +74,10 @@ func TestDotProduct(t *testing.T) {
 	}
 
 	// A hand-computed case that exceeds int16 but fits int32, pinning the
-	// widening independently of the reference. n=2 is below every dispatch
-	// threshold, so this exercises dotGo only; the kernels' widening is covered
-	// by the dotLengths sweeps below and by the direct kernel tests.
+	// widening independently of the reference. n=2 is below the dispatch threshold
+	// of amd64 and arm64, so this exercises dotGo there; the kernels' widening is
+	// covered by the dotLengths sweeps below and by the direct kernel tests.
+	// The ARMv6 kernel has no threshold and runs here too.
 	if got, want := DotProduct([]int16{1000, -2000}, []int16{3000, 4000}), int32(1000*3000+-2000*4000); got != want {
 		t.Errorf("DotProduct([1000,-2000],[3000,4000]) = %d, want %d", got, want)
 	}
@@ -125,9 +126,10 @@ func TestDotProduct_Clamp(t *testing.T) {
 // MinInt32 rather than saturate to MaxInt32. The length sweep walks the wrap
 // through every lane position and into the scalar tail.
 //
-// The three headline cases below are n=1, 2 and 4, all under every dispatch
-// threshold, so they pin the reference's semantics; the sweep and the direct
-// kernel tests are what reach PMADDWD and SMLAL. Note also that all-MinInt16
+// The three headline cases below are n=1, 2 and 4, all under the dispatch
+// thresholds of amd64 and arm64, so they pin the reference's semantics there; the
+// sweep and the direct kernel tests are what reach PMADDWD and SMLAL. The ARMv6
+// kernel, which has no threshold, runs them too. Note also that all-MinInt16
 // operands are sign-symmetric, so this test cannot catch a sign-extension or
 // lane error: that is TestDotProduct_ExtremeMix and the dotLengths sweeps.
 func TestDotProduct_MinInt16(t *testing.T) {

@@ -17,6 +17,11 @@ func dotShiftedOracle(a, b []int16, shift int) int32 {
 	return int32(sum) //nolint:gosec // deliberate truncation: this is the wrapping contract
 }
 
+// dotShifts holds the ends of the range, and 2 and 16 with their neighbors: between those two
+// the ARMv6 kernel runs another loop. A shift of 0 is left out, because the public function
+// does not pass it on to a kernel.
+var dotShifts = []int{1, 2, 15, 16, 17, 30, 31}
+
 // TestDotProductShifted sweeps every block and tail split against the oracle. MinInt16
 // sits at both ends of both operands, and one operand is longer than the other, so the
 // sweep also covers the clamp to the shorter one.
@@ -26,7 +31,7 @@ func TestDotProductShifted(t *testing.T) {
 		if n > 0 {
 			a[0], a[n-1], b[0], b[n-1] = math.MinInt16, math.MinInt16, math.MinInt16, math.MinInt16
 		}
-		for _, shift := range []int{0, 1, 2, 15, 16, 30, 31} {
+		for _, shift := range append([]int{0}, dotShifts...) {
 			want := dotShiftedOracle(a, b, shift)
 			if got := DotProductShifted(a, b, shift); got != want {
 				t.Fatalf("DotProductShifted n=%d shift=%d: got %d, want %d", n, shift, got, want)
@@ -90,7 +95,7 @@ func checkDotShiftedKernel(t *testing.T, kernel func(a, b []int16, shift int) in
 	for _, n := range dotLengths {
 		for off := range 4 {
 			a, b := base[off:off+n], other[off+1:off+1+n]
-			for _, shift := range []int{1, 15, 31} {
+			for _, shift := range dotShifts {
 				if got, want := kernel(a, b, shift), dotShiftedOracle(a, b, shift); got != want {
 					t.Fatalf("n=%d off=%d shift=%d: got %d, want %d", n, off, shift, got, want)
 				}

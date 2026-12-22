@@ -1,20 +1,23 @@
 //go:build linux && arm.6
 
+#include "go_asm.h"
 #include "textflag.h"
 
-// ARMv6 kernels that work on two int16 at a time. dotI16 and xcorr4ARMv6 use SMLAD,
-// which multiplies two pairs of int16 and adds both products to an int32. The additions
-// wrap (SMLAD only sets the sticky Q flag), so every result is bit-identical to the Go
-// reference. dotShiftedI16 needs every product on its own, so it uses SMULBB and SMULTT,
-// which multiply the lower and the upper halfwords. maxAbsI16 uses SSUB16 and SEL.
+// ARMv6 kernels that work on two int16 at a time: dotI16 and xcorrI16 with SMLAD,
+// dotShiftedI16 with SMLAWB and SMLAWT, maxAbsI16 with SSUB16 and SEL. The additions wrap
+// (the instructions only set the sticky Q flag), so every result is bit-identical to the Go
+// reference.
 //
 // Word loads fetch two int16 at once from addresses that are only 2-byte aligned.
-// A single-word MOVW (LDR) works there on Linux. Do not replace a pair of them with
-// MOVM or MOVD, which need word alignment.
+// A single-word MOVW (LDR) works there on Linux. MOVM needs word alignment, so only a
+// pointer that was tested for it may go through one.
 //
-// The Go assembler has no mnemonic for SMLAD, SMULTT, SSUB16 and SEL; SMULBB is MULBB.
-// The WORD comments name the instruction in GNU operand order: Rd, Rn, Rm, and for SMLAD
-// also Ra, where Rd = Rn.lo*Rm.lo + Rn.hi*Rm.hi + Ra.
+// The Go assembler has no mnemonic for the instructions spelled as WORD. Their comments name
+// them in GNU operand order: Rd, Rn, Rm, and for a multiply that accumulates also Ra. SMLAD
+// is Rd = Rn.lo*Rm.lo + Rn.hi*Rm.hi + Ra.
+//
+// dot_loop16, dotshifted_loop4 and xcorr_loop10 are ordered for ARM1176, whose latencies are
+// in AGENTS.md.
 
 // GO_UNLESS_ARMV6 runs ref, the Go reference with the signature of the kernel, when
 // SIMD_DISABLE cleared the flag. Every kernel starts with it, see AGENTS.md.
@@ -25,77 +28,153 @@
 	RET   ref
 
 // func dotI16(a, b []int16) int32
+// Loads a in pairs of words with MOVM, which takes one cycle where two MOVW take two, so a
+// has to be word aligned. b need not be.
 TEXT ·dotI16(SB), NOSPLIT, $0-28
 	GO_UNLESS_ARMV6(·dotGo(SB))
 	MOVW    a_base+0(FP), R0
 	MOVW    a_len+4(FP), R2
 	MOVW    b_base+12(FP), R1
-	MOVW    b_len+16(FP), R3
-	CMP     R3, R2
-	MOVW.GT R3, R2            // R2 = n = min(len(a), len(b))
-	MOVW    $0, R3            // R3 = sum
-	SUB.S   $8, R2
-	BLT     dot_tail
+	MOVW    b_len+16(FP), R4
+	MOVW    $0, R3            // R3 and R12 = the two halves of the sum
+	MOVW    $0, R12
+	CMP     R4, R2
+	MOVW.GT R4, R2            // R2 = n = min(len(a), len(b))
+	TST     $3, R0
+	BNE     dot_align
 
-dot_loop8:
-	MOVW.P 4(R0), R4
-	MOVW.P 4(R1), R5
-	MOVW.P 4(R0), R6
-	MOVW.P 4(R1), R7
-	WORD $0xE7033514 // SMLAD R3, R4, R5, R3
-	MOVW.P 4(R0), R4
-	MOVW.P 4(R1), R5
-	WORD $0xE7033716 // SMLAD R3, R6, R7, R3
-	MOVW.P 4(R0), R6
-	MOVW.P 4(R1), R7
-	WORD $0xE7033514 // SMLAD R3, R4, R5, R3
-	SUB.S  $8, R2
-	WORD $0xE7033716 // SMLAD R3, R6, R7, R3
-	BGE    dot_loop8
+dot_aligned:
+	SUB.S     $20, R2
+	BLT       dot_tail
+	MOVM.IA.W (R0), [R4,R5]
+	MOVW.P    4(R1), R8
+	MOVW.P    4(R1), R9
+
+// Each pass multiplies 16 elements and loads ahead the four that the next one starts with. To
+// load those only if another pass follows is slower on Cortex-A53.
+dot_loop16:
+	MOVM.IA.W (R0), [R6,R7]
+	WORD $0xE7033814 // SMLAD R3, R4, R8, R3
+	MOVW.P    4(R1), R8
+	WORD $0xE70CC915 // SMLAD IP, R5, R9, IP
+	MOVW.P    4(R1), R9
+	MOVM.IA.W (R0), [R4,R5]
+	WORD $0xE7033816 // SMLAD R3, R6, R8, R3
+	MOVW.P    4(R1), R8
+	WORD $0xE70CC917 // SMLAD IP, R7, R9, IP
+	MOVW.P    4(R1), R9
+	MOVM.IA.W (R0), [R6,R7]
+	WORD $0xE7033814 // SMLAD R3, R4, R8, R3
+	MOVW.P    4(R1), R8
+	WORD $0xE70CC915 // SMLAD IP, R5, R9, IP
+	MOVW.P    4(R1), R9
+	SUB.S     $16, R2
+	MOVM.IA.W (R0), [R4,R5]
+	WORD $0xE7033816 // SMLAD R3, R6, R8, R3
+	MOVW.P    4(R1), R8
+	WORD $0xE70CC917 // SMLAD IP, R7, R9, IP
+	MOVW.P    4(R1), R9
+	BGE       dot_loop16
+	WORD $0xE7033814 // SMLAD R3, R4, R8, R3
+	WORD $0xE70CC915 // SMLAD IP, R5, R9, IP
+	SUB       $4, R2
 
 dot_tail:
-	ADD.S $8, R2              // R2 = n % 8
-	BEQ   dot_done
+	ADD.S $16, R2             // R2 = the elements left - 4
+	BLT   dot_tail3
 
-dot_loop1:
-	MOVH.P 2(R0), R4
-	MOVH.P 2(R1), R5
-	MULA   R4, R5, R3, R3
-	SUB.S  $1, R2
-	BGT    dot_loop1
+dot_loop4:
+	MOVM.IA.W (R0), [R4,R5]
+	MOVW.P    4(R1), R8
+	MOVW.P    4(R1), R9
+	SUB.S     $4, R2
+	WORD $0xE7033814 // SMLAD R3, R4, R8, R3
+	WORD $0xE70CC915 // SMLAD IP, R5, R9, IP
+	BGE       dot_loop4
+
+dot_tail3:
+	TST    $2, R2             // the low two bits of R2 are still those of the elements left
+	BEQ    dot_tail1
+	MOVW.P 4(R0), R4
+	MOVW.P 4(R1), R5
+	WORD $0xE7033514 // SMLAD R3, R4, R5, R3
+
+dot_tail1:
+	TST    $1, R2
+	BEQ    dot_done
+	MOVH   0(R0), R4
+	MOVH   0(R1), R5
+	MULABB R4, R5, R3, R3
 
 dot_done:
+	ADD  R12, R3
 	MOVW R3, ret+24(FP)
 	WORD $0xE12FFF1E // BX LR
 
+// If only b is word aligned, the operands change places. If neither is, one element aligns an
+// a that starts in the middle of a word. An a that starts on an odd byte, which only unsafe
+// can make, never gets aligned, so all of it is done here.
+dot_align:
+	TST     $3, R1
+	MOVW.EQ b_base+12(FP), R0
+	MOVW.EQ a_base+0(FP), R1
+	BEQ     dot_aligned
+
+dot_peel:
+	SUB.S  $1, R2
+	BLT    dot_done
+	MOVH.P 2(R0), R4
+	MOVH.P 2(R1), R5
+	MULABB R4, R5, R3, R3
+	TST    $3, R0
+	BNE    dot_peel
+	B      dot_aligned
+
 // func dotShiftedI16(a, b []int16, shift int) int32
-// Sums (a[i]*b[i]) >> shift over len(a) elements; b must be at least as long. The shift
-// is part of each ADD.
+// Sums (a[i]*b[i]) >> shift over len(a) elements; b must be at least as long, and shift in
+// [1, 31].
+//
+// For a shift of 2 to 16, m = 1<<(16-shift) fits an int16. a[i]*m is exact in an int32, and
+// SMLAW keeps bits 16 to 47 of (a[i]*m)*b[i], which is (a[i]*b[i]) >> shift. That takes two
+// one-cycle instructions per element. Any other shift is part of an ADD.
 TEXT ·dotShiftedI16(SB), NOSPLIT, $0-32
 	GO_UNLESS_ARMV6(·dotShiftedGo(SB))
+	MOVW  shift+24(FP), R9
 	MOVW  a_base+0(FP), R0
 	MOVW  a_len+4(FP), R2
 	MOVW  b_base+12(FP), R1
-	MOVW  shift+24(FP), R12
-	MOVW  $0, R3              // R3 = sum
+	MOVW  $0, R3
 	SUB.S $4, R2
+	SUB   $2, R9, R4
 	BLT   dotshifted_tail
+	CMP   $14, R4
+	BHI   dotshifted_any
+	MOVW  $65536, R4
+	MOVW  R4>>R9, R9          // R9 = m
+	MOVW  $0, R12
+	MOVW  $0, R5              // the first pass adds the products of a word that is 0
+	MOVW  $0, R8
 
+// The two products of a word of a are formed one step before SMLAW adds them.
 dotshifted_loop4:
 	MOVW.P 4(R0), R4
-	MOVW.P 4(R1), R5
-	MOVW.P 4(R0), R6
+	MOVW.P 4(R1), R6
+	MULAWB R7, R8, R3, R3
+	MULAWT R7, R5, R12, R12
+	MULBB  R9, R4, R8
+	WORD $0xE16409A4 // SMULTB R4, R4, R9
+	MOVW.P 4(R0), R5
 	MOVW.P 4(R1), R7
-	MULBB  R4, R5, R8
-	WORD $0xE16405E4 // SMULTT R4, R4, R5
-	MULBB  R6, R7, R9
-	WORD $0xE16607E6 // SMULTT R6, R6, R7
-	ADD    R8->R12, R3
-	ADD    R4->R12, R3
-	ADD    R9->R12, R3
-	ADD    R6->R12, R3
+	MULAWB R6, R8, R3, R3
+	MULAWT R6, R4, R12, R12
 	SUB.S  $4, R2
+	MULBB  R9, R5, R8
+	WORD $0xE16509A5 // SMULTB R5, R5, R9
 	BGE    dotshifted_loop4
+	MULAWB R7, R8, R3, R3
+	MULAWT R7, R5, R12, R12
+	MOVW   shift+24(FP), R9
+	ADD    R12, R3
 
 dotshifted_tail:
 	ADD.S $4, R2              // R2 = n % 4
@@ -104,70 +183,171 @@ dotshifted_tail:
 dotshifted_loop1:
 	MOVH.P 2(R0), R4
 	MOVH.P 2(R1), R5
-	MULBB  R4, R5, R4
 	SUB.S  $1, R2
-	ADD    R4->R12, R3
+	MULBB  R4, R5, R4
+	ADD    R4->R9, R3
 	BGT    dotshifted_loop1
 
 dotshifted_done:
 	MOVW R3, ret+28(FP)
 	WORD $0xE12FFF1E // BX LR
 
-// func xcorr4ARMv6(dst []int32, x, y []int16)
-// Evaluates four consecutive lags in one pass over x. y holds len(x)+3 elements, the
-// window xcorrWindow returns; as in the other xcorr4 kernels, n is clamped to
-// len(y)-3 so that a wrong window gives a wrong number, not an out-of-bounds read.
-TEXT ·xcorr4ARMv6(SB), NOSPLIT, $0-36
-	MOVW    x_base+12(FP), R0
-	MOVW    x_len+16(FP), R2
-	MOVW    y_base+24(FP), R1
-	MOVW    y_len+28(FP), R3
-	SUB     $3, R3
-	CMP     R3, R2
-	MOVW.GT R3, R2            // R2 = n = min(len(x), len(y)-3)
-	MOVW    $0, R3            // R3..R6 = the sums of lags 0..3
-	MOVW    $0, R4
-	MOVW    $0, R5
-	MOVW    $0, R6
-	SUB.S   $2, R2
-	BLT     xcorr4_tail
-	MOVW    0(R1), R8         // y[0], y[1]
-	MOVW    2(R1), R9         // y[1], y[2]
+dotshifted_any:
+	MOVW.P 4(R0), R4
+	MOVW.P 4(R1), R5
+	MOVW.P 4(R0), R6
+	MOVW.P 4(R1), R7
+	MULBB  R4, R5, R8
+	WORD $0xE16405E4 // SMULTT R4, R4, R5
+	MULBB  R6, R7, R12
+	WORD $0xE16607E6 // SMULTT R6, R6, R7
+	ADD    R8->R9, R3
+	ADD    R4->R9, R3
+	ADD    R12->R9, R3
+	ADD    R6->R9, R3
+	SUB.S  $4, R2
+	BGE    dotshifted_any
+	B      dotshifted_tail
 
-// Lags 2 and 3 of one pass use the y pairs that lags 0 and 1 need in the next, so
-// R8 and R9 carry over and each pass loads two new pairs.
-xcorr4_loop2:
-	MOVW.P 4(R0), R7          // x[j], x[j+1]
-	ADD    $4, R1
-	SUB.S  $2, R2
+// func xcorrI16(dst []int32, x, y []int16)
+// Writes the lags that XCorr defines, a block of four per pass over x. x must not be empty,
+// which XCorr checks. y is read as two streams of words, one that starts at y[0] and one that
+// starts at y[1], so lags 0 and 2 use words of the first and lags 1 and 3 words of the
+// second, whatever the alignment of y is. Every word of y serves lag 2 or 3 of one word of x
+// and then lag 0 or 1 of the next.
+//
+// The first one to three lags may not fill a block, and xcorrRest in Go computes those from
+// the arguments. A call for more than xcorrMaxLags lags goes to xcorrLong in Go, which splits
+// it.
+TEXT ·xcorrI16(SB), NOSPLIT, $4-36
+	GO_UNLESS_ARMV6(·xcorrGo(SB))
+	MOVW   y_len+28(FP), R8
+	MOVW   x_len+16(FP), R2
+	MOVW   dst_len+4(FP), R7
+	SUB    R2, R8
+	CMP    R8, R7
+	ADD.GT $1, R8, R7         // R7 = the lags to write, min(len(dst), len(y)-len(x)+1)
+	SUB.S  $4, R7
+	BLT    xcorr_rest
+	CMP    $(const_xcorrMaxLags-4), R7
+	BGT    xcorr_long
+
+// The blocks run from the last one down, so the first lag of a block, R7, also ends the loop.
+xcorr_block:
+	MOVW  R7, lag-4(SP)
+	MOVW  y_base+24(FP), R1
+	MOVW  x_base+12(FP), R0
+	MOVW  x_len+16(FP), R2
+	ADD   R7<<1, R1
+	MOVW  $0, R3              // R3 to R6 = the sums of the four lags
+	MOVW  $0, R4
+	MOVW  $0, R5
+	MOVW  $0, R6
+	SUB.S $10, R2
+	BLT   xcorr_tail
+	MOVW.P 4(R0), R7          // x[0:2]
+	MOVW   2(R1), R9          // y[1:3]
+	MOVW.P 4(R1), R8          // y[0:2]
+	MOVW   2(R1), R14         // y[3:5]
+	MOVW.P 4(R1), R12         // y[2:4]
+
+// Ten elements of x per pass. Five words of x bring the registers back to the roles they
+// started with. Each step loads the next word of x and of both streams of y into the
+// registers it has finished with. The last step loads only if another pass follows, so
+// nothing is read past the end of x or y.
+xcorr_loop10:
 	WORD $0xE7033817 // SMLAD R3, R7, R8, R3
-	MOVW   0(R1), R8          // y[j+2], y[j+3]
+	MOVW.P 4(R0), R8
 	WORD $0xE7044917 // SMLAD R4, R7, R9, R4
-	MOVW   2(R1), R9          // y[j+3], y[j+4]
-	WORD $0xE7055817 // SMLAD R5, R7, R8, R5
-	WORD $0xE7066917 // SMLAD R6, R7, R9, R6
-	BGE    xcorr4_loop2
+	MOVW.P 4(R1), R9
+	WORD $0xE7055C17 // SMLAD R5, R7, IP, R5
+	WORD $0xE7066E17 // SMLAD R6, R7, LR, R6
+	MOVW   -2(R1), R7
 
-xcorr4_tail:
-	ADD.S $2, R2              // 1 left for an odd n, 0 or less otherwise
-	BLE   xcorr4_done
-	MOVH  0(R0), R7
-	MOVH  0(R1), R8
-	MOVH  2(R1), R9
-	MULA  R7, R8, R3, R3
-	MULA  R7, R9, R4, R4
-	MOVH  4(R1), R8
-	MOVH  6(R1), R9
-	MULA  R7, R8, R5, R5
-	MULA  R7, R9, R6, R6
+	WORD $0xE7033C18 // SMLAD R3, R8, IP, R3
+	MOVW.P 4(R0), R12
+	WORD $0xE7044E18 // SMLAD R4, R8, LR, R4
+	MOVW.P 4(R1), R14
+	WORD $0xE7055918 // SMLAD R5, R8, R9, R5
+	WORD $0xE7066718 // SMLAD R6, R8, R7, R6
+	MOVW   -2(R1), R8
 
-xcorr4_done:
-	MOVW dst_base+0(FP), R0
-	MOVW R3, 0(R0)
-	MOVW R4, 4(R0)
-	MOVW R5, 8(R0)
-	MOVW R6, 12(R0)
-	WORD $0xE12FFF1E // BX LR
+	WORD $0xE703391C // SMLAD R3, IP, R9, R3
+	MOVW.P 4(R0), R9
+	WORD $0xE704471C // SMLAD R4, IP, R7, R4
+	MOVW.P 4(R1), R7
+	WORD $0xE7055E1C // SMLAD R5, IP, LR, R5
+	WORD $0xE706681C // SMLAD R6, IP, R8, R6
+	MOVW   -2(R1), R12
+
+	WORD $0xE7033E19 // SMLAD R3, R9, LR, R3
+	MOVW.P 4(R0), R14
+	WORD $0xE7044819 // SMLAD R4, R9, R8, R4
+	MOVW.P 4(R1), R8
+	WORD $0xE7055719 // SMLAD R5, R9, R7, R5
+	WORD $0xE7066C19 // SMLAD R6, R9, IP, R6
+	MOVW   -2(R1), R9
+
+	SUB.S     $10, R2
+	WORD $0xE703371E // SMLAD R3, LR, R7, R3
+	MOVW.GE.P 4(R0), R7
+	WORD $0xE7044C1E // SMLAD R4, LR, IP, R4
+	MOVW.GE.P 4(R1), R12
+	WORD $0xE705581E // SMLAD R5, LR, R8, R5
+	WORD $0xE706691E // SMLAD R6, LR, R9, R6
+	MOVW.GE   -2(R1), R14
+	BGE       xcorr_loop10
+	SUB       $4, R1          // back to y for the next word of x
+
+xcorr_tail:
+	ADD.S $8, R2              // R2 = the elements of x left - 2
+	BLT   xcorr_tail1
+
+xcorr_loop2:
+	MOVW.P 4(R0), R7
+	MOVW   2(R1), R9
+	MOVW.P 4(R1), R8
+	MOVW   2(R1), R14
+	MOVW   0(R1), R12
+	WORD $0xE7033817 // SMLAD R3, R7, R8, R3
+	WORD $0xE7044917 // SMLAD R4, R7, R9, R4
+	SUB.S  $2, R2
+	WORD $0xE7055C17 // SMLAD R5, R7, IP, R5
+	WORD $0xE7066E17 // SMLAD R6, R7, LR, R6
+	BGE    xcorr_loop2
+
+xcorr_tail1:
+	TST    $1, R2
+	BEQ    xcorr_store
+	MOVH   0(R0), R7
+	MOVW   0(R1), R8
+	MOVW   4(R1), R12
+	MULABB R7, R8, R3, R3
+	WORD $0xE10448C7 // SMLABT R4, R7, R8, R4
+	MULABB R7, R12, R5, R5
+	WORD $0xE1066CC7 // SMLABT R6, R7, IP, R6
+
+xcorr_store:
+	MOVW  lag-4(SP), R7
+	MOVW  dst_base+0(FP), R0
+	ADD   R7<<2, R0
+	MOVW  R3, 0(R0)
+	MOVW  R4, 4(R0)
+	MOVW  R5, 8(R0)
+	MOVW  R6, 12(R0)
+	SUB.S $4, R7
+	BGE   xcorr_block
+
+xcorr_rest:
+	TST $3, R7
+	BNE xcorr_leftover
+	RET
+
+xcorr_leftover:
+	RET ·xcorrRest(SB)
+
+xcorr_long:
+	RET ·xcorrLong(SB)
 
 // func maxAbsI16(a []int16) int
 // Keeps the maximum and the minimum of each halfword: SSUB16 compares both halfwords,

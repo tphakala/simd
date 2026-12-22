@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,17 +31,21 @@ func compilerNotes(t *testing.T, goarch string, pkgs ...string) []byte {
 	return out
 }
 
-// TestPublicFunctionsInline asserts that the compiler inlines the public functions that are
-// small enough for it, so a call goes straight to the dispatcher or, on 32-bit ARM, to the
-// kernel. Several of them cost 79 or 80 of the 80 the inliner allows: one more statement adds
-// a stack frame to every call, and no other test fails. A new Go release that changes the
-// costs can fail it too, for the same reason.
+// TestPublicFunctionsInline asserts that the public functions of cint, i16 and i32 that inline
+// on both amd64 and 32-bit ARM keep doing so, which saves a stack frame in front of the
+// dispatcher or the ARMv6 kernel. Several of them cost 79 or 80 of the 80 the inliner allows:
+// one more statement adds the frame to every call, and no other test fails. A new Go release
+// that changes the costs can fail it too, for the same reason.
 func TestPublicFunctionsInline(t *testing.T) {
 	want := map[string][]string{
-		"i16": {"DotProduct", "MaxAbs", "XCorr"},
-		"i32": {"DotProduct", "MaxAbs", "ScaleQ31", "SumSqShiftedQ31"},
+		"cint": {"MulByScalar"},
+		"i16":  {"Abs", "DotProduct", "DotProductUnsafe", "MaxAbs", "MinMax", "Sum", "XCorr"},
+		"i32": {
+			"Abs", "Butterfly", "DotProduct", "MaxAbs", "MinMax", "ScaleQ15", "ScaleQ31", "Sum",
+			"SumSqShiftedQ31",
+		},
 	}
-	// The functions are in files that every target builds, so one 64-bit target is enough.
+	// The functions cost the same on arm64 as on amd64.
 	for _, goarch := range []string{"amd64", "arm"} {
 		for pkg, funcs := range want {
 			notes := compilerNotes(t, goarch, "./"+pkg)
@@ -58,7 +63,12 @@ func TestPublicFunctionsInline(t *testing.T) {
 // slices of stack memory, and with the kernels turned off those slices reach the Go
 // reference without the compiler knowing.
 func TestArmReferencesDoNotEscape(t *testing.T) {
-	for note := range strings.Lines(string(compilerNotes(t, "arm", "./cint", "./i16", "./i32"))) {
+	files := findAsm(t, "_arm.s")
+	pkgs := make([]string, len(files))
+	for i, file := range files {
+		pkgs[i] = "./" + filepath.Dir(file)
+	}
+	for note := range strings.Lines(string(compilerNotes(t, "arm", pkgs...))) {
 		// "to result" is a slice that the function returns to its caller.
 		if strings.Contains(note, "leaking param") && !strings.Contains(note, " to result ") {
 			t.Error(strings.TrimSpace(note))

@@ -1290,7 +1290,7 @@ NEON path, and `cpu.Info()` annotates this as `ARM64 NEON+FP16 (SVE detected, un
 `i16.XCorr`, `i16.MaxAbs`, `i32.DotProduct`, `i32.ScaleQ31`, `i32.GainQ31`,
 `i32.ShiftRight`, `i32.ShiftRightRound`, `i32.MaxAbs` and `cint.Mul` on Linux and
 Android with `GOARM=6` or later, and runs pure Go for everything else. On a Raspberry Pi Zero W
-(ARM1176) they are 1.8x to 4.9x faster than the pure-Go path at 240 elements and up.
+(ARM1176) they are 1.9x to 6.4x faster than the pure-Go path at 480 elements.
 
 The f16 per-architecture summary:
 
