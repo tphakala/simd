@@ -156,8 +156,8 @@ func TestRealFFT_Twiddles(t *testing.T) {
 
 // TestRealFFT_GoMatchesDFT compares the portable form with the defining sum in float64.
 func TestRealFFT_GoMatchesDFT(t *testing.T) {
-	// The fixed noise gives 137.3 dB or more at every length. Twiddles that are all off by
-	// one ulp give less than 135 dB from n = 256 up.
+	// The fixed noise gives 137.3 dB or more at every length. Twiddles that are all one
+	// ulp too large in magnitude give less than 135 dB from n = 256 up.
 	const minSNR = 136
 	for _, n := range realFFTSizes {
 		p := realFFTTestPlan(t, n, 1)
