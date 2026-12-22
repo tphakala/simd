@@ -64,7 +64,7 @@ func realFFTInputs(n int) []realFFTInput {
 		{"one infinity", sparse(1, func() float32 { return -inf })},
 		{"one NaN", sparse(1, func() float32 { return inf - inf })},
 	}...)
-	// An impulse at every offset of one butterfly's inputs, and at the last sample.
+	// Impulses at the first samples, inside the first half, at the middle and at the last sample.
 	for _, at := range []int{0, 1, 2, 3, n / 16, n/16 + 1, n / 2, n - 1} {
 		x := make([]float32, n)
 		x[at] = sign(1)
