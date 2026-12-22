@@ -372,13 +372,7 @@ func firstUseText(k asmcheck.X86Kernel) string {
 // parseAmd64Package parses every *_amd64.go file in dir once.
 func parseAmd64Package(t *testing.T, dir string) *pkgFuncs {
 	t.Helper()
-	return parseArchPackage(t, dir, "_amd64.go")
-}
-
-// parseArchPackage parses the files in dir whose names end in suffix.
-func parseArchPackage(t *testing.T, dir, suffix string) *pkgFuncs {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
+	paths, err := filepath.Glob(filepath.Join(dir, "*_amd64.go"))
 	if err != nil {
 		t.Fatalf("glob %s: %v", dir, err)
 	}
@@ -388,7 +382,7 @@ func parseArchPackage(t *testing.T, dir, suffix string) *pkgFuncs {
 		return strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_")
 	})
 	if len(paths) == 0 {
-		t.Fatalf("no *%s in %s, so no dispatch could be checked", suffix, dir)
+		t.Fatalf("no *_amd64.go in %s, so no dispatch could be checked", dir)
 	}
 	return parseFiles(t, paths)
 }

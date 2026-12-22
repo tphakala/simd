@@ -543,6 +543,9 @@ jobs:
           test -n "$pkgs"
           # shellcheck disable=SC2086 # one argument per package
           go test -count=1 -exec "$emu" ./cpu $pkgs
+          # Each kernel tests the flag itself and jumps to its Go reference when it is off.
+          # shellcheck disable=SC2086
+          SIMD_DISABLE=all go test -count=1 -exec "$emu" $pkgs
 
   avx512-sde:
     # Execute the AVX-512 dispatch tier under Intel SDE. Without this leg the

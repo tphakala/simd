@@ -25,6 +25,10 @@ These are native under Go's names: `MULL` (SMULL), `MULAL` (SMLAL), `MMUL` (SMMU
 `MULAWB` (SMLAWB). The operand order is `MMUL Rm, Rn, Rd`, `MMULA Rm, Rn, Ra, Rd` and
 `MULAL Rm, Rn, (RdHi, RdLo)`.
 
+`BX LR`, the return ARM1176 predicts, needs a WORD as well: `0xE12FFF1E`. `BX (R14)`
+assembles, but to a call that saves LR first, and `RET` in a function without a frame becomes
+`ADD $0, R14, R15`.
+
 ## ARM64: Go's assembler cannot express integer vector multiply
 
 Go's arm64 assembler rejects every integer vector multiply and multiply-accumulate

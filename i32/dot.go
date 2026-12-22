@@ -11,5 +11,5 @@ func DotProduct(a, b []int32) int64 {
 	if n == 0 {
 		return 0
 	}
-	return dotI32(a[:n], b[:n])
+	return dotI32(a[:n], b) // b[:n] would put this function over the inlining budget
 }

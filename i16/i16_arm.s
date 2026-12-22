@@ -2,11 +2,11 @@
 
 #include "textflag.h"
 
-// ARMv6 kernels that work on two int16 at a time. dotARMv6 and xcorr4ARMv6 use SMLAD,
+// ARMv6 kernels that work on two int16 at a time. dotI16 and xcorr4ARMv6 use SMLAD,
 // which multiplies two pairs of int16 and adds both products to an int32. The additions
 // wrap (SMLAD only sets the sticky Q flag), so every result is bit-identical to the Go
-// reference. dotShiftedARMv6 needs every product on its own, so it uses SMULBB and SMULTT,
-// which multiply the lower and the upper halfwords. maxAbsARMv6 uses SSUB16 and SEL.
+// reference. dotShiftedI16 needs every product on its own, so it uses SMULBB and SMULTT,
+// which multiply the lower and the upper halfwords. maxAbsI16 uses SSUB16 and SEL.
 //
 // Word loads fetch two int16 at once from addresses that are only 2-byte aligned.
 // A single-word MOVW (LDR) works there on Linux. Do not replace a pair of them with
@@ -16,8 +16,17 @@
 // The WORD comments name the instruction in GNU operand order: Rd, Rn, Rm, and for SMLAD
 // also Ra, where Rd = Rn.lo*Rm.lo + Rn.hi*Rm.hi + Ra.
 
-// func dotARMv6(a, b []int16) int32
-TEXT ·dotARMv6(SB), NOSPLIT, $0-28
+// GO_UNLESS_ARMV6 runs ref, the Go reference with the signature of the kernel, when
+// SIMD_DISABLE cleared the flag. Every kernel starts with it, see AGENTS.md.
+#define GO_UNLESS_ARMV6(ref) \
+	MOVBU ·hasARMv6(SB), R12 \
+	CMP   $0, R12            \
+	BNE   2(PC)              \
+	RET   ref
+
+// func dotI16(a, b []int16) int32
+TEXT ·dotI16(SB), NOSPLIT, $0-28
+	GO_UNLESS_ARMV6(·dotGo(SB))
 	MOVW    a_base+0(FP), R0
 	MOVW    a_len+4(FP), R2
 	MOVW    b_base+12(FP), R1
@@ -57,12 +66,13 @@ dot_loop1:
 
 dot_done:
 	MOVW R3, ret+24(FP)
-	RET
+	WORD $0xE12FFF1E // BX LR
 
-// func dotShiftedARMv6(a, b []int16, shift int) int32
+// func dotShiftedI16(a, b []int16, shift int) int32
 // Sums (a[i]*b[i]) >> shift over len(a) elements; b must be at least as long. The shift
 // is part of each ADD.
-TEXT ·dotShiftedARMv6(SB), NOSPLIT, $0-32
+TEXT ·dotShiftedI16(SB), NOSPLIT, $0-32
+	GO_UNLESS_ARMV6(·dotShiftedGo(SB))
 	MOVW  a_base+0(FP), R0
 	MOVW  a_len+4(FP), R2
 	MOVW  b_base+12(FP), R1
@@ -101,7 +111,7 @@ dotshifted_loop1:
 
 dotshifted_done:
 	MOVW R3, ret+28(FP)
-	RET
+	WORD $0xE12FFF1E // BX LR
 
 // func xcorr4ARMv6(dst []int32, x, y []int16)
 // Evaluates four consecutive lags in one pass over x. y holds len(x)+3 elements, the
@@ -157,13 +167,14 @@ xcorr4_done:
 	MOVW R4, 4(R0)
 	MOVW R5, 8(R0)
 	MOVW R6, 12(R0)
-	RET
+	WORD $0xE12FFF1E // BX LR
 
-// func maxAbsARMv6(a []int16) int
+// func maxAbsI16(a []int16) int
 // Keeps the maximum and the minimum of each halfword: SSUB16 compares both halfwords,
 // and SEL then picks each one by the outcome. Both start at 0, which cannot change the
 // result, max(max, -min).
-TEXT ·maxAbsARMv6(SB), NOSPLIT, $0-16
+TEXT ·maxAbsI16(SB), NOSPLIT, $0-16
+	GO_UNLESS_ARMV6(·maxAbsGo(SB))
 	MOVW  a_base+0(FP), R0
 	MOVW  a_len+4(FP), R1
 	MOVW  $0, R2              // the two maxima
@@ -232,4 +243,4 @@ max_done:
 	CMP     R2, R3
 	MOVW.GT R3, R2
 	MOVW    R2, ret+12(FP)
-	RET
+	WORD $0xE12FFF1E // BX LR
