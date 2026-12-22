@@ -1292,6 +1292,9 @@ const realFFTUnpackMinN = 2
 //
 // It is the float64 counterpart of f32.RealFFTUnpack.
 //
+// The kernels fuse the multiplies and adds of the odd term, so the exact bits can differ
+// across targets.
+//
 // Uses AVX2+FMA on AMD64, NEON on ARM64, with a pure Go fallback.
 func RealFFTUnpack(outRe, outIm, zRe, zIm, twRe, twIm []float64) {
 	n := len(zRe)

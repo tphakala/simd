@@ -624,7 +624,9 @@ func (p *STFTPlan) STFTPowerInto(dst, signal, window []float32, hop int, pad Pad
 // bins and returns that count. This is the same transform STFT runs per frame,
 // so RFFT on frame f of a NoPad STFT reproduces that frame's row. It is
 // allocation-free and reuses the plan scratch, so it is not safe for concurrent
-// use on one plan.
+// use on one plan. The exact bits can differ across targets, because the kernels
+// fuse multiplies and adds where the hardware can; [RealFFT] gives the same bits
+// on every target.
 func (p *STFTPlan) RFFT(dst []complex64, frame, window []float32) int {
 	nb := min(len(dst), p.NumBins())
 	if nb == 0 {

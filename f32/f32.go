@@ -1767,6 +1767,9 @@ func ButterflyComplexStage4(re, im []float32, span int,
 // outIm makes every bin wrong on every path. Pass outputs distinct from the
 // inputs and from each other.
 //
+// The kernels fuse the multiplies and adds of the odd term, so the exact bits can differ
+// across targets.
+//
 // Uses AVX+FMA on AMD64, NEON on ARM64, with pure Go fallback.
 func RealFFTUnpack(outRe, outIm, zRe, zIm, twRe, twIm []float32) {
 	n := len(zRe)
