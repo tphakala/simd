@@ -21,9 +21,11 @@ package asmcheck
 // no build, so it runs everywhere the test suite does.
 
 import (
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
+	"text/scanner"
 )
 
 // X86Level is the minimum x86 SIMD feature level an instruction requires.
@@ -186,6 +188,8 @@ var (
 	xmmOperandRe = regexp.MustCompile(`^X\d+$`)
 	// vectorOperandRe matches a complete Go assembler vector-register operand.
 	vectorOperandRe = regexp.MustCompile(`^[XYZ]\d+$`)
+	// highVectorOperandRe matches XMM/YMM registers outside the VEX register file.
+	highVectorOperandRe = regexp.MustCompile(`^[XY](1[6-9]|2\d|3[01])$`)
 	// fmaRe matches the FMA3 multiply-add family. The set is closed and regular:
 	// an optional N for the negated forms, ADD or SUB, an optional second ADD or
 	// SUB for the alternating VFMADDSUB/VFMSUBADD pair, one of the three operand
@@ -251,9 +255,15 @@ func evexShift(mnem, operands string) string {
 		if !ok || !strings.HasPrefix(strings.TrimSpace(count), "$") {
 			return ""
 		}
-		src, _, ok := strings.Cut(rest, ",")
-		src = strings.TrimSpace(src)
-		if ok && src != "" && !vectorOperandRe.MatchString(src) {
+		src, dst, ok := strings.Cut(rest, ",")
+		src, dst = strings.TrimSpace(src), strings.TrimSpace(dst)
+		if !ok || src == "" || dst == "" {
+			return ""
+		}
+		if highVectorOperandRe.MatchString(src) || highVectorOperandRe.MatchString(dst) {
+			return "EVEX immediate shift with XMM/YMM register 16-31"
+		}
+		if !vectorOperandRe.MatchString(src) {
 			return "EVEX immediate shift with memory source"
 		}
 	}
@@ -342,6 +352,53 @@ func x86InstrFeature(instr string) (feature X86Feature, reason string) {
 	return "", ""
 }
 
+// asmStatements splits on newlines and semicolons outside comments and literals.
+// As in Go's assembler, a newline inside a block comment does not end the
+// statement. The diagnostic line belongs to the first token, not the comment.
+func asmStatements(src string) iter.Seq2[int, string] {
+	return func(yield func(int, string) bool) {
+		var lex scanner.Scanner
+		lex.Init(strings.NewReader(src))
+		lex.Whitespace &^= 1 << '\n'
+		lex.Mode = scanner.ScanComments | scanner.ScanStrings | scanner.ScanChars
+		lex.Error = func(*scanner.Scanner, string) {} // best-effort classification, not syntax validation
+		var text strings.Builder
+		line, start := 0, 0
+		for {
+			tok := lex.Scan()
+			off := lex.Offset
+			switch tok {
+			case scanner.EOF, '\n', ';':
+				if line != 0 {
+					stmt := src[start:off]
+					if text.Len() != 0 {
+						text.WriteString(stmt)
+						stmt = text.String()
+					}
+					if !yield(line, strings.TrimSpace(stmt)) {
+						return
+					}
+				}
+				if tok == scanner.EOF {
+					return
+				}
+				line = 0
+				text.Reset()
+			case scanner.Comment:
+				if line != 0 {
+					text.WriteString(src[start:off])
+					text.WriteByte(' ')
+					start = lex.Pos().Offset
+				}
+			default:
+				if line == 0 {
+					line, start = lex.Line, off
+				}
+			}
+		}
+	}
+}
+
 // ScanX86Source parses every TEXT symbol in an AMD64 assembly source and reports
 // each one's required feature level together with the instructions that set it.
 // Kernels are returned in source order. Content before the first TEXT directive
@@ -349,49 +406,36 @@ func x86InstrFeature(instr string) (feature X86Feature, reason string) {
 func ScanX86Source(src string) []X86Kernel {
 	var out []X86Kernel
 	cur := -1
-	for i, raw := range strings.Split(src, "\n") {
-		line := stripAsmComment(raw)
-		if line == "" {
-			continue
-		}
-		if m := textRe.FindStringSubmatch(line); m != nil {
-			out = append(out, X86Kernel{Name: m[1], Line: i + 1})
+	for line, stmt := range asmStatements(src) {
+		if m := textRe.FindStringSubmatch(stmt); m != nil {
+			out = append(out, X86Kernel{Name: m[1], Line: line})
 			cur = len(out) - 1
 			continue
 		}
 		if cur < 0 {
 			continue
 		}
-		// Go assembly allows several statements on one line separated by ";",
-		// which the hand-encoded byte runs in i16 use. Classifying the raw line
-		// would see only the first statement and treat the rest as operands.
-		for stmt := range strings.SplitSeq(line, ";") {
-			stmt = strings.TrimSpace(stmt)
-			if stmt == "" {
-				continue
+		level, reason := x86InstrLevel(stmt)
+		feature, freason := x86InstrFeature(stmt)
+		// Recorded before the AVX1 skip below, so Uses keeps listing only
+		// what exceeds AVX1.
+		if k := &out[cur]; k.AVX == nil {
+			if needs, areason := x86InstrNeedsAVX(stmt); needs {
+				k.AVX = &X86Use{Line: line, Text: stmt, Level: level, Reason: areason}
 			}
-			level, reason := x86InstrLevel(stmt)
-			feature, freason := x86InstrFeature(stmt)
-			// Recorded before the AVX1 skip below, so Uses keeps listing only
-			// what exceeds AVX1.
-			if k := &out[cur]; k.AVX == nil {
-				if needs, areason := x86InstrNeedsAVX(stmt); needs {
-					k.AVX = &X86Use{Line: i + 1, Text: stmt, Level: level, Reason: areason}
-				}
-			}
-			if level == X86LevelAVX && feature == "" {
-				continue
-			}
-			if reason == "" {
-				reason = freason
-			}
-			k := &out[cur]
-			k.Uses = append(k.Uses, X86Use{
-				Line: i + 1, Text: stmt, Level: level, Feature: feature, Reason: reason,
-			})
-			if level > k.Level {
-				k.Level = level
-			}
+		}
+		if level == X86LevelAVX && feature == "" {
+			continue
+		}
+		if reason == "" {
+			reason = freason
+		}
+		k := &out[cur]
+		k.Uses = append(k.Uses, X86Use{
+			Line: line, Text: stmt, Level: level, Feature: feature, Reason: reason,
+		})
+		if level > k.Level {
+			k.Level = level
 		}
 	}
 	return out
