@@ -251,11 +251,11 @@ func FuzzI16MinMax(f *testing.F) {
 }
 
 // FuzzI16XCorr differentially fuzzes multi-lag correlation. The high-value bug
-// class is the lag blocking: the kernel evaluates 4 lags per call and the
-// dispatcher finishes the remainder with the dot kernel, so arbitrary lag
-// counts exercise that seam. It asserts the defining property directly, that
-// every lag equals the dot product at that offset, which also catches a kernel
-// that drifted from DotProduct even if xcorrGo drifted with it.
+// class is the lag blocking: every path evaluates 4 lags per pass over x and
+// does the remainder with a dot product, so arbitrary lag counts exercise that
+// seam. It asserts the defining property directly, that every lag equals the dot
+// product at that offset, which also catches a kernel that drifted from
+// DotProduct even if xcorrGo drifted with it.
 func FuzzI16XCorr(f *testing.F) {
 	// The body derives lags as lagsRaw%32+1, so a seed must pass lags-1 to run
 	// at the lag count it names. Passing lags directly shifts the whole set by

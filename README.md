@@ -824,7 +824,7 @@ The 16-bit integer counterpart to `i32`, serving two kinds of hot loop. First, r
 |                | `MaxAbs(a) int`            | Abs-max headroom probe, range `[0, 32768]` | 16x (AVX2) / 8x (NEON) |
 |                | `Sum(a) int32`             | Widening int16 total, wrapping int32       | 16x (AVX2) / 8x (NEON) |
 |                | `MinMax(a) (min, max)`     | Signed per-slice minimum and maximum, one pass | 16x (AVX2) / 8x (NEON) |
-| **Correlation**| `XCorr(dst, x, y)`         | Dot product of x against y at every lag    | 4 lags/call, 16x (AVX2) / 8x (SSE2/NEON) |
+| **Correlation**| `XCorr(dst, x, y)`         | Dot product of x against y at every lag    | 4 lags/pass, 16x (AVX2) / 8x (SSE2/NEON) |
 | **Element-wise**| `Abs(dst, a)`             | Wrapping absolute value (`abs(-32768) = -32768`) | 16x (AVX2) / 8x (NEON) |
 |                | `MulQ15(dst, a, b)`        | Rounding Q15 multiply (libopus `MULT16_16_P15`) | 16x (AVX2) / 8x (NEON) |
 

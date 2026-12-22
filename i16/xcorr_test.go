@@ -16,7 +16,7 @@ import (
 // its own reference drifted with it.
 //
 // The lag-blocking is where the bugs live. Every path evaluates 4 lags per
-// call and finishes the remainder with a dot product, so lag counts that are
+// pass over x and does the remainder with a dot product, so lag counts that are
 // not multiples of 4 exercise the seam, and each lag reads y at a different
 // offset (only one of which can be even-aligned).
 
