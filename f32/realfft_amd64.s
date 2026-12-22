@@ -46,13 +46,13 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
     VSUBPS Y2, Y1, Y9 \
     VADDPS Y2, Y1, Y1
 
-// ODD: DFT4 of the odd inputs. o0 to 0,32(R12), o2 to 64,96(R12), p = (Y10,Y11), r = (Y12,Y13).
+// ODD: DFT4 of the odd inputs. o0 = (Y14,Y15), o2 to 0,32(R12), p = (Y10,Y11), r = (Y12,Y13).
 #define ODD() \
     DFT4() \
-    VMOVAPS Y6, 0(R12) \
-    VMOVAPS Y7, 32(R12) \
-    VMOVAPS Y4, 64(R12) \
-    VMOVAPS Y5, 96(R12) \
+    VMOVAPS Y6, Y14 \
+    VMOVAPS Y7, Y15 \
+    VMOVAPS Y4, 0(R12) \
+    VMOVAPS Y5, 32(R12) \
     VADDPS Y9, Y8, Y10 \
     VSUBPS Y8, Y9, Y11 \
     VSUBPS Y0, Y1, Y12 \
@@ -63,12 +63,12 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
     VMULPS realFFTSqrtHalf<>(SB), Y13, Y13
 
 // BUTTERFLY0..3 follow DFT4 of the even inputs, in this order. Each leaves y[q] and y[q+4].
-// y0=(Y6,Y7) y4=(Y2,Y3)
+// y0=(Y6,Y7) y4=(Y2,Y3), frees Y14, Y15
 #define BUTTERFLY0() \
-    VSUBPS 0(R12), Y6, Y2 \
-    VSUBPS 32(R12), Y7, Y3 \
-    VADDPS 0(R12), Y6, Y6 \
-    VADDPS 32(R12), Y7, Y7
+    VSUBPS Y14, Y6, Y2 \
+    VSUBPS Y15, Y7, Y3 \
+    VADDPS Y14, Y6, Y6 \
+    VADDPS Y15, Y7, Y7
 
 // y1=(Y8,Y9) y5=(Y14,Y15), frees Y10, Y11
 #define BUTTERFLY1() \
@@ -79,10 +79,10 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
 
 // y2=(Y4,Y5) y6=(Y10,Y11)
 #define BUTTERFLY2() \
-    VSUBPS 96(R12), Y4, Y10 \
-    VADDPS 64(R12), Y5, Y11 \
-    VADDPS 96(R12), Y4, Y4 \
-    VSUBPS 64(R12), Y5, Y5
+    VSUBPS 32(R12), Y4, Y10 \
+    VADDPS 0(R12), Y5, Y11 \
+    VADDPS 32(R12), Y4, Y4 \
+    VSUBPS 0(R12), Y5, Y5
 
 // y3=(Y0,Y1) y7=(Y6,Y7), frees Y12, Y13; y0 must be gone
 #define BUTTERFLY3() \
@@ -90,6 +90,29 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
     VADDPS Y13, Y1, Y7 \
     VADDPS Y12, Y0, Y0 \
     VSUBPS Y13, Y1, Y1
+
+// START8: loads the eight points of a butterfly, AX bytes apart at SI (BX = 3*AX, R8 = SI+4*AX), and
+// runs the steps up to BUTTERFLY0.
+#define START8() \
+    VMOVUPS (SI)(AX*1), Y0 \
+    VMOVUPS 32(SI)(AX*1), Y1 \
+    VMOVUPS (SI)(BX*1), Y2 \
+    VMOVUPS 32(SI)(BX*1), Y3 \
+    VMOVUPS (R8)(AX*1), Y4 \
+    VMOVUPS 32(R8)(AX*1), Y5 \
+    VMOVUPS (R8)(BX*1), Y6 \
+    VMOVUPS 32(R8)(BX*1), Y7 \
+    ODD() \
+    VMOVUPS (SI), Y0 \
+    VMOVUPS 32(SI), Y1 \
+    VMOVUPS (SI)(AX*2), Y2 \
+    VMOVUPS 32(SI)(AX*2), Y3 \
+    VMOVUPS (R8), Y4 \
+    VMOVUPS 32(R8), Y5 \
+    VMOVUPS (R8)(AX*2), Y6 \
+    VMOVUPS 32(R8)(AX*2), Y7 \
+    DFT4() \
+    BUTTERFLY0()
 
 // TW: (re, im) *= the twiddle vectors at off(CX) and off+32(CX).
 #define TW(off, re, im, t0, t1) \
@@ -163,13 +186,13 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
     SUBPS X2, X5 \
     ADDPS X2, X1
 
-// ODDX: o0 to 0,16(R12), o2 to 32,48(R12), p = (X10,X11), r = (X12,X13).
+// ODDX: o0 = (X14,X15), o2 to 0,16(R12), p = (X10,X11), r = (X12,X13).
 #define ODDX() \
     DFT4X() \
-    MOVAPS X6, 0(R12) \
-    MOVAPS X7, 16(R12) \
-    MOVAPS X8, 32(R12) \
-    MOVAPS X9, 48(R12) \
+    MOVAPS X6, X14 \
+    MOVAPS X7, X15 \
+    MOVAPS X8, 0(R12) \
+    MOVAPS X9, 16(R12) \
     MOVAPS X4, X10 \
     ADDPS X5, X10 \
     MOVAPS X5, X11 \
@@ -183,14 +206,14 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
     MULPS realFFTSqrtHalf<>(SB), X12 \
     MULPS realFFTSqrtHalf<>(SB), X13
 
-// y0=(X6,X7) y4=(X2,X3)
+// y0=(X6,X7) y4=(X2,X3), frees X14, X15
 #define BUTTERFLY0X() \
     MOVAPS X6, X2 \
-    SUBPS 0(R12), X2 \
+    SUBPS X14, X2 \
     MOVAPS X7, X3 \
-    SUBPS 16(R12), X3 \
-    ADDPS 0(R12), X6 \
-    ADDPS 16(R12), X7
+    SUBPS X15, X3 \
+    ADDPS X14, X6 \
+    ADDPS X15, X7
 
 // y1=(X4,X5) y5=(X14,X15), frees X10, X11
 #define BUTTERFLY1X() \
@@ -204,11 +227,11 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
 // y2=(X8,X9) y6=(X10,X11)
 #define BUTTERFLY2X() \
     MOVAPS X8, X10 \
-    SUBPS 48(R12), X10 \
+    SUBPS 16(R12), X10 \
     MOVAPS X9, X11 \
-    ADDPS 32(R12), X11 \
-    ADDPS 48(R12), X8 \
-    SUBPS 32(R12), X9
+    ADDPS 0(R12), X11 \
+    ADDPS 16(R12), X8 \
+    SUBPS 0(R12), X9
 
 // y3=(X0,X1) y7=(X6,X7), frees X12, X13; y0 must be gone
 #define BUTTERFLY3X() \
@@ -218,6 +241,29 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
     ADDPS X13, X7 \
     ADDPS X12, X0 \
     SUBPS X13, X1
+
+// START8X: loads the eight points of a butterfly, AX bytes apart at SI (BX = 3*AX, R8 = SI+4*AX), and
+// runs the steps up to BUTTERFLY0X.
+#define START8X() \
+    MOVUPS (SI)(AX*1), X0 \
+    MOVUPS 16(SI)(AX*1), X1 \
+    MOVUPS (SI)(BX*1), X2 \
+    MOVUPS 16(SI)(BX*1), X3 \
+    MOVUPS (R8)(AX*1), X4 \
+    MOVUPS 16(R8)(AX*1), X5 \
+    MOVUPS (R8)(BX*1), X6 \
+    MOVUPS 16(R8)(BX*1), X7 \
+    ODDX() \
+    MOVUPS (SI), X0 \
+    MOVUPS 16(SI), X1 \
+    MOVUPS (SI)(AX*2), X2 \
+    MOVUPS 16(SI)(AX*2), X3 \
+    MOVUPS (R8), X4 \
+    MOVUPS 16(R8), X5 \
+    MOVUPS (R8)(AX*2), X6 \
+    MOVUPS 16(R8)(AX*2), X7 \
+    DFT4X() \
+    BUTTERFLY0X()
 
 // TWX: (re, im) *= the twiddle vectors at off(CX) and off+16(CX).
 #define TWX(off, re, im, t0, t1, t2) \
@@ -263,7 +309,7 @@ GLOBL realFFTReverse<>(SB), RODATA|NOPTR, $32
     MOVUPS r2, (off+192)(DI)
 
 // func realFFTFirstAVX2(out, src, window, tw *float32, l int)
-TEXT ·realFFTFirstAVX2(SB), NOSPLIT, $224-40
+TEXT ·realFFTFirstAVX2(SB), NOSPLIT, $160-40
     MOVQ out+0(FP), DI
     MOVQ src+8(FP), SI
     MOVQ window+16(FP), DX
@@ -287,17 +333,17 @@ loop:
     WINLOAD((R8)(AX*2), 32(R8)(AX*2), (R9)(AX*2), 32(R9)(AX*2), Y6, Y7)
     DFT4()
     BUTTERFLY0()
-    VMOVAPS Y6, 128(R12)
-    VMOVAPS Y7, 160(R12)
+    VMOVAPS Y6, 64(R12)
+    VMOVAPS Y7, 96(R12)
     BUTTERFLY1()
     BUTTERFLY2()
     BUTTERFLY3()
     TW(0, Y8, Y9, Y12, Y13)
     TW(64, Y4, Y5, Y12, Y13)
     TW(128, Y0, Y1, Y12, Y13)
-    VMOVAPS 128(R12), Y12
+    VMOVAPS 64(R12), Y12
     TRANS4(0, Y12, Y8, Y4, Y0, Y13, X12, X8, X0, X13)
-    VMOVAPS 160(R12), Y12
+    VMOVAPS 96(R12), Y12
     TRANS4(32, Y12, Y9, Y5, Y1, Y13, X12, X9, X1, X13)
     TW(192, Y2, Y3, Y12, Y13)
     TW(256, Y14, Y15, Y12, Y13)
@@ -317,7 +363,7 @@ loop:
     RET
 
 // func realFFTPassAVX2(out, in, tw *float32, s, l int)
-TEXT ·realFFTPassAVX2(SB), NOSPLIT, $160-40
+TEXT ·realFFTPassAVX2(SB), NOSPLIT, $96-40
     MOVQ out+0(FP), DI
     MOVQ in+8(FP), SI
     MOVQ tw+16(FP), CX
@@ -335,25 +381,7 @@ outer:
     LEAQ (DI)(R10*4), R9
     MOVQ R10, DX
 inner:
-    VMOVUPS (SI)(AX*1), Y0
-    VMOVUPS 32(SI)(AX*1), Y1
-    VMOVUPS (SI)(BX*1), Y2
-    VMOVUPS 32(SI)(BX*1), Y3
-    VMOVUPS (R8)(AX*1), Y4
-    VMOVUPS 32(R8)(AX*1), Y5
-    VMOVUPS (R8)(BX*1), Y6
-    VMOVUPS 32(R8)(BX*1), Y7
-    ODD()
-    VMOVUPS (SI), Y0
-    VMOVUPS 32(SI), Y1
-    VMOVUPS (SI)(AX*2), Y2
-    VMOVUPS 32(SI)(AX*2), Y3
-    VMOVUPS (R8), Y4
-    VMOVUPS 32(R8), Y5
-    VMOVUPS (R8)(AX*2), Y6
-    VMOVUPS 32(R8)(AX*2), Y7
-    DFT4()
-    BUTTERFLY0()
+    START8()
     VMOVUPS Y6, (DI)
     VMOVUPS Y7, 32(DI)
     BUTTERFLY1()
@@ -394,7 +422,7 @@ inner:
     RET
 
 // func realFFTLast8AVX2(outRe, outIm, in *float32, s int)
-TEXT ·realFFTLast8AVX2(SB), NOSPLIT, $160-32
+TEXT ·realFFTLast8AVX2(SB), NOSPLIT, $96-32
     MOVQ outRe+0(FP), DI
     MOVQ outIm+8(FP), CX
     MOVQ in+16(FP), SI
@@ -409,25 +437,7 @@ TEXT ·realFFTLast8AVX2(SB), NOSPLIT, $160-32
     LEAQ 31(SP), R12
     ANDQ $~31, R12
 loop:
-    VMOVUPS (SI)(AX*1), Y0
-    VMOVUPS 32(SI)(AX*1), Y1
-    VMOVUPS (SI)(BX*1), Y2
-    VMOVUPS 32(SI)(BX*1), Y3
-    VMOVUPS (R8)(AX*1), Y4
-    VMOVUPS 32(R8)(AX*1), Y5
-    VMOVUPS (R8)(BX*1), Y6
-    VMOVUPS 32(R8)(BX*1), Y7
-    ODD()
-    VMOVUPS (SI), Y0
-    VMOVUPS 32(SI), Y1
-    VMOVUPS (SI)(AX*2), Y2
-    VMOVUPS 32(SI)(AX*2), Y3
-    VMOVUPS (R8), Y4
-    VMOVUPS 32(R8), Y5
-    VMOVUPS (R8)(AX*2), Y6
-    VMOVUPS 32(R8)(AX*2), Y7
-    DFT4()
-    BUTTERFLY0()
+    START8()
     VMOVUPS Y6, (DI)
     VMOVUPS Y7, (CX)
     VMOVUPS Y2, (R9)
@@ -599,8 +609,8 @@ loop:
     WINLOADX((R8)(AX*2), 16(R8)(AX*2), (R9)(AX*2), 16(R9)(AX*2), X6, X7)
     DFT4X()
     BUTTERFLY0X()
-    MOVAPS X6, 0(R12)
-    MOVAPS X7, 16(R12)
+    MOVAPS X6, 32(R12)
+    MOVAPS X7, 48(R12)
     BUTTERFLY1X()
     TWX(0, X4, X5, X6, X7, X10)
     TWX(96, X2, X3, X6, X7, X10)
@@ -613,9 +623,9 @@ loop:
     BUTTERFLY3X()
     TWX(64, X0, X1, X2, X3, X12)
     TWX(192, X6, X7, X2, X3, X12)
-    MOVAPS 0(R12), X12
+    MOVAPS 32(R12), X12
     TRANS4X(0, X12, X4, X8, X0, X13)
-    MOVAPS 16(R12), X12
+    MOVAPS 48(R12), X12
     TRANS4X(16, X12, X5, X9, X1, X13)
     MOVAPS 64(R12), X12
     TRANS4X(32, X12, X14, X10, X6, X13)
@@ -632,7 +642,7 @@ loop:
     RET
 
 // func realFFTPassSSE2(out, in, tw *float32, s, l int)
-TEXT ·realFFTPassSSE2(SB), NOSPLIT, $80-40
+TEXT ·realFFTPassSSE2(SB), NOSPLIT, $48-40
     MOVQ out+0(FP), DI
     MOVQ in+8(FP), SI
     MOVQ tw+16(FP), CX
@@ -650,25 +660,7 @@ outer:
     LEAQ (DI)(R10*4), R9
     MOVQ R10, DX
 inner:
-    MOVUPS (SI)(AX*1), X0
-    MOVUPS 16(SI)(AX*1), X1
-    MOVUPS (SI)(BX*1), X2
-    MOVUPS 16(SI)(BX*1), X3
-    MOVUPS (R8)(AX*1), X4
-    MOVUPS 16(R8)(AX*1), X5
-    MOVUPS (R8)(BX*1), X6
-    MOVUPS 16(R8)(BX*1), X7
-    ODDX()
-    MOVUPS (SI), X0
-    MOVUPS 16(SI), X1
-    MOVUPS (SI)(AX*2), X2
-    MOVUPS 16(SI)(AX*2), X3
-    MOVUPS (R8), X4
-    MOVUPS 16(R8), X5
-    MOVUPS (R8)(AX*2), X6
-    MOVUPS 16(R8)(AX*2), X7
-    DFT4X()
-    BUTTERFLY0X()
+    START8X()
     MOVUPS X6, (DI)
     MOVUPS X7, 16(DI)
     BUTTERFLY1X()
@@ -708,7 +700,7 @@ inner:
     RET
 
 // func realFFTLast8SSE2(outRe, outIm, in *float32, s int)
-TEXT ·realFFTLast8SSE2(SB), NOSPLIT, $80-32
+TEXT ·realFFTLast8SSE2(SB), NOSPLIT, $48-32
     MOVQ outRe+0(FP), DI
     MOVQ outIm+8(FP), CX
     MOVQ in+16(FP), SI
@@ -723,25 +715,7 @@ TEXT ·realFFTLast8SSE2(SB), NOSPLIT, $80-32
     LEAQ 15(SP), R12
     ANDQ $~15, R12
 loop:
-    MOVUPS (SI)(AX*1), X0
-    MOVUPS 16(SI)(AX*1), X1
-    MOVUPS (SI)(BX*1), X2
-    MOVUPS 16(SI)(BX*1), X3
-    MOVUPS (R8)(AX*1), X4
-    MOVUPS 16(R8)(AX*1), X5
-    MOVUPS (R8)(BX*1), X6
-    MOVUPS 16(R8)(BX*1), X7
-    ODDX()
-    MOVUPS (SI), X0
-    MOVUPS 16(SI), X1
-    MOVUPS (SI)(AX*2), X2
-    MOVUPS 16(SI)(AX*2), X3
-    MOVUPS (R8), X4
-    MOVUPS 16(R8), X5
-    MOVUPS (R8)(AX*2), X6
-    MOVUPS 16(R8)(AX*2), X7
-    DFT4X()
-    BUTTERFLY0X()
+    START8X()
     MOVUPS X6, (DI)
     MOVUPS X7, (CX)
     MOVUPS X2, (R9)

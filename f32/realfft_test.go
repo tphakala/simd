@@ -37,16 +37,20 @@ func realFFTKernelPlans(tb testing.TB, n int) map[int]*RealFFT {
 	return plans
 }
 
-// realFFTFirstDiff returns the first index at which got and want differ in their bits, any
-// NaN being equal to any other, or -1.
-func realFFTFirstDiff(got, want []float32) int {
-	for i, w := range want {
-		g := got[i]
-		if math.Float32bits(g) != math.Float32bits(w) && (g == g || w == w) {
-			return i
+// realFFTDiff names the first bin in which got and want differ by bits, any NaN being equal
+// to any other, or returns "".
+func realFFTDiff(gotRe, gotIm, wantRe, wantIm []float32) string {
+	for _, part := range []struct {
+		name      string
+		got, want []float32
+	}{{"re", gotRe, wantRe}, {"im", gotIm, wantIm}} {
+		for k, want := range part.want {
+			if !bitsEqF32(part.got[k], want) {
+				return fmt.Sprintf("%s[%d] = %x, want %x", part.name, k, part.got[k], want)
+			}
 		}
 	}
-	return -1
+	return ""
 }
 
 func TestNewRealFFT_Sizes(t *testing.T) {
@@ -206,10 +210,11 @@ func TestRealFFT_GoldenBits(t *testing.T) {
 	for _, n := range realFFTSizes {
 		p := realFFTTestPlan(t, n, 1)
 		re, im := make([]float32, n/2+1), make([]float32, n/2+1)
+		inputs := realFFTInputs(n)
 		h := fnv.New64a()
 		var buf []byte
 		for _, window := range [][]float32{nil, realFFTWindow(n)} {
-			for _, in := range realFFTInputs(n) {
+			for _, in := range inputs {
 				for i := range re {
 					re[i], im[i] = nan, nan // a fresh slice would hide a missing store of zero
 				}
@@ -262,17 +267,11 @@ func TestRealFFT_PathsMatchGo(t *testing.T) {
 						re[i], im[i] = sentinel, sentinel
 					}
 					p.Forward(re[1:], im[1:], src[1:], window)
-					for _, part := range []struct {
-						name      string
-						got, want []float32
-					}{{"re", re, wantRe}, {"im", im, wantIm}} {
-						if k := realFFTFirstDiff(part.got[1:], part.want); k >= 0 {
-							t.Fatalf("n=%d lanes=%d %s window=%t: %s[%d] = %x, want %x", n, lanes, in.name,
-								window != nil, part.name, k, part.got[1+k], part.want[k])
-						}
-						if part.got[0] != sentinel || part.got[bins+1] != sentinel {
-							t.Fatalf("n=%d lanes=%d: wrote outside %s[:n/2+1]", n, lanes, part.name)
-						}
+					if diff := realFFTDiff(re[1:], im[1:], wantRe, wantIm); diff != "" {
+						t.Fatalf("n=%d lanes=%d %s window=%t: %s", n, lanes, in.name, window != nil, diff)
+					}
+					if re[0] != sentinel || re[bins+1] != sentinel || im[0] != sentinel || im[bins+1] != sentinel {
+						t.Fatalf("n=%d lanes=%d: wrote outside re[:n/2+1] or im[:n/2+1]", n, lanes)
 					}
 				}
 			}
@@ -334,28 +333,31 @@ func FuzzRealFFT(f *testing.F) {
 	f.Add(uint8(0), []byte{0, 0, 0x80, 0x3f})
 	f.Add(uint8(3), []byte{0, 0, 0, 0x80, 0xff, 0xff, 0x7f, 0x7f, 1, 0, 0, 0, 0, 0, 0, 0})
 	f.Add(uint8(4), []byte{0, 0, 0x80, 0x7f, 0, 0, 0xc0, 0x7f, 0xcd, 0xcc, 0x4c, 0x3e})
+	// Up to 2048, the first length with two middle passes and with more than one vector per
+	// inner loop of an 8-lane pass.
+	sizes := realFFTSizes[:5]
+	refs, plans := make([]*RealFFT, len(sizes)), make([]map[int]*RealFFT, len(sizes))
+	for i, n := range sizes {
+		refs[i], plans[i] = realFFTTestPlan(f, n, 1), realFFTKernelPlans(f, n)
+	}
 	f.Fuzz(func(t *testing.T, size uint8, raw []byte) {
 		v := f32sBits(raw)
 		if len(v) == 0 {
 			return
 		}
-		// 2048 is the first length with two middle passes and with more than one vector
-		// per inner loop of an 8-lane pass.
-		n := minRealFFT << (size % 5)
+		at := int(size) % len(sizes)
+		n := sizes[at]
 		src, window := make([]float32, n), make([]float32, n)
 		for i := range n {
 			src[i], window[i] = v[i%len(v)], v[len(v)-1-i%len(v)]
 		}
 		wantRe, wantIm := make([]float32, n/2+1), make([]float32, n/2+1)
 		re, im := make([]float32, n/2+1), make([]float32, n/2+1)
-		realFFTTestPlan(t, n, 1).Forward(wantRe, wantIm, src, window)
-		for lanes, p := range realFFTKernelPlans(t, n) {
+		refs[at].Forward(wantRe, wantIm, src, window)
+		for lanes, p := range plans[at] {
 			p.Forward(re, im, src, window)
-			if k := realFFTFirstDiff(re, wantRe); k >= 0 {
-				t.Fatalf("n=%d lanes=%d: re[%d] = %x, want %x", n, lanes, k, re[k], wantRe[k])
-			}
-			if k := realFFTFirstDiff(im, wantIm); k >= 0 {
-				t.Fatalf("n=%d lanes=%d: im[%d] = %x, want %x", n, lanes, k, im[k], wantIm[k])
+			if diff := realFFTDiff(re, im, wantRe, wantIm); diff != "" {
+				t.Fatalf("n=%d lanes=%d: %s", n, lanes, diff)
 			}
 		}
 	})

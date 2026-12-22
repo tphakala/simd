@@ -232,7 +232,7 @@ func (p *RealFFT) Forward(re, im, src, window []float32) {
 	}
 
 	zRe, zIm := out[:c+1], out[c+realFFTPad:n+realFFTPad+1]
-	zRe[c] = 0 // Z[N] is loaded and not used; clear what an earlier pass left there
+	zRe[c] = 0 // Z[N] is loaded and not used, but a subnormal left there would cost time
 	realFFTLast(zRe, zIm, in, s, m, p.lanes)
 	realFFTSplit(re, im, zRe, zIm, p.twSplit, p.lanes)
 	re[0], im[0] = zRe[0]+zIm[0], 0

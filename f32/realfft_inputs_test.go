@@ -59,8 +59,8 @@ func realFFTInputs(n int) []realFFTInput {
 		{"mixed zeros", fill(func(int) float32 { return sign(0) })},
 		{"subnormal", fill(func(int) float32 { return math.Float32frombits(uint32(next()) & 0x807FFFFF) })},
 		{"tiny", scaled(-118)},
-		{"huge", scaled(122)},
-		{"huge", scaled(124)},
+		{"huge 2^122", scaled(122)},
+		{"huge 2^124", scaled(124)},
 		{"one infinity", sparse(1, func() float32 { return -inf })},
 		{"one NaN", sparse(1, func() float32 { return inf - inf })},
 	}...)
