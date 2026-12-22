@@ -142,6 +142,46 @@ func TestScanX86Source(t *testing.T) {
 	}
 }
 
+// TestScanX86SourceShiftEncodings distinguishes the VEX and EVEX forms
+// without assembling or executing the source as part of the test suite.
+func TestScanX86SourceShiftEncodings(t *testing.T) {
+	check := func(instr string, want X86Level) {
+		t.Helper()
+		src := "TEXT ·shift(SB), NOSPLIT, $0-0\n    " + instr + "\n    RET\n"
+		kernels := ScanX86Source(src)
+		if len(kernels) != 1 {
+			t.Fatalf("ScanX86Source(%q) returned %d kernels, want 1", instr, len(kernels))
+		}
+		got := kernels[0]
+		if got.Level != want || !got.NeedsAVX() {
+			t.Errorf("ScanX86Source(%q) = level %v, needs AVX %t; want %v and true", instr, got.Level, got.NeedsAVX(), want)
+		}
+		if want == X86LevelAVX512 && (len(got.Uses) != 1 || got.Uses[0].Text != instr || got.Uses[0].Reason == "") {
+			t.Errorf("ScanX86Source(%q) uses = %+v, want one diagnostic for the instruction", instr, got.Uses)
+		}
+	}
+
+	for _, mnem := range []string{
+		"VPSLLW", "VPSLLD", "VPSLLQ", "VPSRLW", "VPSRLD", "VPSRLQ", "VPSRAW", "VPSRAD", "VPSLLDQ", "VPSRLDQ",
+	} {
+		check(mnem+" $7, (AX), X1", X86LevelAVX512)
+		check(mnem+" $7, 8(AX)(CX*4), Y1", X86LevelAVX512)
+		check(mnem+" $7, X0, X1", X86LevelAVX)
+		check(mnem+" $7, Y0, Y1", X86LevelAVX2)
+	}
+	check("VPSLLD $7, 123, X1", X86LevelAVX512)
+	check("VPSRLDQ $7, literal<>(SB), Y1", X86LevelAVX512)
+	check("VPSLLD (AX), X0, X1", X86LevelAVX)
+	check("VPSLLD (AX), Y0, Y1", X86LevelAVX2)
+
+	for _, mnem := range []string{"VPSRAQ", "VPROLD", "VPROLQ", "VPRORD", "VPRORQ"} {
+		check(mnem+" $7, X0, X1", X86LevelAVX512)
+	}
+	for _, mnem := range []string{"VPROLVD", "VPROLVQ", "VPRORVD", "VPRORVQ"} {
+		check(mnem+" X0, X1, X2", X86LevelAVX512)
+	}
+}
+
 // TestScanX86SourceEmpty checks a source with no TEXT symbols, and that
 // instructions appearing before the first TEXT are not attributed to a kernel.
 func TestScanX86SourceEmpty(t *testing.T) {

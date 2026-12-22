@@ -184,6 +184,8 @@ var (
 	maskOperandRe = regexp.MustCompile(`^K[0-7]$`)
 	// xmmOperandRe matches an operand that is exactly an XMM register.
 	xmmOperandRe = regexp.MustCompile(`^X\d+$`)
+	// vectorOperandRe matches a complete Go assembler vector-register operand.
+	vectorOperandRe = regexp.MustCompile(`^[XYZ]\d+$`)
 	// fmaRe matches the FMA3 multiply-add family. The set is closed and regular:
 	// an optional N for the negated forms, ADD or SUB, an optional second ADD or
 	// SUB for the alternating VFMADDSUB/VFMSUBADD pair, one of the three operand
@@ -235,6 +237,29 @@ func hasMaskOperand(operands string) bool {
 	return false
 }
 
+// evexShift reports the packed shifts and rotates that need EVEX even when
+// they have no ZMM operand, opmask or decorator.
+func evexShift(mnem, operands string) string {
+	switch mnem {
+	case "VPSRAQ", "VPROLD", "VPROLQ", "VPROLVD", "VPROLVQ", "VPRORD", "VPRORQ", "VPRORVD", "VPRORVQ":
+		return "AVX-512-only mnemonic"
+	case "VPSLLW", "VPSLLD", "VPSLLQ", "VPSRLW", "VPSRLD", "VPSRLQ", "VPSRAW", "VPSRAD", "VPSLLDQ", "VPSRLDQ":
+		// The immediate is first in Go assembly. In a valid immediate form,
+		// the second operand is either a vector register or a memory address.
+		// A non-immediate form can have a memory count under VEX.
+		count, rest, ok := strings.Cut(operands, ",")
+		if !ok || !strings.HasPrefix(strings.TrimSpace(count), "$") {
+			return ""
+		}
+		src, _, ok := strings.Cut(rest, ",")
+		src = strings.TrimSpace(src)
+		if ok && src != "" && !vectorOperandRe.MatchString(src) {
+			return "EVEX immediate shift with memory source"
+		}
+	}
+	return ""
+}
+
 // x86InstrLevel classifies one AMD64 instruction, returning the feature level it
 // needs and a short reason. Anything AVX1-legal, and anything that is not an
 // instruction at all, reports X86LevelAVX with an empty reason.
@@ -258,6 +283,9 @@ func x86InstrLevel(instr string) (level X86Level, reason string) {
 	}
 	if hasMaskOperand(operands) {
 		return X86LevelAVX512, "opmask operand"
+	}
+	if reason := evexShift(mnem, operands); reason != "" {
+		return X86LevelAVX512, reason
 	}
 	if avx2Mnemonics[mnem] {
 		return X86LevelAVX2, "AVX2-only mnemonic"
