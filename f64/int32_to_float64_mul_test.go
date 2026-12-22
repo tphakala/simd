@@ -70,9 +70,10 @@ func TestInt32ToFloat64MulMatchesFormula(t *testing.T) {
 // and nothing after that element is written.
 func TestInt32ToFloat64MulShortestLength(t *testing.T) {
 	const long, short = 40, 17
-	for _, tc := range []struct{ dst, src, b, want int }{
-		{short, long, long, short}, {long, short, long, short}, {long, long, short, short}, {0, long, long, 0}, {long, 0, long, 0}, {long, long, 0, 0},
+	for _, tc := range []struct{ dst, src, b int }{
+		{short, long, long}, {long, short, long}, {long, long, short}, {0, long, long}, {long, 0, long}, {long, long, 0},
 	} {
+		n := min(tc.dst, tc.src, tc.b)
 		dst, src, b := make([]float64, tc.dst), make([]int32, tc.src), make([]float64, tc.b)
 		for i := range dst {
 			dst[i] = -1
@@ -86,7 +87,7 @@ func TestInt32ToFloat64MulShortestLength(t *testing.T) {
 		Int32ToFloat64Mul(dst, src, b)
 		for i, got := range dst {
 			want := -1.0
-			if i < tc.want {
+			if i < n {
 				want = 1.5
 			}
 			if got != want {

@@ -44,9 +44,6 @@ func accumulateAdd64(dst, src []float64) { accumulateAdd64Go(dst, src) }
 func autocorrelate64(autoc, x []float64, maxLag int) {
 	autocorrelateGo(autoc, x, maxLag)
 }
-func int32ToFloat64Mul(dst []float64, src []int32, b []float64) {
-	int32ToFloat64MulGo(dst, src, b)
-}
 func interleave2_64(dst, a, b []float64)   { interleave2Go(dst, a, b) }
 func deinterleave2_64(a, b, src []float64) { deinterleave2Go(a, b, src) }
 func interleaveN64(dst []float64, srcs [][]float64, n int) {
@@ -95,6 +92,10 @@ func realFFTUnpack64(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 
 func realFFTPower64(dst, zRe, zIm, twRe, twIm []float64, n int) {
 	realFFTPower64Go(dst, zRe, zIm, twRe, twIm, n)
+}
+
+func int32ToFloat64Mul(dst []float64, src []int32, b []float64) {
+	int32ToFloat64MulGo(dst, src, b)
 }
 
 func vecMat(dst, x, m []float64, stride int) { vecMatGo(dst, x, m, stride) }

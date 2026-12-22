@@ -7537,8 +7537,7 @@ TEXT ·int32ToFloat64MulAVX(SB), NOSPLIT, $0-72
     XORL AX, AX                // AX = i
     LEAQ -4(CX), BX
     ANDQ $-8, BX               // BX = end of the loop, negative if len < 4
-    CMPQ AX, BX
-    JGE  i32mul_avx_tail4
+    JLE  i32mul_avx_tail4
 
 i32mul_avx_loop8:
     VCVTDQ2PD (SI)(AX*4), Y0

@@ -359,15 +359,6 @@ func convolveDecimate64Go(dst, signal, kernel []float64, factor, phase int) {
 	}
 }
 
-// int32ToFloat64MulGo is the reference for Int32ToFloat64Mul. src and b have the length
-// of dst.
-func int32ToFloat64MulGo(dst []float64, src []int32, b []float64) {
-	src, b = src[:len(dst)], b[:len(dst)]
-	for i := range dst {
-		dst[i] = float64(src[i]) * b[i]
-	}
-}
-
 func accumulateAdd64Go(dst, src []float64) {
 	for i := range dst {
 		dst[i] += src[i]
@@ -927,6 +918,15 @@ func realFFTPower64Go(dst, zRe, zIm, twRe, twIm []float64, n int) {
 		xRe := evenRe + oddRe
 		xIm := evenIm + oddIm
 		dst[k] = xRe*xRe + xIm*xIm
+	}
+}
+
+// int32ToFloat64MulGo is the reference for Int32ToFloat64Mul. src and b have the length
+// of dst.
+func int32ToFloat64MulGo(dst []float64, src []int32, b []float64) {
+	src, b = src[:len(dst)], b[:len(dst)]
+	for i := range dst {
+		dst[i] = float64(src[i]) * b[i]
 	}
 }
 

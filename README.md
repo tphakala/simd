@@ -412,7 +412,7 @@ streaming DSP. These are f32-specific and have no f64 equivalent by design.
 | AMD64 (SSE2)    | 4x float32  |
 | ARM64 (NEON)    | 4x float32  |
 
-**PCM conversion** (audio sample-format conversion, f32-specific; no f64 equivalent):
+**PCM conversion** (audio sample-format conversion, f32-specific; for int32 samples times a float64 window see `Int32ToFloat64Mul` in `f64`):
 
 | Function | Description | SIMD Width |
 | --- | --- | --- |

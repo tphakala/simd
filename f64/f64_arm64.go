@@ -286,21 +286,6 @@ func convolveValid64(dst, signal, kernel []float64) {
 	}
 }
 
-// minInt32Mul is the shortest input for the Int32ToFloat64Mul kernel: below it the Go
-// loop is faster.
-const minInt32Mul = 6
-
-func int32ToFloat64Mul(dst []float64, src []int32, b []float64) {
-	if hasNEON && len(dst) >= minInt32Mul {
-		int32ToFloat64MulNEON(dst, src, b)
-		return
-	}
-	int32ToFloat64MulGo(dst, src, b)
-}
-
-//go:noescape
-func int32ToFloat64MulNEON(dst []float64, src []int32, b []float64)
-
 func convolveDecimate64(dst, signal, kernel []float64, factor, phase int) {
 	// Mirror dotProduct's NEON length threshold (>= 2) so the fused kernel and a
 	// per-window DotProductUnsafe pick the same backend, keeping results identical.
@@ -721,6 +706,21 @@ func reluNEON64(dst, src []float64)
 
 //go:noescape
 func tanhNEON64(dst, src []float64)
+
+// minInt32Mul is the shortest input for the Int32ToFloat64Mul kernel: below it a call that
+// takes the Go loop is faster.
+const minInt32Mul = 6
+
+func int32ToFloat64Mul(dst []float64, src []int32, b []float64) {
+	if hasNEON && len(dst) >= minInt32Mul {
+		int32ToFloat64MulNEON(dst, src, b)
+		return
+	}
+	int32ToFloat64MulGo(dst, src, b)
+}
+
+//go:noescape
+func int32ToFloat64MulNEON(dst []float64, src []int32, b []float64)
 
 // VecMat block widths: columns per NEON kernel call.
 const (
