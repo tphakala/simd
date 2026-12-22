@@ -48,7 +48,7 @@ var avx2GatedAVXKernels = map[string]string{
 	"f32/f32_amd64.s:powElemAVX":             f32LogGate,
 	"f32/f32_amd64.s:int16ToFloat32ScaleAVX": "f32_amd64.go int16ToFloat32Scale: cpu.X86.AVX2",
 
-	// f64: same shape as f32, plus VPERMPD in the autocorrelation and unpack steps.
+	// f64: same shape as f32, plus VPERMPD in the unpack steps.
 	"f64/f64_amd64.s:interleave3AVX":   "f64_amd64.go interleaveN64: cpu.X86.AVX2",
 	"f64/f64_amd64.s:deinterleave3AVX": "f64_amd64.go deinterleaveN64: cpu.X86.AVX2",
 	"f64/f64_amd64.s:deinterleave6AVX": "f64_amd64.go deinterleaveN64: cpu.X86.AVX2",
@@ -58,7 +58,6 @@ var avx2GatedAVXKernels = map[string]string{
 	"f64/f64_amd64.s:logAVX":           f64LogGate,
 	"f64/f64_amd64.s:powAVX":           f64LogGate,
 	"f64/f64_amd64.s:powElemAVX":       f64LogGate,
-	"f64/f64_amd64.s:autocorrStep4AVX": "f64_amd64.go autocorrelate64: hasAVX2 early-out",
 	"f64/f64_amd64.s:realFFTUnpackAVX": "f64_amd64.go realFFTUnpack64: hasAVX2 && cpu.X86.FMA",
 	"f64/f64_amd64.s:realFFTPowerAVX":  "f64_amd64.go realFFTPower64: hasAVX2 && cpu.X86.FMA",
 }

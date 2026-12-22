@@ -17,6 +17,7 @@
 // internally, where a single fused rounding is correct. [VecMat] never contracts
 // either: each column is summed from +0.0 in row order with separately rounded
 // products, bit-identical on every path, NaN bit patterns aside.
+// [Autocorrelate] sums each lag under the same rule.
 // [ButterflyComplexStage] never fuses either and is bit-identical on every path;
 // [ButterflyComplex] and [ButterflyComplexStage4] fuse, and are tolerance-stable
 // only. The no-fuse contract is asmcheck-enforced (see TestNoFMAContract in the
@@ -506,27 +507,30 @@ func DotProductBatch(results []float64, rows [][]float64, vec []float64) {
 //
 //	autoc[lag] = Σ x[i]*x[i-lag]  for i in lag..len(x)-1
 //
-// summed left to right with separate multiply and add. The AVX2 and NEON
-// kernels vectorize ACROSS lags (one accumulator lane per lag, never fusing the
-// multiply-add), so every build produces byte-identical results to the pure-Go
-// reference. This is the LPC autocorrelation step used by FLAC-style encoders,
-// where the quantized predictor coefficients (hence the output bytes) depend on
-// the exact rounding of this reduction.
+// Each lag is summed from +0.0 in ascending i, and every product rounds to float64
+// before it is added. The multiply and the add are never fused, on any architecture, so
+// every non-NaN result has the bits of the scalar loop
 //
-// Preconditions: maxLag >= 0 and len(autoc) >= maxLag+1. Lags beyond len(x)-1
-// (whose sums are empty) are written as 0. Processes lags 0..min(maxLag,
-// len(autoc)-1).
+//	sum := 0.0
+//	for i := lag; i < len(x); i++ { sum += float64(x[i] * x[i-lag]) }
+//
+// on every path (amd64 AVX, arm64 NEON, and the pure-Go fallback). A NaN appears exactly
+// where that loop gives one; its bit pattern is unspecified. The kernels vectorize across
+// lags, one lane per lag. This is the autocorrelation step of FLAC-style linear prediction,
+// where the quantized coefficients depend on the exact rounding of these sums.
+//
+// Up to v1.20.0 arm64 fused the multiply and the add, as did the pure-Go loop on other
+// architectures where the compiler fuses, so results from there differ in the last bits.
+//
+// Processes lags 0..min(maxLag, len(autoc)-1). Lags beyond len(x)-1, whose sums are empty,
+// are written as 0. If maxLag is negative or x is empty, nothing is written. autoc must
+// not overlap x.
 func Autocorrelate(autoc, x []float64, maxLag int) {
+	maxLag = min(maxLag, len(autoc)-1)
 	if maxLag < 0 || len(x) == 0 {
 		return
 	}
-	if maxLag > len(autoc)-1 {
-		maxLag = len(autoc) - 1
-	}
-	if maxLag < 0 {
-		return
-	}
-	autocorrelate64(autoc, x, maxLag)
+	autocorrelate64(autoc[:maxLag+1], x)
 }
 
 // ConvolveValid computes valid convolution of signal with kernel.

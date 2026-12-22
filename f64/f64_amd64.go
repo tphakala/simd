@@ -21,8 +21,8 @@ const (
 // Used by min64/max64 to determine when to fall back to scalar code.
 var minSIMDElements = minAVXElements
 
-// hasAVX2 gates the autocorrelation kernel, which needs VPERMPD (AVX2). It uses
-// a direct dispatch rather than the init-time function pointers above.
+// hasAVX2 gates the real-FFT unpack and power kernels, which need VPERMPD (AVX2). They
+// use a direct dispatch rather than the init-time function pointers below.
 var hasAVX2 = cpu.X86.AVX2
 
 // Function pointer types for SIMD operations
@@ -459,45 +459,74 @@ func dotProductBatchKernel(useAVX512 bool, results []float64, rows [][]float64, 
 	}
 }
 
-// autocorrelate64 computes autoc[lag] for lag in 0..maxLag. On AVX2 it
-// vectorizes ACROSS lags: four consecutive lags share one accumulator register,
-// each lane summing its lag's x[i]*x[i-lag] terms in increasing-i order with
-// separate VMULPD+VADDPD (never FMA), so the result is bit-identical to
-// autocorrelateGo. The triangular prologue (i < pmax) is seeded in scalar Go;
-// the kernel then sweeps the rectangular steady region i in pmax..n-1 where
-// every per-lag window load is in bounds. Without AVX2, or when the block is
-// too short to have a steady region, it falls back to the scalar reference.
-func autocorrelate64(autoc, x []float64, maxLag int) {
-	const lanes = 4
-	n := len(x)
-	groups := (maxLag + lanes) / lanes // ceil((maxLag+1)/lanes)
-	pmax := groups*lanes - 1           // steady-region start = padded max lag
-	if !hasAVX2 || n <= pmax {
-		autocorrelateGo(autoc, x, maxLag)
+const (
+	// minAutocorrAVX is the shortest x for the Autocorrelate kernels: below it the Go
+	// loops are faster.
+	minAutocorrAVX = 8
+
+	autocorrLags4  = 4  // lags in one autocorrStep4AVX pass
+	autocorrLags16 = 16 // lags in one autocorrStep16AVX pass
+)
+
+func autocorrelate64(autoc, x []float64) {
+	if cpu.X86.AVX && len(x) >= minAutocorrAVX {
+		autocorrelateAVX(autoc, x)
 		return
 	}
-	autocorrTriangularSeed(autoc, x, maxLag, pmax)
-	count := n - pmax
-	bcast := &x[pmax]
-	for g := range groups {
-		base := g * lanes
-		// window points at x[pmax-base-(lanes-1)]; the kernel loads `lanes`
-		// ascending elements there and reverses them so lane j accumulates lag
-		// base+j. Both pmax-base-(lanes-1) >= 0 and the final read index
-		// n-1-base stay in bounds for every group.
-		window := &x[pmax-base-(lanes-1)]
-		if base+lanes-1 <= maxLag {
-			autocorrStep4AVX(&autoc[base], bcast, window, count)
-			continue
+	autocorrelateGo(autoc, x)
+}
+
+// autocorrelateAVX makes one pass over x per 16 lags, and a 4-lag pass if at most 4
+// lags are left. A pass for the lags from base on is the correlation of y = x[base:]
+// with x at lags 0..15. The four chains of additions in a 16-lag pass overlap, so it costs
+// far less than four 4-lag passes. The 4-lag pass has the cheaper start.
+func autocorrelateAVX(autoc, x []float64) {
+	for base := 0; base < len(autoc); base += autocorrLags16 {
+		out := autoc[base:]
+		if base >= len(x) {
+			clear(out) // empty sums
+			return
 		}
-		// Final partial group (maxLag+1 not a multiple of lanes): run the kernel
-		// over a padded stack buffer and copy back only the real lags. The pad
-		// lanes accumulate valid-but-unused lags and are discarded.
-		var buf [lanes]float64
-		realLanes := maxLag + 1 - base
-		copy(buf[:realLanes], autoc[base:maxLag+1])
-		autocorrStep4AVX(&buf[0], bcast, window, count)
-		copy(autoc[base:maxLag+1], buf[:realLanes])
+		y := x[base:]
+		if len(out) <= autocorrLags4 && len(y) >= autocorrLags4 {
+			autocorrPass4AVX(out, x, y)
+			return
+		}
+		autocorrPass16AVX(out[:min(autocorrLags16, len(out))], x, y)
+	}
+}
+
+// autocorrPass4AVX writes the first len(out) <= 4 lags of y against x. It needs
+// len(y) >= 4.
+func autocorrPass4AVX(out, x, y []float64) {
+	const h = autocorrLags4 - 1
+	acc := autocorrHead4(x, y)
+	autocorrStep4AVX(&acc[0], &y[h], &x[0], len(y)-h)
+	for lag := range out {
+		out[lag] = acc[(h-lag)&h]
+	}
+}
+
+// autocorrPass16AVX writes the first len(out) <= 16 lags of y against x. The first 15
+// samples of y have no partner in x at the higher lags, so they run on a copy of x with
+// 15 zeros in front: a product with a zero leaves the sum at +0.0. Only an infinity or a
+// NaN times a zero does not. Every zero product of a sample also goes to lag 15, so that
+// sum is then NaN, and the Go loop computes these 15 samples again.
+func autocorrPass16AVX(out, x, y []float64) {
+	const h = autocorrLags16 - 1
+	var acc [autocorrLags16]float64 // acc[h-lag]
+	var head [2 * h]float64
+	copy(head[h:], x)
+	n := min(len(y), h)
+	autocorrStep16AVX(&acc[0], &y[0], &head[0], n)
+	if acc[0] != 0 {
+		autocorrHeadGo(acc[:], x, y[:n])
+	}
+	if len(y) > h {
+		autocorrStep16AVX(&acc[0], &y[h], &x[0], len(y)-h)
+	}
+	for lag := range out {
+		out[lag] = acc[(h-lag)&h]
 	}
 }
 
@@ -776,8 +805,7 @@ func realFFTUnpack64(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 	// realFFTUnpackAVX needs AVX2, not just AVX+FMA: the reversed load uses VPERMPD
 	// and the constants use register-source VBROADCASTSD plus VPCMPEQD/VPSLLQ on
 	// YMM, all AVX2-only. Gating on plain AVX would let an AVX1+FMA part (e.g. AMD
-	// Piledriver) reach it and SIGILL. hasAVX2 is the same guard the other VPERMPD
-	// users in this package use (autocorrelate64, interleaveN64).
+	// Piledriver) reach it and SIGILL.
 	// n > minAVXElements means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
 	if hasAVX2 && cpu.X86.FMA && n > minAVXElements {
 		realFFTUnpackAVX(outRe, outIm, zRe, zIm, twRe, twIm, n)
@@ -934,15 +962,16 @@ func dotProductAVX(a, b []float64) float64
 //go:noescape
 func dotProduct4AVX(results, row0, row1, row2, row3, vec *float64, n int)
 
-// autocorrStep4AVX accumulates the steady region of four autocorrelation lags.
-// acc points at four contiguous seeded accumulators (lags base..base+3);
-// broadcast at x[pmax] and window at x[pmax-base-3] advance one element per
-// iteration for count iterations. Each step does acc += x[i] * reverse(window)
-// with separate VMULPD+VADDPD so the per-lag sum order matches the scalar
-// reference exactly. See autocorrelate64.
+// autocorrStep4AVX adds y[i]*win[i+j] to acc[j] for j in 0..3 and i in 0..n-1, in
+// ascending i. It reads win[0:n+3] and needs n >= 1.
 //
 //go:noescape
-func autocorrStep4AVX(acc, broadcast, window *float64, count int)
+func autocorrStep4AVX(acc, y, win *float64, n int)
+
+// autocorrStep16AVX is autocorrStep4AVX for j in 0..15. It reads win[0:n+15].
+//
+//go:noescape
+func autocorrStep16AVX(acc, y, win *float64, n int)
 
 //go:noescape
 func convolveDecimateAVX(dst, signal, kernel []float64, factor, phase int)

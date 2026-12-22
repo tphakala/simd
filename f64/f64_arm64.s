@@ -1837,41 +1837,237 @@ cvma_neon_absmax:
     FMOVD F6, ret+48(FP)
     RET
 
-// func autocorrStep2NEON(acc, broadcast, window *float64, count int)
-// Steady-region accumulation for two autocorrelation lags at once. V0 holds the
-// two seeded accumulators (lanes = lags base..base+1). Each iteration broadcasts
-// x[i] (LD1R), loads the two ascending window samples, swaps them with EXT #8 so
-// lane j carries x[i-(base+j)], then fuses the multiply-add with FMLA.
+// func autocorrStepNEON(acc, y, win *float64, n, regs int)
+// acc[j] += y[i]*win[i+j] for j in 0..2*regs-1, i ascending from 0 to n-1, n >= 1 and
+// regs in {1, 2, 4, 5, 7}. The sums are the lanes of V16 and up. Separate FMUL and FADD,
+// never FMLA: the product rounds before the add, as in autocorrelateGo.
 //
-// FMLA (one rounding) is deliberate: Go's arm64 compiler fuses the scalar
-// reference's `sum += x[i]*x[i-lag]` into FMADDD, so the fused kernel is what
-// reproduces autocorrelateGo bit-for-bit on arm64. (The amd64 backend does not
-// fuse, so the AVX2 kernel uses separate VMULPD+VADDPD to match its own
-// fallback.) broadcast (X1) and window (X2) advance one float64 per iteration.
-// Registers are fixed by the hand-encoded WORDs: X0=acc, X1=broadcast,
-// X2=window; V0=acc, V1=x[i], V2=window/temp.
-TEXT ·autocorrStep2NEON(SB), NOSPLIT, $0-32
+// From two registers up, the products of a sample (V1 and up) are added in the next
+// iteration, between the multiplies of the next sample. Each loop then issues two vector
+// operations per cycle on Cortex-A76, all that core has: close to regs cycles per sample.
+// Two things cost speed there. An LD1R in place of FMUL by element takes 1.2 to 1.5 cycles
+// per sample. A loop at an unlucky address falls into a slower rhythm, up to 12% at 4, 5
+// and 7 registers, so the NOOPs give each loop the start that measured best.
+TEXT ·autocorrStepNEON(SB), NOSPLIT, $0-40
     MOVD acc+0(FP), R0
-    MOVD broadcast+8(FP), R1
-    MOVD window+16(FP), R2
-    MOVD count+24(FP), R3
+    MOVD y+8(FP), R1
+    MOVD win+16(FP), R2
+    MOVD n+24(FP), R3
+    MOVD regs+32(FP), R4
+    CMP $2, R4
+    BGT autocorr_neon_4plus
+    BEQ autocorr_neon_2
 
-    WORD $0x4C407C00           // LD1 {V0.2D}, [X0]   seeded accumulators (lags base, base+1)
-    CBZ R3, autocorr2_done
+    FMOVQ (R0), F16
+    PCALIGN $32
 
-autocorr2_loop:
-    WORD $0x4D40CC21           // LD1R {V1.2D}, [X1]  V1 = x[i] in both lanes
-    WORD $0x4C407C42           // LD1 {V2.2D}, [X2]   V2 = [x[i-base-1], x[i-base]]
-    WORD $0x6E024042           // EXT V2.16B, V2.16B, V2.16B, #8   swap -> [x[i-base], x[i-base-1]]
-    WORD $0x4E61CC40           // FMLA V0.2D, V2.2D, V1.2D   V0 += x[i]*window (fused, matches Go FMADDD)
-    ADD $8, R1
+autocorr_neon_1_loop:
+    FMOVD.P 8(R1), F0
+    FMOVQ (R2), F24
     ADD $8, R2
-    SUB $1, R3
-    CBNZ R3, autocorr2_loop
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    SUBS $1, R3
+    BNE autocorr_neon_1_loop
+    FMOVQ F16, (R0)
+    RET
 
-    WORD $0x4C007C00           // ST1 {V0.2D}, [X0]   store the two lag accumulators
+autocorr_neon_2:
+    FLDPQ (R0), (F16, F17)
+    FMOVD.P 8(R1), F0
+    FLDPQ (R2), (F24, F25)
+    ADD $8, R2
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    SUBS $1, R3
+    BEQ autocorr_neon_2_last
+    PCALIGN $16
+    NOOP
+    NOOP
 
-autocorr2_done:
+autocorr_neon_2_loop:
+    FMOVD.P 8(R1), F0
+    FLDPQ (R2), (F24, F25)
+    ADD $8, R2
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    SUBS $1, R3
+    BNE autocorr_neon_2_loop
+
+autocorr_neon_2_last:
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    FSTPQ (F16, F17), (R0)
+    RET
+
+autocorr_neon_4plus:
+    CMP $5, R4
+    BGT autocorr_neon_7
+    BEQ autocorr_neon_5
+    FLDPQ (R0), (F16, F17)
+    FLDPQ 32(R0), (F18, F19)
+    FMOVD.P 8(R1), F0
+    FLDPQ (R2), (F24, F25)
+    FLDPQ 32(R2), (F26, F27)
+    ADD $8, R2
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    WORD $0x4FC09343           // FMUL V3.2D, V26.2D, V0.D[0]
+    WORD $0x4FC09364           // FMUL V4.2D, V27.2D, V0.D[0]
+    SUBS $1, R3
+    BEQ autocorr_neon_4_last
+    PCALIGN $16
+    NOOP
+    NOOP
+
+autocorr_neon_4_loop:
+    FMOVD.P 8(R1), F0
+    FLDPQ (R2), (F24, F25)
+    FLDPQ 32(R2), (F26, F27)
+    ADD $8, R2
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    WORD $0x4E63D652           // FADD V18.2D, V18.2D, V3.2D
+    WORD $0x4FC09343           // FMUL V3.2D, V26.2D, V0.D[0]
+    WORD $0x4E64D673           // FADD V19.2D, V19.2D, V4.2D
+    WORD $0x4FC09364           // FMUL V4.2D, V27.2D, V0.D[0]
+    SUBS $1, R3
+    BNE autocorr_neon_4_loop
+
+autocorr_neon_4_last:
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4E63D652           // FADD V18.2D, V18.2D, V3.2D
+    WORD $0x4E64D673           // FADD V19.2D, V19.2D, V4.2D
+    FSTPQ (F16, F17), (R0)
+    FSTPQ (F18, F19), 32(R0)
+    RET
+
+autocorr_neon_5:
+    FLDPQ (R0), (F16, F17)
+    FLDPQ 32(R0), (F18, F19)
+    FMOVQ 64(R0), F20
+    FMOVD.P 8(R1), F0
+    FMOVQ (R2), F24
+    FMOVQ 16(R2), F25
+    FMOVQ 32(R2), F26
+    FMOVQ 48(R2), F27
+    FMOVQ 64(R2), F28
+    ADD $8, R2
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    WORD $0x4FC09343           // FMUL V3.2D, V26.2D, V0.D[0]
+    WORD $0x4FC09364           // FMUL V4.2D, V27.2D, V0.D[0]
+    WORD $0x4FC09385           // FMUL V5.2D, V28.2D, V0.D[0]
+    SUBS $1, R3
+    BEQ autocorr_neon_5_last
+    PCALIGN $16
+    NOOP
+    NOOP
+
+autocorr_neon_5_loop:
+    FMOVD.P 8(R1), F0
+    FMOVQ (R2), F24
+    FMOVQ 16(R2), F25
+    FMOVQ 32(R2), F26
+    FMOVQ 48(R2), F27
+    FMOVQ 64(R2), F28
+    ADD $8, R2
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    WORD $0x4E63D652           // FADD V18.2D, V18.2D, V3.2D
+    WORD $0x4E64D673           // FADD V19.2D, V19.2D, V4.2D
+    WORD $0x4FC09343           // FMUL V3.2D, V26.2D, V0.D[0]
+    WORD $0x4FC09364           // FMUL V4.2D, V27.2D, V0.D[0]
+    WORD $0x4E65D694           // FADD V20.2D, V20.2D, V5.2D
+    WORD $0x4FC09385           // FMUL V5.2D, V28.2D, V0.D[0]
+    SUBS $1, R3
+    BNE autocorr_neon_5_loop
+
+autocorr_neon_5_last:
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4E63D652           // FADD V18.2D, V18.2D, V3.2D
+    WORD $0x4E64D673           // FADD V19.2D, V19.2D, V4.2D
+    WORD $0x4E65D694           // FADD V20.2D, V20.2D, V5.2D
+    FSTPQ (F16, F17), (R0)
+    FSTPQ (F18, F19), 32(R0)
+    FMOVQ F20, 64(R0)
+    RET
+
+autocorr_neon_7:
+    FLDPQ (R0), (F16, F17)
+    FLDPQ 32(R0), (F18, F19)
+    FLDPQ 64(R0), (F20, F21)
+    FMOVQ 96(R0), F22
+    FMOVD.P 8(R1), F0
+    FMOVQ (R2), F24
+    FMOVQ 16(R2), F25
+    FMOVQ 32(R2), F26
+    FMOVQ 48(R2), F27
+    FMOVQ 64(R2), F28
+    FMOVQ 80(R2), F29
+    FMOVQ 96(R2), F30
+    ADD $8, R2
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    WORD $0x4FC09343           // FMUL V3.2D, V26.2D, V0.D[0]
+    WORD $0x4FC09364           // FMUL V4.2D, V27.2D, V0.D[0]
+    WORD $0x4FC09385           // FMUL V5.2D, V28.2D, V0.D[0]
+    WORD $0x4FC093A6           // FMUL V6.2D, V29.2D, V0.D[0]
+    WORD $0x4FC093C7           // FMUL V7.2D, V30.2D, V0.D[0]
+    SUBS $1, R3
+    BEQ autocorr_neon_7_last
+    PCALIGN $16
+    NOOP
+    NOOP
+    NOOP
+
+autocorr_neon_7_loop:
+    FMOVD.P 8(R1), F0
+    FMOVQ (R2), F24
+    FMOVQ 16(R2), F25
+    FMOVQ 32(R2), F26
+    FMOVQ 48(R2), F27
+    FMOVQ 64(R2), F28
+    FMOVQ 80(R2), F29
+    FMOVQ 96(R2), F30
+    ADD $8, R2
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    WORD $0x4E63D652           // FADD V18.2D, V18.2D, V3.2D
+    WORD $0x4E64D673           // FADD V19.2D, V19.2D, V4.2D
+    WORD $0x4FC09343           // FMUL V3.2D, V26.2D, V0.D[0]
+    WORD $0x4FC09364           // FMUL V4.2D, V27.2D, V0.D[0]
+    WORD $0x4E65D694           // FADD V20.2D, V20.2D, V5.2D
+    WORD $0x4E66D6B5           // FADD V21.2D, V21.2D, V6.2D
+    WORD $0x4FC09385           // FMUL V5.2D, V28.2D, V0.D[0]
+    WORD $0x4FC093A6           // FMUL V6.2D, V29.2D, V0.D[0]
+    WORD $0x4E67D6D6           // FADD V22.2D, V22.2D, V7.2D
+    WORD $0x4FC093C7           // FMUL V7.2D, V30.2D, V0.D[0]
+    SUBS $1, R3
+    BNE autocorr_neon_7_loop
+
+autocorr_neon_7_last:
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4E63D652           // FADD V18.2D, V18.2D, V3.2D
+    WORD $0x4E64D673           // FADD V19.2D, V19.2D, V4.2D
+    WORD $0x4E65D694           // FADD V20.2D, V20.2D, V5.2D
+    WORD $0x4E66D6B5           // FADD V21.2D, V21.2D, V6.2D
+    WORD $0x4E67D6D6           // FADD V22.2D, V22.2D, V7.2D
+    FSTPQ (F16, F17), (R0)
+    FSTPQ (F18, F19), 32(R0)
+    FSTPQ (F20, F21), 64(R0)
+    FMOVQ F22, 96(R0)
     RET
 
 // func dotProduct4NEON(results, row0, row1, row2, row3, vec *float64, n int)

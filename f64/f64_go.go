@@ -365,37 +365,48 @@ func accumulateAdd64Go(dst, src []float64) {
 	}
 }
 
-// autocorrelateGo is the pure-Go reference autocorrelation. For each lag in
-// 0..maxLag it sums x[i]*x[i-lag] over i in lag..len(x)-1, left to right with
-// separate multiply and add. It is the bit-exact contract the AVX2 and NEON
-// kernels reproduce: each lag is an independent accumulator fed in increasing-i
-// order, so vectorizing ACROSS lags (one lane per lag, separate mul+add, never
-// FMA) yields identical bytes to this loop on every build.
-func autocorrelateGo(autoc, x []float64, maxLag int) {
-	n := len(x)
-	for lag := 0; lag <= maxLag; lag++ {
+// autocorrelateGo is the reference for Autocorrelate: autoc[lag] is the sum of
+// x[i]*x[i-lag] over i in lag..len(x)-1, from +0.0 in ascending i. The float64
+// conversion makes each product round before the add, which the Go specification otherwise
+// lets a compiler fuse (arm64 and others do).
+func autocorrelateGo(autoc, x []float64) {
+	for lag := range autoc {
 		var sum float64
-		for i := lag; i < n; i++ {
-			sum += x[i] * x[i-lag]
+		if lag < len(x) {
+			y := x[lag:]
+			w := x[:len(y)]
+			for i, v := range y {
+				sum += float64(v * w[i])
+			}
 		}
 		autoc[lag] = sum
 	}
 }
 
-// autocorrTriangularSeed fills autoc[lag] (lag in 0..maxLag) with the partial
-// sum over the prologue samples i in lag..pmax-1, left to right. The SIMD
-// kernels then continue each lag's accumulator over the steady region
-// i in pmax..n-1, so the complete sum is accumulated in the same order as
-// autocorrelateGo and stays bit-identical. pmax is the padded steady-region
-// start (a multiple-of-lanes boundary) chosen so every vectorized load is in
-// bounds. Shared by the amd64 and arm64 orchestrators.
-func autocorrTriangularSeed(autoc, x []float64, maxLag, pmax int) {
-	for lag := 0; lag <= maxLag; lag++ {
-		var s float64
-		for i := lag; i < pmax; i++ {
-			s += x[i] * x[i-lag]
+// autocorrHead4 returns the sums of lags 3, 2, 1 and 0 of y against x over the first
+// three samples of y, in the order the kernels keep their accumulators. A 4-lag pass
+// continues from i = 3, where every lag has its sample. The 0 + turns a first product
+// of -0 into +0, as a sum from +0.0 does.
+func autocorrHead4(x, y []float64) [4]float64 {
+	_, _ = x[2], y[2]
+	return [4]float64{
+		0,
+		0 + float64(y[2]*x[0]),
+		0 + float64(y[1]*x[0]) + float64(y[2]*x[1]),
+		0 + float64(y[0]*x[0]) + float64(y[1]*x[1]) + float64(y[2]*x[2]),
+	}
+}
+
+// autocorrHeadGo sets acc[len(acc)-1-lag] to the sum of y[i]*x[i-lag] over i in
+// lag..len(y)-1. It replaces the sums of a zero-padded head that an infinity or a NaN
+// spoiled.
+func autocorrHeadGo(acc, x, y []float64) {
+	for lag := range acc {
+		var sum float64
+		for i := lag; i < len(y); i++ {
+			sum += float64(y[i] * x[i-lag])
 		}
-		autoc[lag] = s
+		acc[len(acc)-1-lag] = sum
 	}
 }
 
