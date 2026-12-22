@@ -168,6 +168,9 @@ same test flagged in the ARM64 FMA caveat above).
 - The amd64 ISA-level and dispatch checks do not expand macros. A kernel whose AVX2
   instructions all sit in macros counts as having none and escapes the gate check, so keep
   some in the `TEXT`. The upper-state check does expand them, labels and jumps included.
+- `TestNoFMAContract` does not expand macros either, so a fused instruction inside one
+  escapes it. List a file whose arithmetic sits in macros in `singleRoundingFiles`, where
+  `TestNoFMAInSingleRoundingFiles` reads every line, `#define` bodies included.
 - The preprocessor replaces a parameter name wherever it stands as a word. On arm64 a
   parameter `P` breaks `VLD2.P`, and `D` or `S` breaks `V2.D[1]`. Use longer names there.
 

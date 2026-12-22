@@ -15,7 +15,7 @@ A high-performance SIMD (Single Instruction, Multiple Data) library for Go provi
 - **Multi-architecture** - AMD64 (AVX-512/AVX+FMA/AVX/SSE2, c64 needs SSE4.1), ARM64 (NEON/NEON+FP16) and a few integer kernels for 32-bit ARM (ARMv6), with pure Go fallback
 - **Half-precision support** - Native FP16 SIMD on ARM64 with FP16 extension (Apple Silicon, Cortex-A55+); F16C-accelerated conversions on AMD64
 - **Tunable dispatch** - `SIMD_DISABLE` env var masks feature tiers at startup (avoid AVX-512 downclocking, exercise lower tiers, benchmark tier-vs-tier)
-- **Thread-safe**: all functions are safe for concurrent use; plan types state their own rules (`STFTPlan` and `DFTPlan` are not safe for concurrent use, `FFTPlan` is)
+- **Thread-safe**: all functions are safe for concurrent use; plan types state their own rules (`STFTPlan`, `RealFFT` and `DFTPlan` are not safe for concurrent use, `FFTPlan` is)
 
 ## Installation
 
@@ -521,8 +521,11 @@ Results are identical to the per-row path either way.
 |            | `ButterflyComplexStage(re,im,span,twRe,twIm)` | One whole radix-2 DIT stage (any span) | 8x / 4x |
 |            | `ButterflyComplexStage4(re,im,span,tw1..tw3)` | One whole radix-4 DIT stage (two radix-2 stages in one pass) | 8x / 4x |
 |            | `RealFFTUnpack(outRe,outIm,zRe,zIm,twRe,twIm)` | Real FFT unpack step     | 8x / 4x          |
+|            | `RealFFT.Forward(re,im,src,window)` (`NewRealFFT(n)`) | Real FFT of 128 to 8192 samples, same bits on every path | 8x (AVX2) / 4x (SSE2, NEON) |
 | **Utility**| `Reverse(dst, src)`                   | Reverse slice order                | 8x / 4x          |
 |            | `AddSub(sum, diff, a, b)`             | Fused sum and difference           | 8x / 4x          |
+
+`RealFFT` returns the same result bits on every CPU and architecture (the sign and payload of a NaN aside), while the bits of `STFTPlan.RFFT` depend on the CPU. The operation order is part of the API and is written out in the documentation of the type, so other code can reproduce the results. It takes powers of two from 128 to 8192.
 
 **Sliding-window argmin** (batched slide-window minimum search, f32-specific; no f64 equivalent):
 
@@ -1277,7 +1280,8 @@ AVX2 into `AMD64 AVX+FMA`, so an AVX+FMA host without AVX2 (AMD Piledriver and
 Steamroller) reports the same string while taking the Go path for those
 operations. `f32.BiquadCascade` is the exception: its 8-section kernel (named
 `...AVX2`) needs AVX2, but its 4-section kernel needs only AVX, so an AVX-only
-host runs it in 4-section passes rather than in Go. `f32.BiquadCascadeN`'s pair kernel needs only AVX. `TestAmd64KernelISALevel`, `TestAmd64KernelDispatchRequiresAVX2` and
+host runs it in 4-section passes rather than in Go. `f32.RealFFT` is another: a CPU
+without AVX2 runs its SSE2 kernels, not Go. `f32.BiquadCascadeN`'s pair kernel needs only AVX. `TestAmd64KernelISALevel`, `TestAmd64KernelDispatchRequiresAVX2` and
 `TestAmd64KernelDispatchRequiresAVX` are what keep the names and the guards consistent.
 
 ARM64 runs NEON kernels throughout, with an FP16 (FEAT_FP16) fast path in `f16`
