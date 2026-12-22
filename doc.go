@@ -101,7 +101,7 @@
 //
 // Sliding-window argmin (f32): MinIdxOfSum, MinIdxOfSumRows (batched sliding-window argmin of a[i]+k[base+r*slide+i], first-index-wins ties, bit-exact across all paths), MinIdxOfSumRowsAdd (fused Viterbi step: row argmin, then node+min or a sentinel)
 //
-// Spectral (f64, f32): STFTPlan (NewSTFTPlan, STFT, STFTPower, STFTPowerInto, NumFrames, NumBins, NFFT, RFFT, IRFFT, ISTFT) - fused real-input short-time Fourier transform and its inverse, with optional librosa-style center=true framing (PadMode: NoPad/PadZero/PadReflect)
+// Spectral (f64, f32): STFTPlan (NewSTFTPlan, STFT, STFTPower, STFTPowerInto, NumFrames, NumBins, NFFT, RFFT, IRFFT, ISTFT) - fused real-input short-time Fourier transform and its inverse, with optional librosa-style center=true framing (PadMode: NoPad/PadZero/PadReflect); RealFFT (f32 only; NewRealFFT, Forward) - forward real FFT of 128 to 8192 samples with the same bits on every path
 //
 // Complex FFT (f64 only): FFTPlan (NewFFTPlan, MaxLen, Forward, Inverse): immutable in-place power-of-two complex FFT on split real and imaginary slices, concurrency-safe; one plan serves every smaller power of two
 //
@@ -125,6 +125,6 @@
 //
 //   - No CGO: Pure Go assembly for easy cross-compilation
 //   - Zero allocations: All operations work on pre-allocated slices
-//   - Thread-safe: All functions are safe for concurrent use; plan types state their own rules (STFTPlan and DFTPlan are not safe for concurrent use, FFTPlan is)
+//   - Thread-safe: All functions are safe for concurrent use; plan types state their own rules (STFTPlan, RealFFT and DFTPlan are not safe for concurrent use, FFTPlan is)
 //   - Safe defaults: Graceful fallback to pure Go on unsupported CPUs
 package simd

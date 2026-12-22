@@ -164,7 +164,8 @@ package boundary: only `<pkg>/*_amd64.go` is parsed.
 
 Separately, `TestNoFMAContract` forbids fusing in the kernels listed in
 `singleRoundingKernels`. That is the #156 numerical contract about where rounding
-happens, not about CPU features, and it applies to both architectures.
+happens, not about CPU features, and it applies to both architectures. It does not
+expand macros: a file whose arithmetic sits in macros goes into `singleRoundingFiles`.
 
 ### AMD64: no legacy SSE while the upper state is dirty
 

@@ -437,6 +437,103 @@ func asmFuncBody(src, fn string) ([]string, bool) {
 	return lines[start:end], true
 }
 
+// fusedMnemonicRe matches a fused multiply-add.
+//
+// VFMADD/VFNMADD/VFMSUB/VFNMSUB (amd64); FMADD/FMSUB/FNMADD/FNMSUB and the
+// FMLA/FMLS vector forms (arm64). Deliberately excludes FMUL/FADD/FMAX/FMIN.
+//
+// FML[AS] carries an optional V because the two spellings reach this test by
+// different routes: a WORD decoded through arm64asm yields the ARM spelling
+// FMLA, while a source-level mnemonic yields Go's Plan 9 spelling VFMLA.
+// Matching only the former would let a kernel written with the mnemonic (the
+// form docs/assembly-encoding.md recommends for new kernels) fuse silently.
+var fusedMnemonicRe = regexp.MustCompile(`^(VFN?M(ADD|SUB)|FN?M(ADD|SUB)|V?FML[AS])`)
+
+var (
+	defineHeadRe = regexp.MustCompile(`^#\s*define\s+\w+(\([^)]*\))?`)
+	asmLabelRe   = regexp.MustCompile(`^\w+:`)
+)
+
+// lineMnemonics returns the mnemonic of each statement on one assembly line, a line of
+// a #define body included. A WORD directive counts as the operation it encodes.
+func lineMnemonics(line string) []string {
+	line, _, _ = strings.Cut(line, "//")
+	line = defineHeadRe.ReplaceAllString(strings.TrimSpace(line), "")
+	var out []string
+	for stmt := range strings.SplitSeq(line, ";") {
+		stmt = asmLabelRe.ReplaceAllString(strings.TrimSpace(stmt), "")
+		if hex, _, isWord := asmcheck.ParseWordLine(stmt); isWord {
+			dec, err := asmcheck.Decode(hex)
+			if err != nil {
+				continue // undecodable words are TestArm64WordEncodings' job
+			}
+			stmt = dec
+		}
+		if f := strings.Fields(stmt); len(f) > 0 {
+			out = append(out, strings.ToUpper(f[0]))
+		}
+	}
+	return out
+}
+
+// TestLineMnemonics covers the line shapes that could hide an instruction from the two
+// fused multiply-add checks. They would still pass if such a line were no longer read.
+func TestLineMnemonics(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+		want       []string
+	}{
+		{"macro body", `    VFMADD231PS Y0, Y1, Y2 \`, []string{"VFMADD231PS"}},
+		{"one-line macro", "#define MULADD(off, re) VFMADD231PS off(CX), re, re", []string{"VFMADD231PS"}},
+		{"label", "loop: VFMADD231PS Y0, Y1, Y2", []string{"VFMADD231PS"}},
+		{"two statements", "VMULPS Y0, Y1, Y2; VADDPS Y2, Y3, Y3", []string{"VMULPS", "VADDPS"}},
+		{"WORD in a macro body", `    WORD $0x4E22CC20 \ // FMLA V0.4S, V1.4S, V2.4S`, []string{"FMLA"}},
+		{"commented out", "// VFMADD231PS Y0, Y1, Y2", nil},
+	} {
+		if got := lineMnemonics(tc.line); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q gives %q, want %q", tc.name, tc.line, got, tc.want)
+		}
+	}
+}
+
+// singleRoundingFiles lists assembly files that may not hold a fused multiply-add
+// anywhere, #define bodies included. TestNoFMAContract reads the lines of a TEXT and
+// does not expand macros, so a fused instruction in a macro escapes it; a file whose
+// arithmetic sits in macros belongs here instead of in singleRoundingKernels. ops are
+// the separate multiplies and adds that must occur, so that a changed spelling cannot
+// leave the check looking at nothing.
+var singleRoundingFiles = []struct {
+	file string
+	ops  []string
+}{
+	{"f32/realfft_amd64.s", []string{"VMULPS", "VADDPS", "MULPS", "ADDPS"}},
+	{"f32/realfft_arm64.s", []string{"FMUL", "FADD"}},
+}
+
+// TestNoFMAInSingleRoundingFiles is TestNoFMAContract for whole files.
+func TestNoFMAInSingleRoundingFiles(t *testing.T) {
+	for _, f := range singleRoundingFiles {
+		src, err := os.ReadFile(f.file)
+		if err != nil {
+			t.Fatalf("%s: %v", f.file, err)
+		}
+		seen := map[string]bool{}
+		for i, line := range strings.Split(string(src), "\n") {
+			for _, mnem := range lineMnemonics(line) {
+				seen[mnem] = true
+				if fusedMnemonicRe.MatchString(mnem) {
+					t.Errorf("%s:%d: fused %s in a file whose kernels round every product (see #156)", f.file, i+1, mnem)
+				}
+			}
+		}
+		for _, op := range f.ops {
+			if !seen[op] {
+				t.Errorf("%s: no %s found, so the check no longer reads this file's arithmetic", f.file, op)
+			}
+		}
+	}
+}
+
 // TestNoFMAContract enforces the single-rounding contract (#156): the
 // listed kernels must contain a separate multiply and add and no fused
 // multiply-add. amd64 instructions are read as mnemonics; arm64 vector-float
@@ -444,16 +541,6 @@ func asmFuncBody(src, fn string) ([]string, bool) {
 // mnemonic is checked (a WORD-encoded FMLA is caught even though the source text
 // is a hex literal).
 func TestNoFMAContract(t *testing.T) {
-	// VFMADD/VFNMADD/VFMSUB/VFNMSUB (amd64); FMADD/FMSUB/FNMADD/FNMSUB and the
-	// FMLA/FMLS vector forms (arm64). Deliberately excludes FMUL/FADD/FMAX/FMIN.
-	//
-	// FML[AS] carries an optional V because the two spellings reach this test by
-	// different routes: a WORD decoded through arm64asm yields the ARM spelling
-	// FMLA, while a source-level mnemonic yields Go's Plan 9 spelling VFMLA.
-	// Matching only the former would let a kernel written with the mnemonic (the
-	// form docs/assembly-encoding.md recommends for new kernels) fuse silently.
-	fmaRe := regexp.MustCompile(`^(VFN?M(ADD|SUB)|FN?M(ADD|SUB)|V?FML[AS])`)
-
 	for _, k := range singleRoundingKernels {
 		src, err := os.ReadFile(k.file)
 		if err != nil {
@@ -466,39 +553,18 @@ func TestNoFMAContract(t *testing.T) {
 
 		var mulSeen, addSeen bool
 		for _, line := range body {
-			// Resolve the effective mnemonic: the decoded op for a WORD directive,
-			// otherwise the first token of the (comment-stripped) instruction.
-			var mnem string
-			if hex, _, isWord := asmcheck.ParseWordLine(line); isWord {
-				dec, derr := asmcheck.Decode(hex)
-				if derr != nil {
-					continue // undecodable words are TestArm64WordEncodings' job
+			for _, mnem := range lineMnemonics(line) {
+				if fusedMnemonicRe.MatchString(mnem) {
+					t.Errorf("%s ·%s: forbidden fused %s in a single-rounding kernel; emit a "+
+						"separate %s then %s so the product rounds to the element type first (see #156)",
+						k.file, k.fn, mnem, k.mul, k.add)
 				}
-				if f := strings.Fields(dec); len(f) > 0 {
-					mnem = strings.ToUpper(f[0])
+				switch mnem {
+				case k.mul:
+					mulSeen = true
+				case k.add:
+					addSeen = true
 				}
-			} else {
-				code := line
-				if idx := strings.Index(code, "//"); idx >= 0 {
-					code = code[:idx]
-				}
-				if f := strings.Fields(code); len(f) > 0 {
-					mnem = strings.ToUpper(f[0])
-				}
-			}
-			if mnem == "" {
-				continue
-			}
-			if fmaRe.MatchString(mnem) {
-				t.Errorf("%s ·%s: forbidden fused %s in a single-rounding kernel; emit a "+
-					"separate %s then %s so the product rounds to the element type first (see #156)",
-					k.file, k.fn, mnem, k.mul, k.add)
-			}
-			switch mnem {
-			case k.mul:
-				mulSeen = true
-			case k.add:
-				addSeen = true
 			}
 		}
 		if !mulSeen || !addSeen {
