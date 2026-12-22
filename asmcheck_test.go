@@ -476,6 +476,26 @@ func lineMnemonics(line string) []string {
 	return out
 }
 
+// TestLineMnemonics covers the line shapes that could hide an instruction from the two
+// fused multiply-add checks. They would still pass if such a line were no longer read.
+func TestLineMnemonics(t *testing.T) {
+	for _, tc := range []struct {
+		name, line string
+		want       []string
+	}{
+		{"macro body", `    VFMADD231PS Y0, Y1, Y2 \`, []string{"VFMADD231PS"}},
+		{"one-line macro", "#define MULADD(off, re) VFMADD231PS off(CX), re, re", []string{"VFMADD231PS"}},
+		{"label", "loop: VFMADD231PS Y0, Y1, Y2", []string{"VFMADD231PS"}},
+		{"two statements", "VMULPS Y0, Y1, Y2; VADDPS Y2, Y3, Y3", []string{"VMULPS", "VADDPS"}},
+		{"WORD in a macro body", `    WORD $0x4E22CC20 \ // FMLA V0.4S, V1.4S, V2.4S`, []string{"FMLA"}},
+		{"commented out", "// VFMADD231PS Y0, Y1, Y2", nil},
+	} {
+		if got := lineMnemonics(tc.line); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q gives %q, want %q", tc.name, tc.line, got, tc.want)
+		}
+	}
+}
+
 // singleRoundingFiles lists assembly files that may not hold a fused multiply-add
 // anywhere, #define bodies included. TestNoFMAContract reads the lines of a TEXT and
 // does not expand macros, so a fused instruction in a macro escapes it; a file whose
