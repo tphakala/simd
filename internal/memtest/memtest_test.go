@@ -27,7 +27,7 @@ func TestGuarded_FaultsNextToTheSlice(t *testing.T) {
 			for i := range s {
 				s[i]++
 			}
-			for _, part := range [][]int32{s, Touching(s, side, (n+1)/2)} {
+			for _, part := range [][]int32{s, Touching(s, side, (n+1)/2), Touching(s, side, 0)} {
 				outside := -1
 				if side == Before {
 					outside = 4 * len(part)

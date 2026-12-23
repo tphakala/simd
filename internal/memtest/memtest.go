@@ -49,10 +49,15 @@ func Guarded[T any](tb testing.TB, side Side, n int) []T {
 
 // Touching returns the n elements of s, a slice from [Guarded], that are next to the page.
 func Touching[T any](s []T, side Side, n int) []T {
-	if side == Before {
-		return s[len(s)-n:]
+	if side != Before {
+		return s[:n]
 	}
-	return s[:n]
+	if n == 0 && len(s) > 0 {
+		// s[len(s):] points at s[0], because Go does not move the pointer of a slice without capacity.
+		last := &s[len(s)-1]
+		return unsafe.Slice((*T)(unsafe.Add(unsafe.Pointer(last), unsafe.Sizeof(*last))), 0)
+	}
+	return s[len(s)-n:]
 }
 
 // guarded maps enough pages for n elements between two guard pages. It returns the whole
