@@ -8,7 +8,7 @@ import "github.com/tphakala/simd/cpu"
 // AVX processes 8 pairs (8 int32 per 256-bit register) per iteration.
 const minAVXElements = 8
 
-// hasAVX gates the SIMD kernels. The interleave kernels use only AVX1
+// hasAVX gates interleave2AVX and deinterleave2AVX. They use only AVX1
 // instructions (VUNPCKLPS / VPERM2F128 / VSHUFPS), so AVX without AVX2 is
 // sufficient. This checks the CPU feature explicitly rather than relying on
 // length alone, so the package is safe on the (now rare) AVX-less amd64
