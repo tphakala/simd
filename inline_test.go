@@ -102,7 +102,12 @@ func TestArgumentsDoNotEscape(t *testing.T) {
 		}
 	}
 	for _, goarch := range []string{"amd64", "arm64", "386", "arm"} {
-		for note := range strings.Lines(compilerNotes(t, goarch, pkgs...)) {
+		notes := compilerNotes(t, goarch, pkgs...)
+		if !strings.Contains(notes, "leaking param") {
+			// Every target has some, for a slice that a function returns.
+			t.Errorf("%s: no note about a leaking parameter, so the check below cannot see one", goarch)
+		}
+		for note := range strings.Lines(notes) {
 			// "to result" is a slice that the function returns to its caller.
 			if !strings.Contains(note, "leaking param") || strings.Contains(note, " to result ") {
 				continue
