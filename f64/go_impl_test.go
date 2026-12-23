@@ -108,6 +108,7 @@ func TestClampGo(t *testing.T) {
 		{"above_max", []float64{11, 12, 13}, 5, 10, []float64{10, 10, 10}},
 		{"in_range", []float64{6, 7, 8}, 5, 10, []float64{6, 7, 8}},
 		{"mixed", []float64{1, 7, 15}, 5, 10, []float64{5, 7, 10}},
+		{"NaN_min_is_no_bound", []float64{1, 7, 15}, math.NaN(), 10, []float64{1, 7, 10}},
 	}
 
 	for _, tt := range tests {

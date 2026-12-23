@@ -379,7 +379,8 @@ func clampGo(dst, a []Float16, minVal, maxVal Float16) {
 		f := toFloat32Go(a[i])
 		if f < minF {
 			f = minF
-		} else if f > maxF {
+		}
+		if f > maxF { // not else: maxF wins when the bounds are reversed, as in the kernels
 			f = maxF
 		}
 		dst[i] = fromFloat32Go(f)
@@ -567,7 +568,8 @@ func clampScaleGo(dst, src []Float16, minVal, maxVal, scale Float16) {
 		f := toFloat32Go(src[i])
 		if f < minF {
 			f = minF
-		} else if f > maxF {
+		}
+		if f > maxF { // not else: maxF wins when the bounds are reversed, as in the kernels
 			f = maxF
 		}
 		dst[i] = fromFloat32Go((f - minF) * scaleF)

@@ -14,38 +14,28 @@ var (
 	escaped []int16
 )
 
-// TestBeforeGuard_FaultsRightPastTheEnd covers no element, slices within a page and slices that
-// fill one exactly. Every element has to be usable, and the byte after the last one not.
-func TestBeforeGuard_FaultsRightPastTheEnd(t *testing.T) {
+// TestGuarded_FaultsNextToTheSlice covers no element, slices within a page and slices that fill one
+// exactly. Every element has to be usable, and the byte next to the elements that touch the page not.
+func TestGuarded_FaultsNextToTheSlice(t *testing.T) {
 	perPage := os.Getpagesize() / 4
-	for _, n := range []int{0, 1, 3, perPage - 1, perPage, perPage + 1} {
-		s := BeforeGuard[int32](t, n)
-		if len(s) != n {
-			t.Fatalf("BeforeGuard(%d) has %d elements", n, len(s))
-		}
-		for i := range s {
-			s[i]++
-		}
-		end := (*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(s)), 4*n))
-		if !faults(end) {
-			t.Errorf("reading the byte after %d elements did not fault", n)
-		}
-	}
-}
-
-// TestAfterGuard_FaultsRightBeforeTheStart is the same check for the page in front.
-func TestAfterGuard_FaultsRightBeforeTheStart(t *testing.T) {
-	perPage := os.Getpagesize() / 4
-	for _, n := range []int{0, 1, perPage, perPage + 1} {
-		s := AfterGuard[int32](t, n)
-		if len(s) != n {
-			t.Fatalf("AfterGuard(%d) has %d elements", n, len(s))
-		}
-		for i := range s {
-			s[i]++
-		}
-		if !faults((*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(s)), -1))) {
-			t.Errorf("reading the byte before %d elements did not fault", n)
+	for _, side := range Sides {
+		for _, n := range []int{0, 1, 3, perPage - 1, perPage, perPage + 1} {
+			s := Guarded[int32](t, side, n)
+			if len(s) != n {
+				t.Fatalf("%d elements %s the page: got %d", n, side, len(s))
+			}
+			for i := range s {
+				s[i]++
+			}
+			for _, part := range [][]int32{s, Touching(s, side, (n+1)/2), Touching(s, side, 0)} {
+				outside := -1
+				if side == Before {
+					outside = 4 * len(part)
+				}
+				if !faults((*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(part)), outside))) {
+					t.Errorf("reading the byte next to %d of %d elements %s the page did not fault", len(part), n, side)
+				}
+			}
 		}
 	}
 }

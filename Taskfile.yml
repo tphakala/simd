@@ -291,4 +291,3 @@ tasks:
     cmds:
       - go clean ./...
       - rm -f /tmp/bench_compare.go /tmp/cpu_info.go
-      - rm -f testdata/generate_expectations

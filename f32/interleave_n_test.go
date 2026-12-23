@@ -84,7 +84,7 @@ func TestDeinterleaveN_Parity(t *testing.T) {
 	for _, nc := range interleaveNStreamCounts {
 		for _, n := range interleaveNFrameCounts {
 			t.Run(fmt.Sprintf("N=%d/n=%d", nc, n), func(t *testing.T) {
-				src := make([]float32, n*nc)
+				src := make([]float32, n*nc+nc-1) // nc-1 samples do not make a frame
 				for i := range src {
 					src[i] = float32(i + 1)
 				}

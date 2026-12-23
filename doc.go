@@ -81,22 +81,24 @@
 //
 // # Available Operations
 //
-// Core arithmetic: Add, Sub, Mul, Div, Scale, AddScalar, AddScaled, FMA, MulAdd
+// Core arithmetic: Add, Sub, Mul, Div, Scale, AddScalar, SubFromScalar, Affine (dst[i] = alpha*src[i] + beta, two roundings), AddScaled, FMA, MulAdd, AddSub (f32: sum and difference in one pass)
 //
-// Reductions: Sum, DotProduct, DotProductBatch, DotProductIndexed, DotProductStrided, Min, Max, MaxAbs, MinIdx, MaxIdx
+// Reductions: Sum, SumOfSquares, WeightedSum, DotProduct, DotProductF32 (f16: widened to float32 before the multiply), DotProductBatch, DotProductIndexed, DotProductStrided, Min, Max, MaxAbs, MinIdx, MaxIdx
 //
 // Matrix (f64): VecMat (row vector times a strided row-major matrix; each output is summed from +0.0 in row order with separately rounded products, bit-identical on every path, NaN bit patterns aside)
 //
 // Statistics: Mean, Variance, StdDev, EuclideanDistance, Normalize
 //
-// Element-wise: Abs, Neg, Sqrt, Reciprocal, Clamp
+// Element-wise: Abs, Neg, Sqrt, Reciprocal, Round, Clamp, CopySign (f32), AbsPow34 (f32: |x|^(3/4)), Reverse (f32)
 //
 // Activation functions: Sigmoid, ReLU, Tanh, Exp, ClampScale
 //
-// Transcendental (f32/f64): Log, Log2, Log10, Pow, PowElem (plus LogInPlace, PowInPlace),
+// Transcendental (f32/f64): Log, Log2, Log10, Log10Floored, Pow, PowElem (plus LogInPlace, PowInPlace),
 // SIMD-accelerated on AVX2+FMA and NEON; ExpE1 (f32 only, plus ExpE1InPlace)
 //
-// Audio DSP: Interleave2, Deinterleave2, ConvolveValid, ConvolveValidMulti, ConvolveValidMaxAbs, ConvolveValidMaxAbsMulti, ConvolveDecimate, AccumulateAdd, CumulativeSum, CubicInterpDot, Int32ToFloat32Scale, Int32ToFloat32ScaleAdd (fused dequantize-accumulate dst[i] = a[i] + float32(src[i])*scale, two roundings), PairSumScaleAdd (fused symmetric-tap accumulate dst[i] = acc[i] + c*(a[i]+b[i]), three roundings), Int16ToFloat32Scale, Float32ToInt16Scale, Int32ToFloat64Mul (f64: dst[i] = float64(src[i])*b[i], as when a window meets integer samples; one rounding, bit-exact on every path), QuantizePow34Bands (f64: signed |x|^(3/4) power-law quantizer, as in MP3 and AAC, to int32 with per-band scales, bit-exact on every path)
+// Conversion (f16): ToFloat32, FromFloat32, ToFloat32Slice, FromFloat32Slice
+//
+// Audio DSP: Interleave2, Deinterleave2, InterleaveN, DeinterleaveN (any number of streams), ConvolveValid, ConvolveValidMulti, ConvolveValidMaxAbs, ConvolveValidMaxAbsMulti, ConvolveDecimate, AccumulateAdd, CumulativeSum, CubicInterpDot, Autocorrelate (f64: lags 0 to maxLag, bit-exact on every path), Int32ToFloat32Scale, Int32ToFloat32ScaleAdd (fused dequantize-accumulate dst[i] = a[i] + float32(src[i])*scale, two roundings), PairSumScaleAdd (fused symmetric-tap accumulate dst[i] = acc[i] + c*(a[i]+b[i]), three roundings), Int16ToFloat32Scale, Float32ToInt16Scale, Float32ToInt32ScaleClamp (f32: dst[i] = int32(clamp(src[i]*scale + offset))), Float32ToInt32ScaleClampSigned (the same with the sign of another slice), Float32ToUint8Bucket (f32: scale, offset and clamp to at most 256 uint8 buckets), Int32ToFloat64Mul (f64: dst[i] = float64(src[i])*b[i], as when a window meets integer samples; one rounding, bit-exact on every path), QuantizePow34Bands (f64: signed |x|^(3/4) power-law quantizer, as in MP3 and AAC, to int32 with per-band scales, bit-exact on every path)
 //
 // IIR filtering (f32): BiquadCascade (Direct Form I biquad cascade with state in and out; bit-exact with the scalar no-FMA recurrence), BiquadCascadeN (planar multichannel form with shared coefficients and per-channel state; each channel is identical to BiquadCascade, NaN bit patterns aside)
 //
@@ -107,6 +109,8 @@
 // Complex FFT (f64 only): FFTPlan (NewFFTPlan, MaxLen, Forward, Inverse): immutable in-place power-of-two complex FFT on split real and imaginary slices, concurrency-safe; one plan serves every smaller power of two
 //
 // Complex DFT of any length (f64 only): DFTPlan (NewDFTPlan, Capacity, Forward, Inverse): in-place complex DFT of any length on split real and imaginary slices (Bluestein over the FFTPlan core), zero allocation across lengths, one plan per goroutine
+//
+// Split complex (f32): MulComplex, MulConjComplex, AbsSqComplex (real and imaginary parts in separate slices)
 //
 // FFT primitives (f64, f32): ButterflyComplex (radix-2 butterfly with twiddle multiply, split-complex), RealFFTUnpack (real-FFT even/odd unpack step), RealFFTPower (the fused power-writing counterpart of RealFFTUnpack that emits the |X_k|^2 power spectrum in one pass), ButterflyComplexStage (one whole radix-2 decimation-in-time stage at any span, which picks its vectorization axis from the span; the f64 stage is bit-identical on every path) and ButterflyComplexStage4 (one whole radix-4 stage, two radix-2 stages in one pass)
 //

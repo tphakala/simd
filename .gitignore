@@ -31,10 +31,6 @@ Thumbs.db
 /bin/
 /dist/
 
-# Test data binaries
-testdata/generate_expectations
-testdata/*.txt
-
 # Benchmark output
 *.bench
 

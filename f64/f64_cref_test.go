@@ -1,7 +1,7 @@
 package f64
 
-// Tests generated from C reference implementation output.
-// See testdata/generate_expectations.c for the reference implementation.
+// The expected values are the output of a C implementation of these operations. They are
+// literals: the C program is no longer in the repository, so nothing regenerates them.
 
 import (
 	"math"

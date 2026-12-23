@@ -105,16 +105,16 @@ func TestVarianceStdDevVectorPath(t *testing.T) {
 
 func TestInterleave2VectorPath(t *testing.T) {
 	for _, n := range []int{8, 11, 16, 19, 24} {
-		a := make([]Float16, n)
-		b := make([]Float16, n)
+		a := make([]Float16, n+1)
+		b := make([]Float16, n+1)
 		for i := range a {
 			a[i] = FromFloat32(float32(i + 1))
 			b[i] = FromFloat32(float32(100 + i))
 		}
-		got := make([]Float16, 2*n)
-		want := make([]Float16, 2*n)
+		got := make([]Float16, 2*n+1) // the last element has no room for a pair
+		want := make([]Float16, 2*n+1)
 		Interleave2(got, a, b)
-		interleave2Go(want, a, b)
+		interleave2Go(want, a[:n], b[:n])
 		for i := range got {
 			if got[i] != want[i] {
 				t.Errorf("n=%d Interleave2[%d] = 0x%04X, want 0x%04X", n, i, got[i], want[i])
@@ -125,16 +125,16 @@ func TestInterleave2VectorPath(t *testing.T) {
 
 func TestDeinterleave2VectorPath(t *testing.T) {
 	for _, n := range []int{8, 11, 16, 19, 24} {
-		src := make([]Float16, 2*n)
+		src := make([]Float16, 2*n+1) // the last element is half a pair
 		for i := range src {
 			src[i] = FromFloat32(float32(i + 1))
 		}
-		gotA := make([]Float16, n)
-		gotB := make([]Float16, n)
-		wantA := make([]Float16, n)
-		wantB := make([]Float16, n)
+		gotA := make([]Float16, n+1)
+		gotB := make([]Float16, n+1)
+		wantA := make([]Float16, n+1)
+		wantB := make([]Float16, n+1)
 		Deinterleave2(gotA, gotB, src)
-		deinterleave2Go(wantA, wantB, src)
+		deinterleave2Go(wantA[:n], wantB[:n], src)
 		for i := range gotA {
 			if gotA[i] != wantA[i] || gotB[i] != wantB[i] {
 				t.Errorf("n=%d Deinterleave2[%d] = (0x%04X,0x%04X), want (0x%04X,0x%04X)",
@@ -164,4 +164,34 @@ func TestClampScaleVectorPath(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestClamp_ReversedBounds checks Clamp and ClampScale with minVal above maxVal at every length up
+// to two vectors and one more. On arm64 a kernel takes the multiple of eight and the Go loop the
+// rest, so the result must not depend on the place in the slice either.
+func TestClamp_ReversedBounds(t *testing.T) {
+	const lo, hi, sc = 5, -5, 2
+	minV, maxV, scale := FromFloat32(lo), FromFloat32(hi), FromFloat32(sc)
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for n := range 2*8 + 2 {
+			a := make([]Float16, n)
+			for i := range a {
+				a[i] = FromFloat32(float32(i*7%23) - 11) // below, between and above the bounds
+			}
+			got := make([]Float16, n)
+			Clamp(got, a, minV, maxV)
+			for i, v := range got {
+				if ToFloat32(v) != hi {
+					t.Errorf("n=%d: Clamp(%v)[%d] = %v, want %v", n, ToFloat32(a[i]), i, ToFloat32(v), hi)
+				}
+			}
+			ClampScale(got, a, minV, maxV, scale)
+			for i, v := range got {
+				if ToFloat32(v) != (hi-lo)*sc {
+					t.Errorf("n=%d: ClampScale(%v)[%d] = %v, want %v", n, ToFloat32(a[i]), i, ToFloat32(v), (hi-lo)*sc)
+				}
+			}
+		}
+	})
 }

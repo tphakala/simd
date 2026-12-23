@@ -236,6 +236,32 @@ func TestVectorPathClampScale32(t *testing.T) {
 	}
 }
 
+// TestClamp_ReversedBounds checks Clamp and ClampScale with minVal above maxVal at every length up
+// to two of the widest vectors and one more, because a short slice takes the Go loop and a long one
+// a kernel.
+func TestClamp_ReversedBounds(t *testing.T) {
+	const minVal, maxVal, scale = float32(5), float32(-5), float32(2)
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for n := range 2*16 + 2 {
+			a := vpSeq32(n, 6) // values below, between and above the bounds
+			got := make([]float32, n)
+			Clamp(got, a, minVal, maxVal)
+			for i, v := range got {
+				if v != maxVal {
+					t.Errorf("n=%d: Clamp(%v)[%d] = %v, want %v", n, a[i], i, v, maxVal)
+				}
+			}
+			ClampScale(got, a, minVal, maxVal, scale)
+			for i, v := range got {
+				if v != (maxVal-minVal)*scale {
+					t.Errorf("n=%d: ClampScale(%v)[%d] = %v, want %v", n, a[i], i, v, (maxVal-minVal)*scale)
+				}
+			}
+		}
+	})
+}
+
 func TestVectorPathAddScaled32(t *testing.T) {
 	const alpha = float32(0.6)
 	for _, n := range vpLens {
@@ -323,25 +349,27 @@ func TestVectorPathVariance32(t *testing.T) {
 	}
 }
 
+// TestVectorPathInterleave2_32 passes n pairs and one element more in every slice. That element is
+// half a pair in dst and in src, so it stays out of the result.
 func TestVectorPathInterleave2_32(t *testing.T) {
 	for _, n := range vpLens {
-		a := vpSeq32(n, 20)
-		b := vpSeq32(n, 21)
-		got := make([]float32, 2*n)
-		want := make([]float32, 2*n)
+		a := vpSeq32(n+1, 20)
+		b := vpSeq32(n+1, 21)
+		got := make([]float32, 2*n+1)
+		want := make([]float32, 2*n+1)
 		Interleave2(got, a, b)
-		interleave2Go(want, a, b)
-		vpCheck32(t, "Interleave2", 2*n, got, want, vpClose32)
+		interleave2Go(want, a[:n], b[:n])
+		vpCheck32(t, "Interleave2", 2*n+1, got, want, vpClose32)
 
-		src := vpSeq32(2*n, 22)
-		gotA := make([]float32, n)
-		gotB := make([]float32, n)
-		wantA := make([]float32, n)
-		wantB := make([]float32, n)
+		src := vpSeq32(2*n+1, 22)
+		gotA := make([]float32, n+1)
+		gotB := make([]float32, n+1)
+		wantA := make([]float32, n+1)
+		wantB := make([]float32, n+1)
 		Deinterleave2(gotA, gotB, src)
-		deinterleave2Go(wantA, wantB, src)
-		vpCheck32(t, "Deinterleave2.a", n, gotA, wantA, vpClose32)
-		vpCheck32(t, "Deinterleave2.b", n, gotB, wantB, vpClose32)
+		deinterleave2Go(wantA[:n], wantB[:n], src)
+		vpCheck32(t, "Deinterleave2.a", n+1, gotA, wantA, vpClose32)
+		vpCheck32(t, "Deinterleave2.b", n+1, gotB, wantB, vpClose32)
 	}
 }
 
