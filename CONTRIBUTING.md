@@ -18,7 +18,6 @@ Thank you for your interest in contributing to the SIMD library! This document p
 ### Prerequisites
 
 - Go 1.26 or later
-- GCC (for C reference implementation tests)
 - golangci-lint (for linting)
 
 ### Building and Testing
@@ -44,11 +43,6 @@ go test ./f32 -run '^$' -fuzz '^FuzzF32Reductions$' -fuzztime=30s
 go test ./i32 -run '^$' -fuzz '^FuzzI32Interleave$' -fuzztime=30s
 go test ./c64 -run '^$' -fuzz '^FuzzC64DotProduct$' -fuzztime=30s
 go test ./f16 -run '^$' -fuzz '^FuzzF16RoundTrip$' -fuzztime=30s
-
-# Generate test expectations from C reference
-cd testdata
-gcc -O2 -march=native -o generate_expectations generate_expectations.c -lm
-./generate_expectations
 ```
 
 ## Code Organization
@@ -71,7 +65,7 @@ simd/
 │   └── *_test.go      # Tests and benchmarks
 ├── f32/               # float32 operations (same structure)
 ├── c128/              # complex128 operations (same structure)
-├── testdata/          # C reference implementation
+├── testdata/          # Script that writes the librosa golden files
 ├── .githooks/         # Git pre-commit hooks
 ├── Taskfile.yml       # Task runner configuration
 ├── doc.go             # Package documentation
@@ -182,17 +176,17 @@ func TestOperationName(t *testing.T) {
 }
 ```
 
-### 6. Update C Reference
+### 6. Add a Parity Test
 
-Add the operation to `testdata/generate_expectations.c` for validation.
+Compare the operation with its pure Go implementation at lengths around every vector
+width, as `vector_path_test.go` does, and add it to a fuzz target in `fuzz_test.go`.
 
 ### 7. Update Documentation
 
 Update `README.md` to include the new operation in the API table, and add it to
-the package index in `doc.go`. Both are hand-maintained. `TestOperationIndex` checks
-them for the integer and the complex packages. Nothing checks them for `f64`, `f32`
-and `f16`, so there an operation added to one and not the other drifts silently; that
-is how the FFT primitives ended up in the README but not in `doc.go`.
+the package index in `doc.go`. Both are hand-maintained, and `TestOperationIndex` fails
+when an exported function is missing from either. Only the `InPlace` and `Unsafe` forms
+need no entry.
 
 ## Code Style
 

@@ -193,6 +193,7 @@ NEON and pure Go, NaN bit patterns aside), while the f64 `ButterflyComplex` and
 |                 | `Scale(dst, a, s)`                  | Multiply by scalar            | 8x / 4x / 2x                        |
 |                 | `AddScalar(dst, a, s)`              | Add scalar                    | 8x / 4x / 2x                        |
 |                 | `SubFromScalar(dst, a, s)`          | Scalar minus vector           | 8x / 4x / 2x (composed SIMD)        |
+|                 | `Affine(dst, src, alpha, beta)`     | alpha\*src + beta, unfused    | 8x / 4x / 2x                        |
 |                 | `FMA(dst, a, b, c)`                 | Fused multiply-add: a\*b+c    | 8x / 4x / 2x                        |
 |                 | `MulAdd(dst, a, b)`                 | Fused accumulate: dst += a\*b | 8x / 4x / 2x                        |
 |                 | `AddScaled(dst, alpha, s)`          | dst += alpha\*s (axpy)        | 8x / 4x / 2x                        |
@@ -224,6 +225,7 @@ NEON and pure Go, NaN bit patterns aside), while the f64 `ButterflyComplex` and
 |                 | `ClampScale(dst, src, min, max, s)` | Fused clamp and scale         | 4x (AVX) / 2x (NEON)                |
 | **Transcendental** | `Log(dst, src)`                  | Natural log ln(x)             | 4x (AVX2+FMA) / 2x (NEON)           |
 |                 | `Log2(dst, src)` / `Log10(dst, src)`| Base-2 / base-10 log          | 4x (AVX2+FMA) / 2x (NEON)           |
+|                 | `Log10Floored(dst, src, floor)`     | log10(max(src, floor))        | 4x (AVX2+FMA) / 2x (NEON)           |
 |                 | `Pow(dst, src, exp)`                | Scalar power x^exp (PCEN, dB) | 4x (AVX2+FMA) / 2x (NEON)           |
 |                 | `PowElem(dst, base, exp)`           | Elementwise base^exp          | 4x (AVX2+FMA) / 2x (NEON)           |
 | **Batch**       | `DotProductBatch(r, rows, v)`       | Multiple dot products         | 8x / 4x / 2x                        |
@@ -240,6 +242,7 @@ NEON and pure Go, NaN bit patterns aside), while the f64 `ButterflyComplex` and
 |                 | `ButterflyComplexStage4(re,im,span,tw1..tw3)` | One whole radix-4 DIT stage (two radix-2 stages in one pass) | 4x (AVX+FMA) / 2x (NEON)   |
 |                 | `FFTPlan.Forward(re,im)` / `.Inverse(re,im)` (`NewFFTPlan(maxN)`, `.MaxLen()`) | In-place power-of-two complex FFT, split re/im, unscaled inverse | 4x (AVX+FMA) / 2x (NEON)   |
 |                 | `DFTPlan.Forward(re,im)` / `.Inverse(re,im)` (`NewDFTPlan(capacity)`, `.Capacity()`) | In-place complex DFT of any length (Bluestein over the FFTPlan core), split re/im, unscaled inverse | 4x (AVX+FMA) / 2x (NEON)   |
+|                 | `STFTPlan.STFT(dst,sig,win,hop,pad)` / `.ISTFT(...)` (`NewSTFTPlan(nfft)`) | Short-time Fourier transform of a real signal and its inverse | 4x (AVX2+FMA) / 2x (NEON)   |
 |                 | `RealFFTUnpack(outRe,outIm,zRe,zIm,twRe,twIm)` | Real-FFT even/odd unpack step | 4x (AVX2+FMA) / 2x (NEON)   |
 |                 | `RealFFTPower(dst,zRe,zIm,twRe,twIm)`         | Fused real-FFT power spectrum \|X_k\|^2 (single pass) | 4x (AVX2+FMA) / 2x (NEON)   |
 | **Audio**       | `Interleave2(dst, a, b)`            | Pack stereo: [L,R,L,R,...]    | 4x / 2x                             |
@@ -426,7 +429,8 @@ streaming DSP. These are f32-specific and have no f64 equivalent by design.
 | `Int32ToFloat32ScaleAdd(dst, a, src, s)` | Fused dequantize-accumulate `a[i] + float32(src[i])*s`, two roundings, never an FMA | 8x (AVX) / 4x (NEON) |
 | `Int16ToFloat32Scale(dst, src, s)` | PCM int16 to normalized float | 8x (AVX2) / 4x (NEON) |
 | `Float32ToInt16Scale(dst, src, s)` | Normalized float to PCM int16 | 8x (AVX2) / 4x (NEON) |
-| `Float32ToInt32ScaleClamp(dst, src, s, o, lo, hi)` | Affine float to clamped int32, truncating (`int32(clamp(src*s+o, lo, hi))`) | 8x (AVX2) / 4x (NEON) |
+| `Float32ToInt32ScaleClamp(dst, src, s, o, lo, hi)` | Affine float to clamped int32, truncating (`int32(clamp(src*s+o, lo, hi))`) | 8x (AVX) / 4x (NEON) |
+| `Float32ToInt32ScaleClampSigned(dst, mag, sign, s, o, lo, hi)` | The same for a magnitude, with the sign of `sign` | 8x (AVX) / 4x (NEON) |
 
 Each has an `Unsafe` variant that skips bounds reconciliation.
 
@@ -532,6 +536,8 @@ Results are identical to the per-row path either way.
 |            | `RealFFT.Forward(re,im,src,window)` (`NewRealFFT(n)`) | Real FFT, power-of-two size from 128 to 8192, same bits on every path | 8x (AVX2) / 4x (SSE2, NEON) |
 | **Utility**| `Reverse(dst, src)`                   | Reverse slice order                | 8x / 4x          |
 |            | `AddSub(sum, diff, a, b)`             | Fused sum and difference           | 8x / 4x          |
+|            | `CopySign(dst, mag, sign)`            | Magnitude of one slice, sign of another | 8x (AVX) / 4x (SSE2, NEON) |
+|            | `AbsPow34(dst, src)`                  | 3/4 power of the magnitude         | 8x (AVX) / 4x (SSE2, NEON) |
 
 `RealFFT` returns the same result bits on every CPU and architecture (the sign and payload of a NaN aside), while the bits of `STFTPlan.RFFT` depend on the CPU. The operation order is part of the API and is written out in the documentation of the type, so other code can reproduce the results.
 
