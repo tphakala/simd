@@ -1,6 +1,7 @@
 package i16
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -296,8 +297,6 @@ func TestXCorrGo_DegenerateDirect(t *testing.T) {
 // only the remainder path runs; TestXCorrGo_MatchesPerLagOracle calls the Go
 // path directly. Nearly every other test that does reach the kernel passes dst
 // with len(dst) == m exactly, which leaves no room for an over-write to land in.
-// TestXCorr_StaysInBounds would see one too, but runs on Linux only, and so would
-// TestXCorr_LagsAroundParts on 32-bit ARM.
 func TestXCorr_KernelHonoursDstBounds(t *testing.T) {
 	const sentinel = int32(-31337)
 	for _, xn := range []int{8, 16, 17, 32} {
@@ -316,6 +315,28 @@ func TestXCorr_KernelHonoursDstBounds(t *testing.T) {
 		for k := 8; k < len(dst); k++ {
 			if dst[k] != sentinel {
 				t.Errorf("xn=%d: dst[%d] = %d, want untouched sentinel %d (kernel wrote past its block)", xn, k, dst[k], sentinel)
+			}
+		}
+	}
+}
+
+// TestXCorr_LagsAroundParts covers lag counts around one and two parts of xcorrLong, which are 64
+// lags long for the first x. For the second, two lags alone reach xcorrMaxProducts, so a part is a
+// single block. The third is shorter than a part. dst or y has room for more lags, up to more than
+// another part, and the other one sets the limit. The rest of dst has to stay as it was.
+func TestXCorr_LagsAroundParts(t *testing.T) {
+	for _, c := range []struct{ n, part int }{{1 << 12, 64}, {1 << 17, 4}, {1 << 8, 1 << 10}} {
+		x, y := genI16(c.n, 148), genI16(c.n+3*c.part+50, 149)
+		all := make([]int32, 2*c.part+7)
+		for k := range all {
+			all[k] = dotOracle(x, y[k:])
+		}
+		for _, m := range []int{c.part - 1, c.part, c.part + 1, c.part + 4, c.part + 5, 2 * c.part, 2*c.part + 1, 2*c.part + 7} {
+			for _, more := range []struct{ dst, y int }{{0, 0}, {3, 0}, {c.part + 44, 0}, {0, c.part + 44}} {
+				dst := slices.Repeat([]int32{-31337}, m+more.dst)
+				want := slices.Concat(all[:m], dst[m:])
+				XCorr(dst, x, y[:c.n+m-1+more.y])
+				equalI32(t, fmt.Sprintf("%d elements, %d lags, room for more %+v", c.n, m, more), dst, want)
 			}
 		}
 	}

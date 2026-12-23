@@ -67,6 +67,10 @@ func xcorrI16(dst []int32, x, y []int16) {
 		return
 	}
 	m := xcorrLags(dst, x, y)
+	if (m-xcorrLagBlock)*len(x) > xcorrMaxProducts {
+		xcorrLong(dst, x, y)
+		return
+	}
 	k := 0
 	for ; k+xcorrLagBlock <= m; k += xcorrLagBlock {
 		xcorr4NEON(dst[k:k+xcorrLagBlock], x, xcorrWindow(x, y, k))
