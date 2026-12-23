@@ -339,7 +339,7 @@ jobs:
 
           # SSE4.2 + AVX, no FMA3, no AVX2, no F16C: VEX.256 float ops execute
           # while FMA3 and the modelled AVX2 encodings fault. The only model
-          # here that reaches f64's and c128's initAVXNoFMA tiers, and the only
+          # here on which f64 and c128 have hasAVX and not hasAVXFMA, and the only
           # one that reaches c64's SSE4.1 tier at all (the two SSE models lack
           # SSE4.1 and fall to Go). Real Sandy Bridge silicon is the tier #197's
           # f64.Reciprocal would fault on; nobody ever observed that fault, and
