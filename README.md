@@ -430,7 +430,7 @@ streaming DSP. These are f32-specific and have no f64 equivalent by design.
 | `Float32ToInt32ScaleClamp(dst, src, s, o, lo, hi)` | Affine float to clamped int32, truncating (`int32(clamp(src*s+o, lo, hi))`) | 8x (AVX) / 4x (NEON) |
 | `Float32ToInt32ScaleClampSigned(dst, mag, sign, s, o, lo, hi)` | The same for a magnitude, with the sign of `sign` | 8x (AVX) / 4x (NEON) |
 
-Each has an `Unsafe` variant that skips bounds reconciliation.
+Each but `Int32ToFloat32ScaleAdd` has an `Unsafe` variant that skips bounds reconciliation.
 
 `Float32ToInt32ScaleClamp` keeps the multiply and add as two separate float32
 roundings (never fused into an FMA), so it reproduces a scalar `float32(x*s)+o`
