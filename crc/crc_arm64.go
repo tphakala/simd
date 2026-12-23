@@ -15,8 +15,8 @@ var hasPMULL = cpu.ARM64.PMULL
 // foldSupported reports whether the carry-less-multiply kernel is active.
 func foldSupported() bool { return hasPMULL }
 
-// update16 folds every full block of p with PMULL when available, and leaves the
-// trailing tail to the scalar path.
+// update16 folds every full block of p with PMULL when that is available and p is long
+// enough, and leaves the rest to the scalar path.
 func update16(c uint16, p []byte) uint16 {
 	if hasPMULL && len(p) >= minFoldBytes {
 		acc := foldStart(c, p)

@@ -8,8 +8,8 @@
 // but it is not FLAC-specific. Update16 continues such a CRC over more data, and
 // covers the variants that differ from it only in init. Both fold the bulk of the
 // buffer 16 bytes at a time using a carry-less-multiply kernel (PCLMULQDQ on
-// amd64, PMULL on arm64) and fall back to a slice-by-16 table loop on
-// architectures without a polynomial-multiply instruction.
+// amd64, PMULL on arm64), and take a slice-by-16 table loop for buffers under 64
+// bytes, on CPUs without that instruction and on all other architectures.
 //
 // All functions are bit-identical to the scalar reference and allocation-free.
 //
@@ -100,9 +100,9 @@ func Update16(crc uint16, p []byte) uint16 {
 	return update16(crc, p)
 }
 
-// update16Go is the pure-Go slice-by-16 reference. It is the fallback on
-// architectures without a carry-less-multiply instruction, and it reduces the
-// accumulator and takes the unfolded tail after a SIMD kernel.
+// update16Go is the pure-Go slice-by-16 reference. It takes all of p where there is
+// no SIMD kernel to use or p is short, and after a fold it reduces the accumulator
+// and takes the unfolded tail.
 func update16Go(c uint16, p []byte) uint16 {
 	for len(p) >= blockBytes {
 		c = table16x[15][byte(c>>bitsPerByte)^p[0]] ^
