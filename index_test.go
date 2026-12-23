@@ -54,8 +54,9 @@ func TestOperationIndex(t *testing.T) {
 		index, _, _ = strings.Cut(index, "\n")
 		check(pkg, index, `(^|, )`, section(pkg))
 	}
-	// The float packages share the lines above the one of i16, where the name anywhere counts.
-	_, floats, _ := strings.Cut(doc, "\n// # Available Operations\n")
+	// The float packages share the lines above the one of i16, where the name anywhere counts. The
+	// heading is matched without its line end, which can be CRLF on Windows.
+	_, floats, _ := strings.Cut(doc, "\n// # Available Operations")
 	floats, _, _ = strings.Cut(floats, " (i16): ")
 	check("f16", floats, `\b`, section("f16"))
 	check("f32", floats, `\b`, section("f64")+section("f32")) // the f32 section has only what f64 lacks

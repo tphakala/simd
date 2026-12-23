@@ -135,14 +135,17 @@ func TestSIMDDisableAllIntegration(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperInfo$", "-test.v")
 	cmd.Env = append(os.Environ(), "SIMD_DISABLE_HELPER=1", "SIMD_DISABLE=all")
-	// SDE's pind process holds the output open and can outlive the helper.
 	cmd.WaitDelay = 30 * time.Second
 	out, err := cmd.CombinedOutput()
-	// An emulator can hang at exit, after the helper has printed its answer and PASS (#360). That
-	// is no failure of the helper, so go on to the answer.
-	hungAtExit := os.Getenv("SIMD_TEST_EMULATED") == "1" && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+	// Under an emulator the helper can get stuck after it has printed its answer and PASS (#360):
+	// the process hangs until the deadline kills it, or it ends and SDE's pind process holds the
+	// output open for longer than WaitDelay. That is no failure of the helper, so go on to the
+	// answer. An exit code other than 0 still is one.
+	var exit *exec.ExitError
+	killed := ctx.Err() != nil && errors.As(err, &exit) && !exit.Exited()
+	stuck := os.Getenv("SIMD_TEST_EMULATED") == "1" && (killed || errors.Is(err, exec.ErrWaitDelay)) &&
 		strings.HasSuffix(strings.TrimSpace(string(out)), "\nPASS")
-	if err != nil && !hungAtExit {
+	if err != nil && !stuck {
 		t.Fatalf("helper process failed: %v\n%s", err, out)
 	}
 
