@@ -55,13 +55,13 @@ func crc16FoldGo(acc *[2]uint64, p []byte) {
 	acc[0], acc[1] = accHi, accLo
 }
 
-// foldModelChecksum is the full CRC-16 via the fold model plus scalar reduction,
-// mirroring exactly what the SIMD dispatch does with the assembly kernel.
-func foldModelChecksum(p []byte) uint16 {
-	full := len(p) &^ 15
-	var acc [2]uint64
-	crc16FoldGo(&acc, p[:full])
-	return checksum16FromAcc(acc[0], acc[1], p[full:])
+// foldModelUpdate is the full CRC-16 via the fold model plus scalar reduction,
+// mirroring exactly what the SIMD dispatch does with the assembly kernel, for every
+// p that has a first block to start from.
+func foldModelUpdate(c uint16, p []byte) uint16 {
+	acc := foldStart(c, p)
+	crc16FoldGo(&acc, p[blockBytes:])
+	return update16Go(foldEnd(acc[0], acc[1]), p[len(p)&^(blockBytes-1):])
 }
 
 // TestFoldConstantsAreXnModP pins the embedded fold constants to their algebraic
@@ -79,22 +79,20 @@ func TestFoldConstantsAreXnModP(t *testing.T) {
 // independent scalar reference, independent of any assembly.
 func TestFoldModelMatchesScalar(t *testing.T) {
 	r := rand.New(rand.NewSource(7))
-	for n := 0; n <= 600; n++ {
+	check := func(n int) {
+		t.Helper()
 		buf := make([]byte, n)
-		for i := range buf {
-			buf[i] = byte(r.Intn(256))
-		}
-		if got, want := foldModelChecksum(buf), refChecksum16(buf); got != want {
-			t.Fatalf("n=%d: foldModel=%#04x want %#04x", n, got, want)
+		r.Read(buf)
+		for _, start := range []uint16{0, uint16(r.Uint32())} {
+			if got, want := foldModelUpdate(start, buf), refUpdate16(start, buf); got != want {
+				t.Fatalf("n=%d: foldModel(%#04x)=%#04x want %#04x", n, start, got, want)
+			}
 		}
 	}
+	for n := blockBytes; n <= 600; n++ {
+		check(n)
+	}
 	for _, n := range []int{1024, 4096, 4097, 8192, 16384, 16385} {
-		buf := make([]byte, n)
-		for i := range buf {
-			buf[i] = byte(r.Intn(256))
-		}
-		if got, want := foldModelChecksum(buf), refChecksum16(buf); got != want {
-			t.Fatalf("n=%d: foldModel=%#04x want %#04x", n, got, want)
-		}
+		check(n)
 	}
 }

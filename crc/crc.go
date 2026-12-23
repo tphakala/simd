@@ -5,10 +5,11 @@
 // polynomial is shared by many CRC-16 variants (ARC, Modbus, USB, and others,
 // which differ in reflection, init, and xorout); this MSB-first, unreflected
 // parameterization is the one a FLAC encoder computes over every coded frame,
-// but it is not FLAC-specific. Checksum16 folds the bulk of the buffer 16 bytes
-// at a time using a carry-less-multiply kernel (PCLMULQDQ on amd64, PMULL on
-// arm64) and falls back to a slice-by-16 table loop on architectures without a
-// polynomial-multiply instruction.
+// but it is not FLAC-specific. Update16 continues such a CRC over more data, and
+// covers the variants that differ from it only in init. Both fold the bulk of the
+// buffer 16 bytes at a time using a carry-less-multiply kernel (PCLMULQDQ on
+// amd64, PMULL on arm64) and fall back to a slice-by-16 table loop on
+// architectures without a polynomial-multiply instruction.
 //
 // All functions are bit-identical to the scalar reference and allocation-free.
 //
@@ -16,8 +17,8 @@
 //
 // # Aliasing
 //
-// Checksum16 reads its input byte slice and returns a scalar; it writes no output
-// slice, so aliasing does not apply.
+// The functions read their input byte slice and return a scalar; they write no
+// output slice, so aliasing does not apply.
 package crc
 
 import "encoding/binary"
@@ -71,7 +72,7 @@ func init() {
 
 	// Slice-by-16 derived tables: table16x[0] == table16; table16x[n][b] is the
 	// CRC-16 of byte b followed by n zero bytes, so sixteen input bytes fold in
-	// one step. MSB-first, no reflection, matching update16.
+	// one step. MSB-first, no reflection, matching the tail loop of update16Go.
 	for b := range 256 {
 		table16x[0][b] = table16[b]
 	}
@@ -83,23 +84,26 @@ func init() {
 	}
 }
 
-// update16 folds one byte into a running CRC-16.
-func update16(c uint16, b byte) uint16 {
-	return (c << bitsPerByte) ^ table16[byte(c>>bitsPerByte)^b]
-}
-
 // Checksum16 returns the CRC-16 of p (polynomial 0x8005, init 0, MSB-first,
 // no reflection). It is bit-identical to a byte-at-a-time reference loop and
 // allocation-free.
 func Checksum16(p []byte) uint16 {
-	return checksum16(p)
+	return update16(0, p)
 }
 
-// checksum16Go is the pure-Go slice-by-16 reference. It is the fallback on
-// architectures without a carry-less-multiply instruction and the final
-// reduction step shared by the SIMD kernels.
-func checksum16Go(p []byte) uint16 {
-	var c uint16
+// Update16 adds p to a running CRC-16. If crc is the Checksum16 of some bytes, the
+// result is the Checksum16 of those bytes followed by p, so data can be checked in
+// pieces of any size. Started at another value, it computes the CRC-16s that differ
+// from Checksum16 only in init, such as CRC-16/CMS (init 0xFFFF). It is bit-identical
+// to a byte-at-a-time reference loop and allocation-free.
+func Update16(crc uint16, p []byte) uint16 {
+	return update16(crc, p)
+}
+
+// update16Go is the pure-Go slice-by-16 reference. It is the fallback on
+// architectures without a carry-less-multiply instruction, and it reduces the
+// accumulator and takes the unfolded tail after a SIMD kernel.
+func update16Go(c uint16, p []byte) uint16 {
 	for len(p) >= blockBytes {
 		c = table16x[15][byte(c>>bitsPerByte)^p[0]] ^
 			table16x[14][byte(c)^p[1]] ^
@@ -120,21 +124,29 @@ func checksum16Go(p []byte) uint16 {
 		p = p[16:]
 	}
 	for _, b := range p {
-		c = update16(c, b)
+		c = (c << bitsPerByte) ^ table16[byte(c>>bitsPerByte)^b]
 	}
 	return c
 }
 
-// checksum16FromAcc finishes a folded accumulator. After the fold loop, the
-// 128-bit accumulator (accHi:accLo, most-significant byte first) is congruent
-// to the already-processed prefix modulo the CRC polynomial, so the final CRC
-// is the scalar CRC-16 of the accumulator's 16 bytes followed by the unfolded
-// tail (fewer than 16 bytes). The fixed 31-byte stack buffer keeps it
-// allocation-free.
-func checksum16FromAcc(accHi, accLo uint64, tail []byte) uint16 {
-	var b [2*blockBytes - 1]byte // 16 accumulator bytes + at most 15 tail bytes
+// foldStart returns the accumulator for a fold of p that starts at the running CRC c. It
+// is the first block of p, which must have one, with c XORed into the first 16 bits: a
+// CRC that starts at c equals one that starts at 0 over data changed that way.
+func foldStart(c uint16, p []byte) [2]uint64 {
+	return [2]uint64{
+		binary.BigEndian.Uint64(p[0:8]) ^ uint64(c)<<48,
+		binary.BigEndian.Uint64(p[8:blockBytes]),
+	}
+}
+
+// foldEnd returns the running CRC at the end of a fold. The 128-bit accumulator
+// (accHi:accLo, most-significant byte first) is congruent modulo the CRC polynomial
+// to all the blocks that went into it, so the CRC of its 16 bytes is theirs. It takes
+// the halves one by one because copying the array would load 16 bytes at once right
+// after the kernel stored them in two parts, which stalls on amd64.
+func foldEnd(accHi, accLo uint64) uint16 {
+	var b [blockBytes]byte
 	binary.BigEndian.PutUint64(b[0:8], accHi)
 	binary.BigEndian.PutUint64(b[8:blockBytes], accLo)
-	n := blockBytes + copy(b[blockBytes:], tail)
-	return checksum16Go(b[:n])
+	return update16Go(0, b[:])
 }

@@ -2,6 +2,6 @@
 
 package crc
 
-// checksum16 uses the scalar slice-by-16 loop on architectures without a
+// update16 uses the scalar slice-by-16 loop on architectures without a
 // carry-less-multiply instruction.
-func checksum16(p []byte) uint16 { return checksum16Go(p) }
+func update16(c uint16, p []byte) uint16 { return update16Go(c, p) }

@@ -26,16 +26,15 @@ var hasFoldISA = cpu.X86.PCLMULQDQ && cpu.X86.SSE41
 // foldSupported reports whether the carry-less-multiply kernel is active.
 func foldSupported() bool { return hasFoldISA }
 
-// checksum16 folds the bulk of p with PCLMULQDQ when available, then reduces the
-// folded accumulator plus the trailing tail with the scalar path.
-func checksum16(p []byte) uint16 {
+// update16 folds every full block of p with PCLMULQDQ when available, and leaves the
+// trailing tail to the scalar path.
+func update16(c uint16, p []byte) uint16 {
 	if hasFoldISA && len(p) >= minFoldBytes {
-		full := len(p) &^ (blockBytes - 1)
-		var acc [2]uint64
-		crc16FoldBlocks(&acc, p[:full])
-		return checksum16FromAcc(acc[0], acc[1], p[full:])
+		acc := foldStart(c, p)
+		crc16FoldBlocks(&acc, p[blockBytes:])
+		c, p = foldEnd(acc[0], acc[1]), p[len(p)&^(blockBytes-1):]
 	}
-	return checksum16Go(p)
+	return update16Go(c, p)
 }
 
 //go:noescape

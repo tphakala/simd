@@ -9,9 +9,9 @@ import (
 
 // TestCRC16FoldBlocksMatchesModel pins the carry-less-multiply kernel (PCLMULQDQ
 // on amd64, PMULL on arm64) against the pure-Go fold model. A random nonzero
-// starting accumulator exercises the loop-carried fold dependency, not just the
-// acc==0 first block. It runs only when the kernel is actually wired in, i.e.
-// when the CPU has the polynomial-multiply instruction.
+// starting accumulator exercises the loop-carried fold dependency. It runs only
+// when the kernel is actually wired in, i.e. when the CPU has the
+// polynomial-multiply instruction.
 func TestCRC16FoldBlocksMatchesModel(t *testing.T) {
 	if !foldSupported() {
 		t.Skip("CPU has no carry-less-multiply instruction")
