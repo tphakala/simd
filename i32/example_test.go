@@ -122,3 +122,17 @@ func ExampleSumAbsShifted() {
 	fmt.Println(i32.SumAbsShifted(a, 1))
 	// Output: 13
 }
+
+// ExampleClamp also shows bounds in the wrong order: every element becomes maxVal.
+func ExampleClamp() {
+	a := []int32{-900, -5, 0, 5, 900}
+	dst := make([]int32, len(a))
+
+	i32.Clamp(dst, a, -100, 100)
+	fmt.Println(dst)
+	i32.Clamp(dst, a, 1, -1)
+	fmt.Println(dst)
+	// Output:
+	// [-100 -5 0 5 100]
+	// [-1 -1 -1 -1 -1]
+}

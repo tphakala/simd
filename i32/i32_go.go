@@ -318,6 +318,15 @@ func shiftRightGo(dst, a []int32, bias int32, shift int) {
 	}
 }
 
+// clampGo is Clamp's source of truth. a must be at least as long as dst and may be the same
+// slice. The order of min and max decides what a minVal above maxVal gives.
+func clampGo(dst, a []int32, minVal, maxVal int32) {
+	a = a[:len(dst)]
+	for i := range dst {
+		dst[i] = min(max(a[i], minVal), maxVal)
+	}
+}
+
 // sumSqShiftedQ31Go is SumSqShiftedQ31's source of truth: the wrapping int32 sum
 // over a of MULT32_32_Q31(a[i]<<shift, a[i]<<shift). Each term applies SHL32 (a
 // wrapping int32 left shift) to the sample BEFORE the widen, so the square is of

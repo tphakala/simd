@@ -1163,6 +1163,52 @@ sumabs_neon_done:
     MOVW R5, ret+32(FP)
     RET
 
+// func clampNEON(dst, a []int32, minVal, maxVal int32)
+// dst[i] = min(max(a[i], minVal), maxVal) for len(dst) elements; a must be at least as long. The
+// maximum comes first, so a minVal above maxVal gives maxVal.
+TEXT ·clampNEON(SB), NOSPLIT, $0-56
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R2
+    MOVD a_base+24(FP), R1
+    MOVW minVal+48(FP), R3
+    MOVW maxVal+52(FP), R4
+    VDUP R3, V16.S4
+    VDUP R4, V17.S4
+    SUBS $8, R2
+    BLT  clamp_neon_block4
+
+clamp_neon_loop8:
+    VLD1.P 32(R1), [V0.S4, V1.S4]
+    WORD $0x4EB06400                 // SMAX V0.4S, V0.4S, V16.4S
+    WORD $0x4EB06421                 // SMAX V1.4S, V1.4S, V16.4S
+    WORD $0x4EB16C00                 // SMIN V0.4S, V0.4S, V17.4S
+    WORD $0x4EB16C21                 // SMIN V1.4S, V1.4S, V17.4S
+    VST1.P [V0.S4, V1.S4], 32(R0)
+    SUBS $8, R2
+    BGE  clamp_neon_loop8
+
+clamp_neon_block4:
+    TBZ  $2, R2, clamp_neon_tail     // R2 = n % 8 - 8: its low three bits are n % 8
+    VLD1.P 16(R1), [V0.S4]
+    WORD $0x4EB06400                 // SMAX V0.4S, V0.4S, V16.4S
+    WORD $0x4EB16C00                 // SMIN V0.4S, V0.4S, V17.4S
+    VST1.P [V0.S4], 16(R0)
+
+clamp_neon_tail:
+    ANDS $3, R2
+    BEQ  clamp_neon_done
+
+clamp_neon_scalar:
+    FMOVS.P 4(R1), F0                // the other lanes are not stored
+    WORD $0x4EB06400                 // SMAX V0.4S, V0.4S, V16.4S
+    WORD $0x4EB16C00                 // SMIN V0.4S, V0.4S, V17.4S
+    FMOVS.P F0, 4(R0)
+    SUBS $1, R2
+    BNE  clamp_neon_scalar
+
+clamp_neon_done:
+    RET
+
 // int32 samples to and from little-endian PCM bytes, one channel or two (NEON). This holds for
 // all eight kernels with Int16LE or Int24LE in their name.
 //

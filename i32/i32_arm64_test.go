@@ -214,8 +214,8 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesNEON pins the dispatch state Sum, Abs, DotProduct,
-// the shifts and the PCM byte functions depend on. It has to be a white-box
+// TestTier3Dispatch_ReachesNEON pins the dispatch state that the operations
+// named in it depend on. It has to be a white-box
 // check: the kernels are bit-identical to the Go references by design, so a
 // dispatcher that silently routed every call to Go would pass every
 // parity test in this package. It must not call t.Parallel(): it reads
@@ -230,16 +230,8 @@ func TestTier3Dispatch_ReachesNEON(t *testing.T) {
 	if !hasNEON {
 		t.Fatal("hasNEON is false though cpu.ARM64.NEON is true: Sum and Abs silently run the Go reference on every call")
 	}
-	if minNEONSum > 8 || minNEONAbs > 8 {
-		t.Fatalf("tier-3 NEON thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
-			minNEONSum, minNEONAbs)
-	}
-	if minNEONDot > 16 || minNEONShiftRight > 16 || minNEONShiftLeft > 16 || minNEONSumAbsShifted > 16 {
-		t.Fatalf("NEON thresholds exceed two kernel blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d, SumAbsShifted %d)",
-			minNEONDot, minNEONShiftRight, minNEONShiftLeft, minNEONSumAbsShifted)
-	}
-	if minNEONPCM > 8 {
-		t.Fatalf("the NEON threshold of the PCM byte functions is %d, above one 8-frame block", minNEONPCM)
+	if cut := max(minNEONSum, minNEONAbs, minNEONClamp, minNEONDot, minNEONShiftRight, minNEONShiftLeft, minNEONSumAbsShifted, minNEONPCM); cut > 8 {
+		t.Fatalf("a NEON dispatch cut is at %d elements, above two vector blocks", cut)
 	}
 }
 
@@ -310,4 +302,13 @@ func TestSumAbsShiftedNEON_ParityWithOracle(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	checkSumAbsShifted(t, sumAbsShiftedNEON)
+}
+
+func TestClampNEON_ParityWithOracle(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkClamp(t, func(dst, a []int32, minVal, maxVal int32) {
+		clampNEON(dst[:min(len(dst), len(a))], a, minVal, maxVal)
+	})
 }

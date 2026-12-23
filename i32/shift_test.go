@@ -1,7 +1,9 @@
 package i32
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -50,34 +52,32 @@ func shiftInput(n int, seed uint32) []int32 {
 	return a
 }
 
-// TestShift covers the three shifts at every count. dst is longer than a, so the sweep
-// also covers the clamp, and its extra elements have to survive.
-func TestShift(t *testing.T) {
+// checkElementwise compares fn with an oracle for one element, for every block and tail split. dst
+// is longer than a and then shorter, and no element past the shorter length may change.
+func checkElementwise(t *testing.T, name string, fn func(dst, a []int32), oracle func(v int32) int32) {
+	t.Helper()
 	const sentinel = 0x5A5A5A5A
-	for _, op := range shiftOps {
-		for _, n := range tier3Lengths {
-			a := shiftInput(n, 91)
-			got, want := make([]int32, n+8), make([]int32, n+8)
-			for shift := range 32 {
-				for i := range got {
-					got[i], want[i] = sentinel, sentinel
-				}
-				for i, v := range a {
-					want[i] = op.oracle(v, shift)
-				}
-				op.fn(got, a, shift)
-				equalI32(t, op.name, got, want)
-
-				// a longer than dst: nothing from n/2 on may change.
-				for i := range got {
-					got[i], want[i] = sentinel, sentinel
-				}
-				for i, v := range a[:n/2] {
-					want[i] = op.oracle(v, shift)
-				}
-				op.fn(got[:n/2], a, shift)
-				equalI32(t, op.name+" short dst", got, want)
+	for _, n := range tier3Lengths {
+		a := shiftInput(n, 91)
+		for _, dstLen := range []int{n + 8, n / 2} {
+			got := slices.Repeat([]int32{sentinel}, n+8)
+			want := slices.Clone(got)
+			for i, v := range a[:min(n, dstLen)] {
+				want[i] = oracle(v)
 			}
+			fn(got[:dstLen], a)
+			equalI32(t, name, got, want)
+		}
+	}
+}
+
+// TestShift covers the three shifts at every count.
+func TestShift(t *testing.T) {
+	for _, op := range shiftOps {
+		for shift := range 32 {
+			checkElementwise(t, fmt.Sprintf("%s by %d", op.name, shift),
+				func(dst, a []int32) { op.fn(dst, a, shift) },
+				func(v int32) int32 { return op.oracle(v, shift) })
 		}
 	}
 }

@@ -16,10 +16,12 @@ var guardSides = []struct {
 	name   string
 	before bool
 	ints   func(testing.TB, int) []int32
+	shorts func(testing.TB, int) []int16
+	floats func(testing.TB, int) []float32
 	bytes  func(testing.TB, int) []byte
 }{
-	{"before", true, memtest.BeforeGuard[int32], memtest.BeforeGuard[byte]},
-	{"after", false, memtest.AfterGuard[int32], memtest.AfterGuard[byte]},
+	{"before", true, memtest.BeforeGuard[int32], memtest.BeforeGuard[int16], memtest.BeforeGuard[float32], memtest.BeforeGuard[byte]},
+	{"after", false, memtest.AfterGuard[int32], memtest.AfterGuard[int16], memtest.AfterGuard[float32], memtest.AfterGuard[byte]},
 }
 
 // TestShift_StaysInBounds puts dst and a right before an unmapped page and then right after one,
@@ -88,27 +90,41 @@ func atGuard[T any](s []T, n int, before bool) []T {
 	return s[:n]
 }
 
-// TestStaysInBounds does the same for the other operations that have a kernel on 32-bit ARM. A load
-// outside of a slice faults even when the kernel drops the value. The results are up to the parity
-// tests.
+// TestStaysInBounds does the same for all other operations. A load outside of a slice faults even
+// when the kernel drops the value. The results are up to the parity tests.
 func TestStaysInBounds(t *testing.T) {
 	const maxN = 40
-	pairs := memtest.BeforeGuard[int16](t, len(twoPairs))
-	copy(pairs, twoPairs)
 	for _, side := range guardSides {
-		as, dsts := side.ints(t, maxN), side.ints(t, maxN)
+		as, bs, dsts, signs := side.ints(t, maxN), side.ints(t, maxN), side.ints(t, maxN), side.floats(t, maxN)
 		copy(as, genI32(maxN, 171))
+		pairs := side.shorts(t, len(twoPairs))
+		copy(pairs, twoPairs)
+		onePair := atGuard(pairs, 1, side.before)
+		at := func(s []int32, n int) []int32 { return atGuard(s, n, side.before) }
 		for n := range maxN + 1 {
-			a, dst := atGuard(as, n, side.before), atGuard(dsts, n, side.before)
+			a, b, dst := at(as, n), at(bs, n), at(dsts, n)
+			Sum(a)
+			MinMax(a)
 			DotProduct(a, a)
 			SumAbsShifted(a, 12)
 			SumSqShiftedQ31(a, 3)
+			Add(dst, a, a)
+			Sub(dst, a, a)
+			Abs(dst, a)
+			Clamp(dst, a, aliasClampMin, aliasClampMax)
+			NegWhereNeg(dst, a, atGuard(signs, n, side.before))
+			ScaleQ15(dst, a, aliasScaleKI16)
 			for _, k := range q31RangeEdges {
 				ScaleQ31(dst, a, k)
 				GainQ31(dst, a, k, 9, 12)
 			}
-			FIRSymValidQ15(dst[min(n, 4):], a, twoPairsCenter, pairs)
-			FIRSymValidQ15(dst[min(n, 2):], a, twoPairsCenter, pairs[1:]) // the general loop on ARM
+			Butterfly(dst, b)
+			Interleave2(dst, at(as, n/2), at(bs, n/2))
+			Deinterleave2(at(bs, n/2), at(dsts, n/2), a)
+			// dst has the length of the result, so it touches the page too.
+			FIRValidQ15(at(dsts, max(n-1, 0)), a, pairs)
+			FIRSymValidQ15(at(dsts, max(n-4, 0)), a, twoPairsCenter, pairs)
+			FIRSymValidQ15(at(dsts, max(n-2, 0)), a, twoPairsCenter, onePair) // the general loop on ARM
 			MaxAbs(a)
 			if n > 0 {
 				last := a[n-1]

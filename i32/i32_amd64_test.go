@@ -214,8 +214,8 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesSIMD pins the dispatch state Sum, Abs, DotProduct,
-// the shifts and the PCM byte functions depend on. It has to be a white-box
+// TestTier3Dispatch_ReachesSIMD pins the dispatch state that the operations
+// named in it depend on. It has to be a white-box
 // check: the kernels are bit-identical to the Go references by design, so a
 // dispatcher that silently routed every call to Go would pass every
 // parity test in this package. Below AVX2 the Go reference is the intended path.
@@ -227,13 +227,8 @@ func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 	if hasAVX2 != cpu.X86.AVX2 {
 		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
 	}
-	if minAVX2Sum > 16 || minAVX2Abs > 16 {
-		t.Fatalf("tier-3 AVX2 thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
-			minAVX2Sum, minAVX2Abs)
-	}
-	if minAVX2Dot > 16 || minAVX2ShiftRight > 16 || minAVX2ShiftLeft > 16 || minAVX2SumAbsShifted > 16 {
-		t.Fatalf("AVX2 thresholds exceed two vector blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d, SumAbsShifted %d)",
-			minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft, minAVX2SumAbsShifted)
+	if cut := max(minAVX2Sum, minAVX2Abs, minAVX2Clamp, minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft, minAVX2SumAbsShifted); cut > 16 {
+		t.Fatalf("an AVX2 dispatch cut is at %d elements, above two vector blocks", cut)
 	}
 	if minAVX2PCM > 8 {
 		t.Fatalf("the AVX2 threshold of the PCM byte functions is %d, above one 8-frame block", minAVX2PCM)
@@ -307,4 +302,21 @@ func TestSumAbsShiftedAVX2_ParityWithOracle(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	checkSumAbsShifted(t, sumAbsShiftedAVX2)
+}
+
+// TestClampAVX2_ShortInput calls the kernel with fewer elements than its 8-wide block, which the
+// dispatcher never does. It has to return without a store.
+func TestClampAVX2_ShortInput(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	const margin = 16
+	for n := range 8 {
+		var a [8]int32
+		var dst, untouched [margin + 8 + margin]int32
+		clampAVX2(dst[margin:margin+n], a[:n], 1, 1)
+		if dst != untouched {
+			t.Errorf("n=%d: the kernel writes %d", n, dst)
+		}
+	}
 }
