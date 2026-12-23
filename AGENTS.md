@@ -124,8 +124,17 @@ checks these rules:
 - A kernel never writes to its argument slots, and it leaves for a Go function only with
   `RET ·f(SB)`, which drops the frame first. The garbage collector scans those slots with the
   argument map of the Go function.
-- After the gate a kernel does not jump to its reference, which would hide that it never runs:
-  the results are bit-identical. Input that is left over goes to a Go function for that part.
+- A kernel is `NOSPLIT`, because the stack check of a kernel with a frame would run before the
+  gate. Each package has its own copy of the macro: a header from another directory is not part
+  of the build cache key of the package, so a cached build would miss an edit there
+  (`TestAsmIncludesStayInPackage`).
+- After the gate a kernel does not jump to its reference, nor to a Go function that ends up in
+  the same loop. That would hide that the kernel never runs: the results are bit-identical.
+  Input that is left over goes to a Go function for that part, and `armJumps` lists the jump.
+- The test knows these ways to use the arguments, the frame, a variable and the program
+  counter, and reports any other: a `MOV` between a register and `arg+0(FP)` or `local-4(SP)`,
+  a `MOV` from a variable to a register, a branch to a label, `RET ·f(SB)` and the two returns.
+  It also checks what the table above says about `R9` and `R14`.
 - A kernel without a frame returns with `WORD $0xE12FFF1E // BX LR`. Its `RET` would
   assemble to `ADD $0, R14, R15`, which ARM1176 does not predict as a return. `BX (R14)` is
   not an alternative: in Go assembly it is a call. A kernel with a frame returns with `RET`.

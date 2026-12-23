@@ -87,6 +87,28 @@ func TestFindAsmSkipsIgnoredDirs(t *testing.T) {
 	}
 }
 
+// asmForeignInclude matches an #include of a header from another directory. A name without a slash is
+// a header of the package or of the toolchain.
+var asmForeignInclude = regexp.MustCompile(`(?m)^\s*#\s*include\s+"[^"]*/[^"]*"`)
+
+// TestAsmIncludesStayInPackage asserts that an assembly file includes no header from another
+// directory. Such a header is not part of the build cache key of the package, so a cached build
+// would miss an edit there.
+func TestAsmIncludesStayInPackage(t *testing.T) {
+	if !asmForeignInclude.MatchString("TEXT\n # include \"../p/gate.h\"\n") || asmForeignInclude.MatchString("#include \"textflag.h\" // a/b\n") {
+		t.Fatal("asmForeignInclude does not tell the two kinds of header apart")
+	}
+	for _, file := range findAsm(t, ".s") {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		if include := asmForeignInclude.FindString(string(src)); include != "" {
+			t.Errorf("%s: %s is not part of the build cache key of the package", file, strings.TrimSpace(include))
+		}
+	}
+}
+
 // TestPackageGlobsSkipIgnoredFiles pins that the per-package file lists the
 // dispatch checks read leave out files starting with "." or "_", which the go
 // command does not build: a stale _old copy must not fail or change a check.

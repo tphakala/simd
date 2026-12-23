@@ -4,9 +4,13 @@ import (
 	"go/build"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// armKernelText matches the TEXT line of an assembly function and captures its name.
+var armKernelText = regexp.MustCompile(`(?m)^TEXT\s+·(\w+)\(SB\)`)
 
 // neonGateIdents are the identifiers that establish the NEON tier on arm64. A
 // package cache such as `var hasNEON = cpu.ARM64.NEON` is resolved to its
