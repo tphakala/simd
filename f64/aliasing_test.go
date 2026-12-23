@@ -11,7 +11,7 @@ import (
 // suite for the method: each op is run once into a separate destination and once
 // with the destination overlaid on an input, bit-compared under each kernel tier
 // forTiers can force (every amd64 tier; both the Go and NEON arm64 paths). Some
-// f64 ops, such as ReLU, ClampScale and the transcendentals, test cpu.X86 directly,
+// swept ops, such as ReLU, ClampScale and the transcendentals, test cpu.X86 directly,
 // which forTiers does not change, but they have no distinct SSE kernel, so the size
 // sweep still runs both their Go and native-SIMD kernels. It asserts nothing about
 // how a shifted overlay (dst offset from an input) corrupts, which is undefined.
