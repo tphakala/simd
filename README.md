@@ -1121,7 +1121,7 @@ a Raspberry Pi 5):
 | Package  | Average Speedup | Best         | Operations   |
 | -------- | --------------- | ------------ | ------------ |
 | **f32**  | **6.6x**        | 22.6x (Sum)        | 77 functions |
-| **f64**  | **4.1x**        | 16.5x (DotProduct) | 62 functions |
+| **f64**  | **4.1x**        | 16.5x (DotProduct) | 72 functions |
 | **c128** | **2.8x**        | 3.4x (Abs)         | 11 functions |
 | **c64**  | **6.0x**        | 22.0x (Scale)      | 11 functions |
 
