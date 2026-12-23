@@ -330,6 +330,22 @@ func sumAbsShiftedI32(a []int32, shift int) int32 {
 //go:noescape
 func sumAbsShiftedNEON(a []int32, shift int) int32
 
+// minNEONClamp is the 4-wide (.4S) block that the kernel runs after its 8-wide loop. The kernel
+// is correct at any length, so this is a performance cut only. A Cortex-A76 takes 8.1 ns for 4
+// elements, against 10.0 ns with the kernels turned off.
+const minNEONClamp = 4
+
+func clampI32(dst, a []int32, minVal, maxVal int32) {
+	if hasNEON && len(dst) >= minNEONClamp {
+		clampNEON(dst, a, minVal, maxVal)
+		return
+	}
+	clampGo(dst, a, minVal, maxVal)
+}
+
+//go:noescape
+func clampNEON(dst, a []int32, minVal, maxVal int32)
+
 // minNEONPCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
 // frames, so it cannot go below 8. They take 8.8 to 13.4 ns for 8 frames on a Cortex-A76, against
 // 14.6 to 26.1 ns with the kernels turned off.

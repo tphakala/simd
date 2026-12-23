@@ -112,11 +112,11 @@
 //
 // Integer DSP (i16): Interleave2, Deinterleave2, DotProduct, DotProductUnsafe, XCorr (widening int16 x int16 -> wrapping int32; ARM64 SMLAL/SMLAL2, amd64 PMADDWD/VPMADDWD; XCorr evaluates 4 correlation lags per pass over x), DotProductShifted (the same products, each shifted right before it is added), Abs, MaxAbs, MulQ15 (wrapping 16-bit absolute value, widened abs-max, rounding Q15 multiply), Sum (wrapping int32), MinMax
 //
-// Integer DSP (i32): Interleave2, Deinterleave2, Interleave2Int16LE, Interleave2Int24LE, Deinterleave2Int16LE, Deinterleave2Int24LE (two channels to and from little-endian PCM bytes), PackInt16LE, PackInt24LE, UnpackInt16LE, UnpackInt24LE (the same for one channel), Add, Sub, Abs, Sum, SumAbsShifted, SumSqShiftedQ31, DotProduct (int64), MinMax, MaxAbs, NegWhereNeg, ScaleQ31, ScaleQ15, GainQ31, ShiftRight, ShiftRightRound, ShiftLeft, Butterfly, FIRValidQ15, FIRSymValidQ15
+// Integer DSP (i32): Interleave2, Deinterleave2, Interleave2Int16LE, Interleave2Int24LE, Deinterleave2Int16LE, Deinterleave2Int24LE (two channels to and from little-endian PCM bytes), PackInt16LE, PackInt24LE, UnpackInt16LE, UnpackInt24LE (the same for one channel), Add, Sub, Abs, Clamp, Sum, SumAbsShifted, SumSqShiftedQ31, DotProduct (int64), MinMax, MaxAbs, NegWhereNeg, ScaleQ31, ScaleQ15, GainQ31, ShiftRight, ShiftRightRound, ShiftLeft, Butterfly, FIRValidQ15, FIRSymValidQ15
 //
-// Integer DSP (i8): AddSaturate, SubSaturate, AddScalarSaturate, SubScalarSaturate, Min, Max, Clamp, Abs, Neg, AbsDiff, MaxAbs, SumAbs, SAD, ToInt16, ToInt32, Sum, MinMax, DotProduct (int32-accumulated; ARM64 SDOT / amd64 VPMADDWD)
+// Integer DSP (i8): AddSaturate, SubSaturate, AddScalarSaturate, SubScalarSaturate, Min, Max, Clamp, Abs, Neg, AbsDiff, MaxAbs, SumAbs, SAD, ToInt16, ToInt32, Sum, MinMax, DotProduct (int32-accumulated; ARM64 SDOT / amd64 VPMADDWD), DotProductBatch, Quantize, Dequantize, Requantize
 //
-// Complex (c64/c128): Add, Sub, Mul, MulConj, DotProduct, DotProductConj, Conj, Abs, AbsSq, Scale
+// Complex (c64/c128): Add, Sub, Mul, MulConj, MulReal (complex times real), DotProduct, DotProductConj, Conj, Abs, AbsSq, Scale, FromReal
 //
 // Fixed-point complex (cint): Add, Sub, Mul, MulConj, MulByScalar (int32 data x int16 Q15 twiddle, truncating C_MUL; the building blocks of an integer FFT)
 //

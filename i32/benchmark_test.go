@@ -450,7 +450,17 @@ func BenchmarkDotProductGo_8(b *testing.B)   { benchmarkDot(b, 8, dotGo) }
 func BenchmarkDotProductGo_11(b *testing.B)  { benchmarkDot(b, 11, dotGo) }
 func BenchmarkDotProductGo_120(b *testing.B) { benchmarkDot(b, 120, dotGo) }
 
-// The right shifts read a and write dst as Abs does, so benchmarkAbs drives them.
+// Clamp and the right shifts read a and write dst as Abs does, so benchmarkAbs drives them.
+
+func clamp1000(dst, a []int32)   { Clamp(dst, a, -1000, 1000) }
+func clamp1000Go(dst, a []int32) { clampGo(dst, a, -1000, 1000) }
+
+func BenchmarkClamp_4(b *testing.B)     { benchmarkAbs(b, 4, clamp1000) }
+func BenchmarkClamp_15(b *testing.B)    { benchmarkAbs(b, 15, clamp1000) }
+func BenchmarkClamp_960(b *testing.B)   { benchmarkAbs(b, 960, clamp1000) }
+func BenchmarkClampGo_4(b *testing.B)   { benchmarkAbs(b, 4, clamp1000Go) }
+func BenchmarkClampGo_15(b *testing.B)  { benchmarkAbs(b, 15, clamp1000Go) }
+func BenchmarkClampGo_960(b *testing.B) { benchmarkAbs(b, 960, clamp1000Go) }
 
 func shiftRightRound12(dst, a []int32)   { ShiftRightRound(dst, a, 12) }
 func shiftRightRound12Go(dst, a []int32) { shiftRightGo(dst, a, 1<<11, 12) }

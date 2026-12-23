@@ -30,7 +30,7 @@ carry.
 
 These are native under Go's names: `MULL` (SMULL), `MULLU` (UMULL), `MULAL` (SMLAL), `MMUL` (SMMUL),
 `MMULA` (SMMLA), `MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB), `MULWT` (SMULWT),
-`MULAWB` (SMLAWB) and `MULAWT` (SMLAWT). The operand order is `MMUL Rm, Rn, Rd`,
+`MULAWB` (SMLAWB), `MULAWT` (SMLAWT), `MULALU` (UMLAL) and `MMULS` (SMMLS). The operand order is `MMUL Rm, Rn, Rd`,
 `MMULA Rm, Rn, Ra, Rd` and `MULAL Rm, Rn, (RdHi, RdLo)`.
 
 `BX LR`, the return ARM1176 predicts, needs a WORD as well: `0xE12FFF1E`. `BX (R14)`
@@ -116,6 +116,9 @@ way in.
   the 32-bit result). The VEX form keeps the Intel name, `VPMADDWD`.
 - `PADDD`/`PADDL` and `PSRLDQ`/`PSRLO` are accepted as aliases.
 - `PSHUFD`, `MOVWLSX`, `CMOVQLT` all assemble under their familiar names.
+- **`go vet` rejects `VPBROADCASTD` from an int32 argument** (`invalid VPBROADCASTD of
+  v+0(FP); int32 is 4-byte value`), because it takes the `D` for eight bytes.
+  `VBROADCASTSS` loads the same 32 bits.
 
 ## AMD64: ISA-level and dispatch checks on kernels
 

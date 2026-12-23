@@ -16,14 +16,15 @@
 // # Aliasing
 //
 // The element-wise operations may be used fully in place: the destination may
-// alias an input exactly, element for element. Abs, ScaleQ31, ScaleQ15, GainQ31,
-// ShiftRight, ShiftRightRound and ShiftLeft accept dst equal to their source; Add
-// and Sub accept dst equal to a, to b, or to both; NegWhereNeg accepts dst equal
-// to mag (its sign input is a separate float32 slice that cannot alias the int32
-// destination). Each SIMD
-// block reads its whole block of inputs into registers before storing any output
-// lane, and the scalar tail reads each element before it writes that element, so
-// an exact overlay is well defined on every SIMD kernel and the pure-Go fallback.
+// alias an input exactly, element for element. Abs, Clamp, ScaleQ31, ScaleQ15,
+// GainQ31, ShiftRight, ShiftRightRound and ShiftLeft accept dst equal to their
+// source; Add and Sub accept dst equal to a, to b, or to both; NegWhereNeg accepts
+// dst equal to mag (its sign input is a separate float32 slice that cannot alias
+// the int32 destination). Each SIMD block reads its whole block of inputs into
+// registers before storing any output lane. A last block that overlaps the one
+// before it is read before the first store, and a scalar tail reads each element
+// before it writes that element. So an exact overlay is well defined on every SIMD
+// kernel and the pure-Go fallback.
 //
 // A destination must not overlap an input at a shifted offset: a SIMD load pulls
 // a whole block of an input ahead of the stores, so a shifted overlay clobbers

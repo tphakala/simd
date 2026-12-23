@@ -71,7 +71,9 @@ func FuzzI32Add(f *testing.F) {
 	})
 }
 
-func FuzzI32MinMax(f *testing.F) {
+// FuzzI32MinMaxClamp takes the two bounds of Clamp from the input and passes them in both orders,
+// because minVal may be above maxVal.
+func FuzzI32MinMaxClamp(f *testing.F) {
 	addLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		res := i32sFromBits(raw)
@@ -82,6 +84,15 @@ func FuzzI32MinMax(f *testing.F) {
 		wantMin, wantMax := minMaxGo(res)
 		if gotMin != wantMin || gotMax != wantMax {
 			t.Fatalf("MinMax got (%d,%d) want (%d,%d) (len=%d)", gotMin, gotMax, wantMin, wantMax, len(res))
+		}
+		first, last := res[0], res[len(res)-1]
+		got, want := make([]int32, len(res)), make([]int32, len(res))
+		for _, c := range [][2]int32{{first, last}, {last, first}} {
+			for i, v := range res {
+				want[i] = clampOracle(v, c[0], c[1])
+			}
+			Clamp(got, res, c[0], c[1])
+			equalI32(t, "Clamp", got, want)
 		}
 	})
 }

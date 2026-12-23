@@ -781,6 +781,7 @@ SIMD-accelerated integer-domain operations for integer-DSP hot loops, where the 
 | **Arithmetic** | `Add(dst, a, b)`           | Element-wise add `dst = a + b`                         | 8x (AVX2) / 4x (NEON) |
 |                | `Sub(dst, a, b)`           | Element-wise subtract `dst = a - b`                    | 8x (AVX2) / 4x (NEON) |
 |                | `Abs(dst, a)`              | Wrapping absolute value (`abs(MinInt32) = MinInt32`)   | 8x (AVX2) / 4x (NEON) |
+|                | `Clamp(dst, a, minVal, maxVal)` | Limit each element to a range, `dst[i] = min(max(a[i], minVal), maxVal)` | 16x (AVX2) / 8x (NEON) |
 | **Sign**       | `NegWhereNeg(dst, mag, sign)` | Branchless conditional negate: `dst[i] = -mag[i]` where `sign[i]`'s float32 sign bit is set, else `mag[i]` | 8x (AVX2) / 4x (NEON) |
 | **Reduction**  | `MinMax(res) (min, max)`   | Signed int32 per-slice minimum and maximum in one pass | 8x (AVX2) / 4x (NEON) |
 |                | `Sum(a) int32`             | Wrapping int32 total of a slice                        | 8x (AVX2) / 4x (NEON) |

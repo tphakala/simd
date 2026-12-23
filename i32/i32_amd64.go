@@ -337,6 +337,20 @@ func sumAbsShiftedI32(a []int32, shift int) int32 {
 //go:noescape
 func sumAbsShiftedAVX2(a []int32, shift int) int32
 
+// minAVX2Clamp is the 8-wide block of the kernel, which writes nothing for fewer elements.
+const minAVX2Clamp = 8
+
+func clampI32(dst, a []int32, minVal, maxVal int32) {
+	if hasAVX2 && len(dst) >= minAVX2Clamp {
+		clampAVX2(dst, a, minVal, maxVal)
+		return
+	}
+	clampGo(dst, a, minVal, maxVal)
+}
+
+//go:noescape
+func clampAVX2(dst, a []int32, minVal, maxVal int32)
+
 // minAVX2PCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
 // frames, so it cannot go below 8. They take 7.2 to 9.6 ns for 8 frames on an i5-7260U, against
 // 10.4 to 18.6 ns with the kernels turned off.

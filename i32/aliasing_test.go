@@ -25,10 +25,11 @@ func aliasGenI32(i int) int32 {
 // Scalar parameters for the scalar-taking ops. Their exact values do not affect
 // the overlay property.
 const (
-	aliasScaleKI32              = int32(0x2000_0000) // 0.25 in Q31
-	aliasScaleKI16              = int16(0x4000)      // 0.5 in Q15
-	aliasGainG                  = int32(0x4000_0000) // 0.5 in Q31
-	aliasGainPre, aliasGainPost = 9, 12
+	aliasScaleKI32               = int32(0x2000_0000) // 0.25 in Q31
+	aliasScaleKI16               = int16(0x4000)      // 0.5 in Q15
+	aliasGainG                   = int32(0x4000_0000) // 0.5 in Q31
+	aliasGainPre, aliasGainPost  = 9, 12
+	aliasClampMin, aliasClampMax = -1 << 29, 1 << 29
 )
 
 // aliasSignAt is a deterministic sign pattern for NegWhereNeg, alternating so both
@@ -81,6 +82,7 @@ func i32AliasCases() []aliastest.Case {
 		aliastest.BinaryCase("Add", aliasEqI32, aliasGenI32, Add),
 		aliastest.BinaryCase("Sub", aliasEqI32, aliasGenI32, Sub),
 		aliastest.UnaryCase("Abs", aliasEqI32, aliasGenI32, Abs),
+		aliastest.UnaryCase("Clamp", aliasEqI32, aliasGenI32, func(dst, a []int32) { Clamp(dst, a, aliasClampMin, aliasClampMax) }),
 		aliastest.UnaryCase("ScaleQ31", aliasEqI32, aliasGenI32, func(dst, a []int32) { ScaleQ31(dst, a, aliasScaleKI32) }),
 		aliastest.UnaryCase("ScaleQ15", aliasEqI32, aliasGenI32, func(dst, a []int32) { ScaleQ15(dst, a, aliasScaleKI16) }),
 		aliastest.UnaryCase("GainQ31", aliasEqI32, aliasGenI32, func(dst, a []int32) { GainQ31(dst, a, aliasGainG, aliasGainPre, aliasGainPost) }),

@@ -23,6 +23,8 @@ func butterflyI32(lo, hi []int32) { butterflyGo(lo, hi) }
 
 func firValidQ15I32(dst, x []int32, taps []int16) { firValidQ15Go(dst, x, taps) }
 
+func clampI32(dst, a []int32, minVal, maxVal int32) { clampGo(dst, a, minVal, maxVal) }
+
 func packInt16LEI32(dst []byte, a []int32)             { packInt16LEGo(dst, a) }
 func packInt24LEI32(dst []byte, a []int32)             { packInt24LEGo(dst, a) }
 func unpackInt16LEI32(dst []int32, src []byte)         { unpackInt16LEGo(dst, src) }
