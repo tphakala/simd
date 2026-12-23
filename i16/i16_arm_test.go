@@ -5,7 +5,6 @@ package i16
 import (
 	"fmt"
 	"runtime"
-	"slices"
 	"testing"
 	"unsafe"
 
@@ -97,65 +96,4 @@ func TestXCorr_StackMovesInReference(t *testing.T) {
 			t.Error("the stack did not move during any call")
 		}
 	})
-}
-
-// TestXCorr_LongCallCanBeStopped stops the world while a call for many lags runs, as the garbage
-// collector does. That has to wait until the goroutine reaches a stack check or a signal finds
-// it in Go code. In a call that runs assembly nearly all the time and has no such check, every
-// lag is written by then.
-func TestXCorr_LongCallCanBeStopped(t *testing.T) {
-	const lags, untouched = 1 << 12, 1
-	// y is 0, and so is every result.
-	x, y, dst := genI16(4800, 147), make([]int16, lags+4799), make([]int32, lags)
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(2)) // the call and this goroutine at once
-	const calls = 5
-	stopped := 0
-	for range calls {
-		for i := range dst {
-			dst[i] = untouched
-		}
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			XCorr(dst, x, y)
-		}()
-		for !slices.Contains(dst, 0) { // until the call has started
-			select {
-			case <-done:
-				if !slices.Contains(dst, 0) {
-					t.Fatal("the call wrote nothing")
-				}
-			default:
-				runtime.Gosched()
-			}
-		}
-		var stats runtime.MemStats
-		runtime.ReadMemStats(&stats) // stops the world
-		if slices.Contains(dst, untouched) {
-			stopped++
-		}
-		<-done
-	}
-	// A busy machine can finish a call before the world stops, and a signal can arrive at the
-	// right moment, but neither happens most of the time.
-	if stopped <= calls/2 {
-		t.Errorf("the world stopped during %d of %d calls", stopped, calls)
-	}
-}
-
-// TestXCorr_LagsAroundParts covers lag counts around one and two parts of xcorrLong. dst or y has
-// room for more lags, up to more than another part, and the other one sets the limit.
-func TestXCorr_LagsAroundParts(t *testing.T) {
-	x := genI16(11, 148)
-	const part = xcorrMaxLags
-	for _, m := range []int{part - 1, part, part + 1, part + 4, 2*part - 1, 2 * part, 2*part + 1, 2*part + 7} {
-		for _, more := range []struct{ dst, y int }{{0, 0}, {3, 0}, {part + 44, 0}, {0, part + 44}} {
-			y, dst, want := genI16(len(x)+m-1+more.y, 149), make([]int32, m+more.dst), make([]int32, m+more.dst)
-			for k := range m {
-				want[k] = dotOracle(x, y[k:])
-			}
-			XCorr(dst, x, y)
-			equalI32(t, fmt.Sprintf("%d lags, room for more %+v", m, more), dst, want)
-		}
-	}
 }

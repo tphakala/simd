@@ -217,8 +217,8 @@ dotshifted_any:
 // and then lag 0 or 1 of the next.
 //
 // The first one to three lags may not fill a block, and xcorrRest in Go computes those from
-// the arguments. A call for more than xcorrMaxLags lags goes to xcorrLong in Go, which splits
-// it.
+// the arguments. A call for more than xcorrMaxProducts products, one block of lags aside, goes to
+// xcorrLong in Go, which splits it.
 TEXT ·xcorrI16(SB), NOSPLIT, $4-36
 	GO_UNLESS_ARMV6(·xcorrGo(SB))
 	MOVW   y_len+28(FP), R8
@@ -229,8 +229,10 @@ TEXT ·xcorrI16(SB), NOSPLIT, $4-36
 	ADD.GT $1, R8, R7         // R7 = the lags to write, min(len(dst), len(y)-len(x)+1)
 	SUB.S  $4, R7
 	BLT    xcorr_rest
-	CMP    $(const_xcorrMaxLags-4), R7
-	BGT    xcorr_long
+	MULLU  R2, R7, (R9, R8)
+	CMP    $0, R9
+	CMP.EQ $const_xcorrMaxProducts, R8
+	BHI    xcorr_long
 
 // The blocks run from the last one down, so the first lag of a block, R7, also ends the loop.
 xcorr_block:

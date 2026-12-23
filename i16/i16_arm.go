@@ -30,26 +30,5 @@ func xcorrRest(dst []int32, x, y []int16) {
 	}
 }
 
-// xcorrMaxLags is the most lags that one call of xcorrI16 computes. The runtime cannot stop a
-// goroutine that runs assembly, so the length of one call is how long a garbage collection may
-// have to wait.
-const xcorrMaxLags = 256
-
-// xcorrLong splits a call for more than xcorrMaxLags lags. xcorrI16 jumps to it with the
-// arguments it was given.
-func xcorrLong(dst []int32, x, y []int16) {
-	for m := xcorrLags(dst, x, y); m > 0; {
-		n := min(m, xcorrMaxLags)
-		xcorrPart(dst[:n], x, y)
-		dst, y, m = dst[n:], y[n:], m-n
-	}
-}
-
-// xcorrPart is not inlined because the runtime stops a goroutine at the stack check of a Go
-// function.
-//
-//go:noinline
-func xcorrPart(dst []int32, x, y []int16) { xcorrI16(dst, x, y) }
-
 //go:noescape
 func maxAbsI16(a []int16) int

@@ -256,3 +256,25 @@ func minMaxGo(a []int16) (minVal, maxVal int16) {
 func xcorrWindow(x, y []int16, k int) []int16 {
 	return y[k : k+len(x)+xcorrLagBlock-1]
 }
+
+// xcorrMaxProducts is the most products that xcorrI16 computes in one go, one block of lags aside.
+// The runtime stops a goroutine at the stack check of a Go function, or with a signal that finds it
+// in Go code. A loop over kernels has no such check and is hardly ever in Go code, so its length is
+// how long a garbage collection may have to wait.
+const xcorrMaxProducts = 1 << 18
+
+// xcorrLong splits a call that has more products. xcorrI16 hands it the arguments it was given.
+func xcorrLong(dst []int32, x, y []int16) {
+	part := max(xcorrMaxProducts/len(x)&^(xcorrLagBlock-1), xcorrLagBlock)
+	for m := xcorrLags(dst, x, y); m > 0; {
+		n := min(m, part)
+		xcorrPart(dst[:n], x, y)
+		dst, y, m = dst[n:], y[n:], m-n
+	}
+}
+
+// xcorrPart is there for its stack check, so it must not be inlined: on 32-bit ARM xcorrI16 is a
+// kernel, which has none.
+//
+//go:noinline
+func xcorrPart(dst []int32, x, y []int16) { xcorrI16(dst, x, y) }

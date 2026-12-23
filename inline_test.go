@@ -6,7 +6,6 @@ package simd
 // with a cold build cache.
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,19 +15,30 @@ import (
 
 // compilerNotes returns what the compiler says about inlining and escapes in the given
 // packages when it builds them for linux/goarch.
-func compilerNotes(t *testing.T, goarch string, pkgs ...string) []byte {
+func compilerNotes(t *testing.T, goarch string, pkgs ...string) string {
 	t.Helper()
+	return runGo(t, goarch, append([]string{"build", "-gcflags=-m"}, pkgs...)...)
+}
+
+// runGo returns what the go command prints when it runs with args for linux/target. A target is a
+// GOARCH, and for arm one with a GOARM of its own, as in arm/7.
+func runGo(t *testing.T, target string, args ...string) string {
+	t.Helper()
+	goarch, goarm, ok := strings.Cut(target, "/")
+	if !ok {
+		goarm = "6"
+	}
 	goTool, err := exec.LookPath("go")
 	if err != nil || os.Getenv("SIMD_TEST_EMULATED") == "1" {
 		t.Skip("needs the go command, which is slow under emulation")
 	}
-	cmd := exec.CommandContext(t.Context(), goTool, append([]string{"build", "-gcflags=-m"}, pkgs...)...)
-	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+goarch, "GOARM=6", "CGO_ENABLED=0")
+	cmd := exec.CommandContext(t.Context(), goTool, args...)
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+goarch, "GOARM="+goarm, "CGO_ENABLED=0")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %v\n%s", cmd, err, out)
 	}
-	return out
+	return string(out)
 }
 
 // TestPublicFunctionsInline asserts that the public functions of cint, i16 and i32 that inline
@@ -65,7 +75,7 @@ func checkInlines(t *testing.T, goarch, pkg string, funcs ...string) {
 	t.Helper()
 	notes := compilerNotes(t, goarch, "./"+pkg)
 	for _, fn := range funcs {
-		if !bytes.Contains(notes, []byte(": can inline "+fn+"\n")) {
+		if !strings.Contains(notes, ": can inline "+fn+"\n") {
 			t.Errorf("%s: %s.%s does not inline any more, see go build -gcflags=-m=2 ./%s", goarch, pkg, fn, pkg)
 		}
 	}
@@ -81,7 +91,7 @@ func TestArmReferencesDoNotEscape(t *testing.T) {
 	for i, file := range files {
 		pkgs[i] = "./" + filepath.Dir(file)
 	}
-	for note := range strings.Lines(string(compilerNotes(t, "arm", pkgs...))) {
+	for note := range strings.Lines(compilerNotes(t, "arm", pkgs...)) {
 		// "to result" is a slice that the function returns to its caller.
 		if strings.Contains(note, "leaking param") && !strings.Contains(note, " to result ") {
 			t.Error(strings.TrimSpace(note))
