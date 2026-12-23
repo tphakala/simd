@@ -17,9 +17,9 @@
 //
 // The element-wise operations may be used fully in place: the destination may
 // alias an input exactly, element for element. Abs, ScaleQ31, ScaleQ15, GainQ31,
-// ShiftRight, ShiftRightRound and ShiftLeft accept dst equal to their source; Add and Sub
-// accept dst equal to a, to b, or to both; NegWhereNeg accepts dst equal to mag
-// (its sign input is a separate float32 slice that cannot alias the int32
+// ShiftRight, ShiftRightRound and ShiftLeft accept dst equal to their source; Add
+// and Sub accept dst equal to a, to b, or to both; NegWhereNeg accepts dst equal
+// to mag (its sign input is a separate float32 slice that cannot alias the int32
 // destination). Each SIMD
 // block reads its whole block of inputs into registers before storing any output
 // lane, and the scalar tail reads each element before it writes that element, so
@@ -32,9 +32,7 @@
 //
 // Some operations do not take an element-for-element overlay. Interleave2 and
 // Deinterleave2 have a destination whose length differs from their inputs
-// (twice, or half), and the functions for little-endian PCM bytes (Interleave2Int16LE,
-// Deinterleave2Int16LE, PackInt16LE, UnpackInt16LE and their Int24LE forms) have bytes
-// on one side.
+// (twice, or half), and the Int16LE and Int24LE functions have bytes on one side.
 // FIRValidQ15 and FIRSymValidQ15 write a valid-convolution output shorter than
 // their input and read a sliding window ahead of each output, so their dst must
 // be distinct from x. Butterfly rewrites its two operands in place, so lo and

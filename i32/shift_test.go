@@ -5,15 +5,15 @@ import (
 	"testing"
 )
 
-// shiftRightOracle computes one element in int64, where the sum with the bias is exact,
+// shiftRightRoundOracle computes one element in int64, where the sum with the bias is exact,
 // and wraps that sum to int32 before the shift. The bias is spelled out per shift
 // because the top of the range is easy to get wrong: int32(1)<<31 is negative, so half
 // of it is -2^30.
-func shiftRightOracle(v int32, shift int, round bool) int32 {
+func shiftRightRoundOracle(v int32, shift int) int32 {
 	var bias int64
-	switch {
-	case !round || shift == 0:
-	case shift == 31:
+	switch shift {
+	case 0:
+	case 31:
 		bias = -1 << 30
 	default:
 		bias = 1 << (shift - 1)
@@ -32,8 +32,8 @@ var shiftOps = []struct {
 	fn     func(dst, a []int32, shift int)
 	oracle func(v int32, shift int) int32
 }{
-	{"ShiftRight", ShiftRight, func(v int32, shift int) int32 { return shiftRightOracle(v, shift, false) }},
-	{"ShiftRightRound", ShiftRightRound, func(v int32, shift int) int32 { return shiftRightOracle(v, shift, true) }},
+	{"ShiftRight", ShiftRight, func(v int32, shift int) int32 { return v >> shift }},
+	{"ShiftRightRound", ShiftRightRound, shiftRightRoundOracle},
 	{"ShiftLeft", ShiftLeft, shiftLeftOracle},
 }
 
@@ -50,9 +50,9 @@ func shiftInput(n int, seed uint32) []int32 {
 	return a
 }
 
-// TestShiftRight covers the right shifts and ShiftLeft at every shift. dst is longer
-// than a, so the sweep also covers the clamp, and its extra elements have to survive.
-func TestShiftRight(t *testing.T) {
+// TestShift covers the three shifts at every count. dst is longer than a, so the sweep
+// also covers the clamp, and its extra elements have to survive.
+func TestShift(t *testing.T) {
 	const sentinel = 0x5A5A5A5A
 	for _, op := range shiftOps {
 		for _, n := range tier3Lengths {
@@ -82,7 +82,7 @@ func TestShiftRight(t *testing.T) {
 	}
 }
 
-func TestShiftRight_ShiftRange(t *testing.T) {
+func TestShift_ShiftRange(t *testing.T) {
 	for _, op := range shiftOps {
 		for _, a := range [][]int32{nil, {1, 2}} {
 			for _, shift := range []int{-1, 32} {
@@ -99,27 +99,29 @@ func TestShiftRight_ShiftRange(t *testing.T) {
 	}
 }
 
-// checkShiftRightKernel runs a kernel directly, so it covers the assembly below the
-// dispatch cut too. The elements after dst[n-1] show a store past n.
-func checkShiftRightKernel(t *testing.T, kernel func(dst, a []int32, bias int32, shift int)) {
+// checkShiftKernel runs a kernel directly, so it covers the assembly below the dispatch cut
+// too. The elements after dst[n-1] show a store past n.
+func checkShiftKernel(t *testing.T, kernel, ref func(dst, a []int32, shift int)) {
 	t.Helper()
 	for _, n := range tier3Lengths {
 		a := shiftInput(n+8, 92)
 		got, want := make([]int32, n+8), make([]int32, n+8)
-		for _, c := range []struct {
-			bias  int32
-			shift int
-		}{{0, 0}, {1 << 11, 12}, {-1 << 30, 31}} {
-			kernel(got[:n], a[:n], c.bias, c.shift)
-			shiftRightGo(want[:n], a[:n], c.bias, c.shift)
-			equalI32(t, "shift right kernel", got, want)
+		for _, shift := range []int{0, 12, 31} {
+			kernel(got[:n], a[:n], shift)
+			ref(want[:n], a[:n], shift)
+			equalI32(t, "shift kernel", got, want)
 		}
 	}
 }
 
-// TestShiftRight_AllocFree declares the buffers INSIDE the measured closure, see
+// withBias passes a right shift the bias of ShiftRightRound.
+func withBias(fn func(dst, a []int32, bias int32, shift int)) func(dst, a []int32, shift int) {
+	return func(dst, a []int32, shift int) { fn(dst, a, int32(1)<<shift>>1, shift) }
+}
+
+// TestShift_AllocFree declares the buffers INSIDE the measured closure, see
 // TestSum_AllocFree.
-func TestShiftRight_AllocFree(t *testing.T) {
+func TestShift_AllocFree(t *testing.T) {
 	if n := testing.AllocsPerRun(50, func() {
 		var a, dst [100]int32
 		ShiftRight(dst[:], a[:], 3)
@@ -127,19 +129,5 @@ func TestShiftRight_AllocFree(t *testing.T) {
 		ShiftLeft(dst[:], a[:], 3)
 	}); n != 0 {
 		t.Errorf("the shifts force %v caller allocations per run, want 0", n)
-	}
-}
-
-// checkShiftLeftKernel is checkShiftRightKernel for the left shift.
-func checkShiftLeftKernel(t *testing.T, kernel func(dst, a []int32, shift int)) {
-	t.Helper()
-	for _, n := range tier3Lengths {
-		a := shiftInput(n+8, 93)
-		got, want := make([]int32, n+8), make([]int32, n+8)
-		for _, shift := range []int{0, 12, 31} {
-			kernel(got[:n], a[:n], shift)
-			shiftLeftGo(want[:n], a[:n], shift)
-			equalI32(t, "shift left kernel", got, want)
-		}
 	}
 }

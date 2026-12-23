@@ -315,13 +315,13 @@ func dotNEON(a, b []int32) int64
 //go:noescape
 func shiftRightNEON(dst, a []int32, bias int32, shift int)
 
-// minNEONInterleave2LE is the 8-frame block of both kernels. They write nothing for fewer frames.
-// A Cortex-A76 packs 8 frames in 10.9 ns at 16 bits and 12.7 ns at 24 bits, against 17.1 and
-// 23.6 ns with the kernels turned off.
-const minNEONInterleave2LE = 8
+// minNEONPCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
+// frames, so it cannot go below 8. They take 8.8 to 13.4 ns for 8 frames on a Cortex-A76, against
+// 14.6 to 26.1 ns with the kernels turned off.
+const minNEONPCM = 8
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {
-	if hasNEON && len(a) >= minNEONInterleave2LE {
+	if hasNEON && len(a) >= minNEONPCM {
 		interleave2Int16LENEON(dst, a, b)
 		return
 	}
@@ -329,7 +329,7 @@ func interleave2Int16LEI32(dst []byte, a, b []int32) {
 }
 
 func interleave2Int24LEI32(dst []byte, a, b []int32) {
-	if hasNEON && len(a) >= minNEONInterleave2LE {
+	if hasNEON && len(a) >= minNEONPCM {
 		interleave2Int24LENEON(dst, a, b)
 		return
 	}
@@ -343,8 +343,8 @@ func interleave2Int16LENEON(dst []byte, a, b []int32)
 func interleave2Int24LENEON(dst []byte, a, b []int32)
 
 // minNEONShiftLeft is the 4-wide step of the kernel. The kernel is correct at any length, so
-// this is a performance cut only. A Cortex-A76 shifts 4 elements in 7.8 ns, 8 in 8.6 and 24 in
-// 12.0, against 9.2, 12.5 and 25.9 ns with the kernels turned off.
+// this is a performance cut only. A Cortex-A76 shifts 4 elements in 7.8 ns, 8 in 8.4 and 24 in
+// 11.9, against 10.0, 13.4 and 26.7 ns with the kernels turned off.
 const minNEONShiftLeft = 4
 
 func shiftLeftI32(dst, a []int32, shift int) {
@@ -357,8 +357,6 @@ func shiftLeftI32(dst, a []int32, shift int) {
 
 //go:noescape
 func shiftLeftNEON(dst, a []int32, shift int)
-
-const minNEONPCM = 8
 
 func packInt16LEI32(dst []byte, a []int32) {
 	if hasNEON && len(a) >= minNEONPCM {

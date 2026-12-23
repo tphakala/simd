@@ -215,7 +215,7 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 }
 
 // TestTier3Dispatch_ReachesSIMD pins the dispatch state Sum, Abs, DotProduct,
-// the right shifts and the packed interleaves depend on. It has to be a white-box
+// the shifts and the PCM byte functions depend on. It has to be a white-box
 // check: the kernels are bit-identical to the Go references by design, so a
 // dispatcher that silently routed every call to Go would pass every
 // parity test in this package. Below AVX2 the Go reference is the intended path.
@@ -235,11 +235,12 @@ func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 		t.Fatalf("tier-3 AVX2 thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
 			minAVX2Sum, minAVX2Abs)
 	}
-	if minAVX2Dot > 16 || minAVX2ShiftRight > 16 {
-		t.Fatalf("AVX2 thresholds exceed two vector blocks (DotProduct %d, ShiftRight %d)", minAVX2Dot, minAVX2ShiftRight)
+	if minAVX2Dot > 16 || minAVX2ShiftRight > 16 || minAVX2ShiftLeft > 16 {
+		t.Fatalf("AVX2 thresholds exceed two vector blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d)",
+			minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft)
 	}
-	if minAVX2Interleave2LE > 8 {
-		t.Fatalf("the AVX2 threshold of the packed interleaves is %d, above one 8-frame block", minAVX2Interleave2LE)
+	if minAVX2PCM > 8 {
+		t.Fatalf("the AVX2 threshold of the PCM byte functions is %d, above one 8-frame block", minAVX2PCM)
 	}
 }
 
@@ -287,14 +288,14 @@ func TestShiftRightAVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	checkShiftRightKernel(t, shiftRightAVX2)
+	checkShiftKernel(t, withBias(shiftRightAVX2), withBias(shiftRightGo))
 }
 
-func TestInterleave2LEAVX2_ShortInput(t *testing.T) {
+func TestPCMAVX2_ShortInput(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	checkInterleave2LEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2, packMono(packInt16LEAVX2), packMono(packInt24LEAVX2))
+	checkPackLEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2, packMono(packInt16LEAVX2), packMono(packInt24LEAVX2))
 	checkUnpackLEShort(t, deinterleave2Int16LEAVX2, deinterleave2Int24LEAVX2, unpackMono(unpackInt16LEAVX2), unpackMono(unpackInt24LEAVX2))
 }
 
@@ -302,5 +303,5 @@ func TestShiftLeftAVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	checkShiftLeftKernel(t, shiftLeftAVX2)
+	checkShiftKernel(t, shiftLeftAVX2, shiftLeftGo)
 }

@@ -1096,12 +1096,14 @@ shift_neon_scalar:
 shift_neon_done:
     RET
 
-// Two int32 channels to interleaved little-endian bytes (NEON).
+// int32 samples to and from little-endian PCM bytes, one channel or two (NEON). This holds for
+// all eight kernels with Int16LE or Int24LE in their name.
 //
-// Both kernels work in blocks of 8 frames, a frame being one sample of each channel. The last
-// block ends at the last frame and overlaps the one before it when the length is not a
-// multiple of 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer
-// returns without a load or a store. dst has to hold all frames and b as many elements as a.
+// They work in blocks of 8 frames, a frame being one sample of each channel. The last block
+// ends at the last frame and overlaps the one before it when the length is not a multiple of
+// 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer returns
+// without a load or a store. The first []int32 argument gives the number of frames. b has to
+// hold as many samples, and dst or src the bytes of all frames.
 
 // func interleave2Int16LENEON(dst []byte, a, b []int32)
 // Writes the low 16 bits of a[i] and of b[i] to dst[4*i:]. TRN1 on halfwords takes the even
@@ -1261,10 +1263,6 @@ left_neon_scalar:
 left_neon_done:
     RET
 
-// One int32 channel to and from little-endian bytes, and two channels from them (NEON). Blocks
-// of 8 and a last block that overlaps, as in interleave2Int16LENEON and interleave2Int24LENEON, and the same condition: a
-// kernel called with fewer than 8 frames returns without a load or a store.
-
 // func packInt16LENEON(dst []byte, a []int32)
 // Writes the low 16 bits of a[i] to dst[2*i:]. UZP1 on halfwords keeps the even ones, which are
 // the low halves of the 32-bit lanes.
@@ -1360,7 +1358,7 @@ pack24_neon_tail:
 pack24_neon_block8:
     FLDPQ.P 32(R1), (F0, F1)
     VTBL V16.B16, [V0.B16, V1.B16], V4.B16
-    VTBL V17.B16, [V1.B16, V2.B16], V5.B16 // the low half takes nothing from V2
+    VTBL V17.B8, [V1.B16], V5.B8     // samples 5 to 7, whose bytes are all in V1
     FMOVQ F4, (R0)
     FMOVD F5, 16(R0)
     ADD  $24, R0

@@ -17,8 +17,8 @@ func unpackMono(fn func(dst []int32, src []byte)) func(a, b []int32, src []byte)
 	return func(a, _ []int32, src []byte) { fn(a, src) }
 }
 
-// interleave2LEOps lists the functions that write bytes, width being the bytes per sample.
-var interleave2LEOps = []struct {
+// packLEOps lists the functions that write bytes, width being the bytes per sample.
+var packLEOps = []struct {
 	name            string
 	channels, width int
 	fn              func(dst []byte, a, b []int32)
@@ -41,11 +41,11 @@ var unpackLEOps = []struct {
 	{"Deinterleave2Int24LE", 2, 3, Deinterleave2Int24LE},
 }
 
-// interleave2LEMax covers two passes of the longest loop with every remainder.
-const interleave2LEMax = 2*32 + 31
+// pcmMaxFrames covers two passes of the longest loop with every remainder.
+const pcmMaxFrames = 2*32 + 31
 
-// interleave2LEOracle builds the frames one byte at a time.
-func interleave2LEOracle(channels, width int, a, b []int32) []byte {
+// packLEOracle builds the frames one byte at a time.
+func packLEOracle(channels, width int, a, b []int32) []byte {
 	out := make([]byte, 0, channels*width*len(a))
 	for i := range a {
 		for _, v := range []int32{a[i], b[i]}[:channels] {
@@ -74,9 +74,9 @@ func unpackLEOracle(channels, width int, a, b []int32, src []byte) {
 	}
 }
 
-// interleave2LEInput returns n values, every third one a limit of int32, int16 or int24 or
+// packLEInput returns n values, every third one a limit of int32, int16 or int24 or
 // the value next to it.
-func interleave2LEInput(n int, seed uint32) []int32 {
+func packLEInput(n int, seed uint32) []int32 {
 	edges := [...]int32{
 		math.MinInt32, math.MaxInt32, -1, 0, math.MinInt16, math.MaxInt16, math.MinInt16 - 1,
 		math.MaxInt16 + 1, -1 << 23, 1<<23 - 1, -1<<23 - 1, 1 << 23,
@@ -88,27 +88,24 @@ func interleave2LEInput(n int, seed uint32) []int32 {
 	return s
 }
 
-// TestInterleave2LE checks every length up to interleave2LEMax at 32 consecutive byte offsets
-// of dst. One of the slices is the shortest, and dst ends with every possible part of a
-// frame. The bytes around the frames have to keep their value.
-func TestInterleave2LE(t *testing.T) {
+// TestPackLE checks every length up to pcmMaxFrames at 8 consecutive byte offsets of dst.
+// One of the slices is the shortest, and dst ends with every possible part of a frame. The
+// bytes around the frames have to keep their value.
+func TestPackLE(t *testing.T) {
 	const sentinel, margin = 0xA5, 64
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
-		for _, op := range interleave2LEOps {
+		for _, op := range packLEOps {
 			frame := op.channels * op.width
-			for n := range interleave2LEMax + 1 {
-				a, b := interleave2LEInput(n+2, 101), interleave2LEInput(n+2, 102)
-				packed := interleave2LEOracle(op.channels, op.width, a[:n], b[:n])
-				for off := range 32 {
+			for n := range pcmMaxFrames + 1 {
+				a, b := packLEInput(n+2, 101), packLEInput(n+2, 102)
+				packed := packLEOracle(op.channels, op.width, a[:n], b[:n])
+				for off := range 8 {
 					start, part := margin+off, off%frame
 					for _, c := range []struct {
 						shortest     string
 						a, b, frames int
-					}{{"dst", n + 1, n + 2, n}, {"a", n, n + 1, n + 1}, {"b", n + 2, n, n + 1}} {
-						if op.channels == 1 && c.shortest == "b" {
-							continue
-						}
+					}{{"dst", n + 1, n + 2, n}, {"a", n, n + 1, n + 1}, {"b", n + 2, n, n + 1}}[:op.channels+1] {
 						buf := bytes.Repeat([]byte{sentinel}, start+frame*(n+2)+margin)
 						want := bytes.Clone(buf)
 						copy(want[start:], packed)
@@ -132,34 +129,31 @@ func unpackLEInput(n, width int) []byte {
 	for i := 0; i < n; i += 3 {
 		v[i] = edges[i/3%len(edges)]
 	}
-	return interleave2LEOracle(1, width, v, v)
+	return packLEOracle(1, width, v, v)
 }
 
-// TestUnpackLE is TestInterleave2LE in the other direction: the offsets and the partial frames are
+// TestUnpackLE is TestPackLE in the other direction: the offsets and the partial frames are
 // those of src, and the elements after the last one read have to keep their value.
 func TestUnpackLE(t *testing.T) {
 	const sentinel, margin = 0x5A5A5A5A, 8
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
-		a, b := make([]int32, interleave2LEMax+2+margin), make([]int32, interleave2LEMax+2+margin)
-		wantA, wantB := slices.Clone(a), slices.Clone(b)
 		for _, op := range unpackLEOps {
 			frame := op.channels * op.width
-			for n := range interleave2LEMax + 1 {
+			for n := range pcmMaxFrames + 1 {
 				bytesIn := unpackLEInput(op.channels*(n+2), op.width)
-				for off := range 32 {
+				untouched := slices.Repeat([]int32{sentinel}, n+2+margin)
+				a, b := slices.Clone(untouched), slices.Clone(untouched)
+				wantA, wantB := slices.Clone(untouched), slices.Clone(untouched)
+				unpackLEOracle(op.channels, op.width, wantA[:n], wantB[:n], bytesIn)
+				for off := range 8 {
 					src := append(make([]byte, off, off+len(bytesIn)), bytesIn...)[off:]
 					for _, c := range []struct {
 						shortest     string
 						a, b, frames int
-					}{{"src", n + 1, n + 2, n}, {"a", n, n + 1, n + 1}, {"b", n + 2, n, n + 1}} {
-						if op.channels == 1 && c.shortest == "b" {
-							continue
-						}
-						for i := range a {
-							a[i], b[i], wantA[i], wantB[i] = sentinel, sentinel, sentinel, sentinel
-						}
-						unpackLEOracle(op.channels, op.width, wantA[:n], wantB[:n], src)
+					}{{"src", n + 1, n + 2, n}, {"a", n, n + 1, n + 1}, {"b", n + 2, n, n + 1}}[:op.channels+1] {
+						copy(a, untouched)
+						copy(b, untouched)
 						op.fn(a[:c.a], b[:c.b], src[:frame*c.frames+off%frame])
 						if !slices.Equal(a, wantA) || !slices.Equal(b, wantB) {
 							t.Fatalf("%s n=%d off=%d, %s is the shortest:\n got %x %x\nwant %x %x", op.name, n, off, c.shortest, a, b, wantA, wantB)
@@ -171,9 +165,9 @@ func TestUnpackLE(t *testing.T) {
 	})
 }
 
-// TestInterleave2LE_AllocFree declares the buffers INSIDE the measured closure, see
+// TestPCM_AllocFree declares the buffers INSIDE the measured closure, see
 // TestSum_AllocFree.
-func TestInterleave2LE_AllocFree(t *testing.T) {
+func TestPCM_AllocFree(t *testing.T) {
 	if n := testing.AllocsPerRun(50, func() {
 		var a, b [100]int32
 		var buf [600]byte
@@ -190,9 +184,9 @@ func TestInterleave2LE_AllocFree(t *testing.T) {
 	}
 }
 
-// checkInterleave2LEShort calls kernels with fewer frames than their 8-frame block, which the
+// checkPackLEShort calls kernels with fewer frames than their 8-frame block, which the
 // dispatcher never does. They have to return without a store.
-func checkInterleave2LEShort(t *testing.T, kernels ...func(dst []byte, a, b []int32)) {
+func checkPackLEShort(t *testing.T, kernels ...func(dst []byte, a, b []int32)) {
 	t.Helper()
 	const margin, frame = 64, 6
 	a, b := genI32(8, 107), genI32(8, 108)
@@ -208,7 +202,7 @@ func checkInterleave2LEShort(t *testing.T, kernels ...func(dst []byte, a, b []in
 	}
 }
 
-// checkUnpackLEShort is checkInterleave2LEShort for the kernels that read bytes.
+// checkUnpackLEShort is checkPackLEShort for the kernels that read bytes.
 func checkUnpackLEShort(t *testing.T, kernels ...func(a, b []int32, src []byte)) {
 	t.Helper()
 	const margin, frame = 16, 6

@@ -473,32 +473,8 @@ func BenchmarkShiftLeft(b *testing.B) {
 	}
 }
 
-// BenchmarkInterleave2LE runs one block of the kernels (8 frames), 11 frames, whose last block
-// overlaps the first, and audio block sizes. SetBytes counts the bytes written.
-func BenchmarkInterleave2LE(b *testing.B) {
-	for _, op := range []struct {
-		name  string
-		frame int
-		fn    func(dst []byte, x, y []int32)
-	}{
-		{"Int16", 4, Interleave2Int16LE},
-		{"Int16Go", 4, interleave2Int16LEGo},
-		{"Int24", 6, Interleave2Int24LE},
-		{"Int24Go", 6, interleave2Int24LEGo},
-	} {
-		for _, n := range []int{8, 11, 64, 576, 1152, 4096} {
-			b.Run(fmt.Sprintf("%s_%d", op.name, n), func(b *testing.B) {
-				x, y, dst := genI32(n, 1), genI32(n, 2), make([]byte, op.frame*n)
-				b.SetBytes(int64(len(dst)))
-				for b.Loop() {
-					op.fn(dst, x, y)
-				}
-			})
-		}
-	}
-}
-
-// BenchmarkPCM runs the lengths of BenchmarkInterleave2LE. SetBytes counts the packed bytes.
+// BenchmarkPCM runs one block of the kernels (8 frames), 11 frames, whose last block overlaps
+// the first, and audio block sizes. SetBytes counts the packed bytes.
 func BenchmarkPCM(b *testing.B) {
 	for _, op := range []struct {
 		name  string
@@ -509,6 +485,10 @@ func BenchmarkPCM(b *testing.B) {
 		{"PackInt16Go", 2, func(x, _ []int32, buf []byte) { packInt16LEGo(buf, x) }},
 		{"PackInt24", 3, func(x, _ []int32, buf []byte) { PackInt24LE(buf, x) }},
 		{"PackInt24Go", 3, func(x, _ []int32, buf []byte) { packInt24LEGo(buf, x) }},
+		{"Interleave2Int16", 4, func(x, y []int32, buf []byte) { Interleave2Int16LE(buf, x, y) }},
+		{"Interleave2Int16Go", 4, func(x, y []int32, buf []byte) { interleave2Int16LEGo(buf, x, y) }},
+		{"Interleave2Int24", 6, func(x, y []int32, buf []byte) { Interleave2Int24LE(buf, x, y) }},
+		{"Interleave2Int24Go", 6, func(x, y []int32, buf []byte) { interleave2Int24LEGo(buf, x, y) }},
 		{"UnpackInt16", 2, unpackMono(UnpackInt16LE)},
 		{"UnpackInt16Go", 2, unpackMono(unpackInt16LEGo)},
 		{"UnpackInt24", 3, unpackMono(UnpackInt24LE)},
@@ -518,7 +498,7 @@ func BenchmarkPCM(b *testing.B) {
 		{"Deinterleave2Int24", 6, Deinterleave2Int24LE},
 		{"Deinterleave2Int24Go", 6, deinterleave2Int24LEGo},
 	} {
-		for _, n := range []int{8, 11, 64, 576, 1000, 4096} {
+		for _, n := range []int{8, 11, 64, 576, 1152, 4096} {
 			b.Run(fmt.Sprintf("%s_%d", op.name, n), func(b *testing.B) {
 				x, y, buf := genI32(n, 1), genI32(n, 2), make([]byte, op.frame*n)
 				b.SetBytes(int64(len(buf)))

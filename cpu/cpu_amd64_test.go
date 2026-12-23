@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"reflect"
 	"testing"
 
 	"golang.org/x/sys/cpu"
@@ -51,18 +52,25 @@ func TestDetectX86_GatesVEXFeatures(t *testing.T) {
 	}
 }
 
-// TestDetectX86_LZCNT pins the flag to its own x/sys bit. Without LZCNT the encoding runs as BSR
-// instead of faulting, so a flag wired to another bit gives wrong results and nothing else.
+// TestDetectX86_MapsPlainFlags pins every flag that detectX86 copies to the x/sys bit of the same
+// name. LZCNT is the one where a mix-up would be silent: without it the encoding runs as BSR
+// instead of faulting, and gives another result.
 //
 // It must not call t.Parallel(): it sets x/sys's package-level flags.
-func TestDetectX86_LZCNT(t *testing.T) {
+func TestDetectX86_MapsPlainFlags(t *testing.T) {
 	saved := cpu.X86
 	t.Cleanup(func() { cpu.X86 = saved })
-	for _, want := range []bool{false, true} {
-		cpu.X86.HasLZCNT = want
-		cpu.X86.HasBMI1, cpu.X86.HasBMI2, cpu.X86.HasPOPCNT = !want, !want, !want
-		if got := detectX86().LZCNT; got != want {
-			t.Errorf("LZCNT = %v, want %v", got, want)
+	for _, name := range []string{
+		"SSE2", "SSE3", "SSSE3", "SSE41", "SSE42", "AVX", "AVX2", "AVX512F", "AVX512VL",
+		"BMI1", "BMI2", "LZCNT", "POPCNT", "PCLMULQDQ",
+	} {
+		bits := reflect.ValueOf(&cpu.X86).Elem()
+		bits.SetZero()
+		bits.FieldByName("Has" + name).SetBool(true)
+		want := Features{SSE: true}
+		reflect.ValueOf(&want).Elem().FieldByName(name).SetBool(true)
+		if got := detectX86(); got != want {
+			t.Errorf("only Has%s set: got %+v, want %+v", name, got, want)
 		}
 	}
 }
