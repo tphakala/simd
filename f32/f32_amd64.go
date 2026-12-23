@@ -18,14 +18,15 @@ const (
 )
 
 // The CPU features the dispatchers test, best first. A new flag also goes into the list in
-// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags).
+// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags). Some
+// dispatchers test cpu.X86 directly, and forTiers does not reach those.
 //
 // The dispatchers call the kernels directly. A call through a function value defeats
 // //go:noescape, and the caller's stack buffers then move to the heap (#326).
 //
 // A case that names hasAVX512 and hasAVXFMA runs the AVX kernel on both tiers, because the
-// operation has no AVX-512 kernel (#75, #96, #138). A CPU with AVX and without FMA runs the
-// SSE kernels.
+// operation has no AVX-512 kernel (#75, #96, #138). On a CPU with AVX and without FMA
+// hasAVXFMA is false, so the case for hasSSE2 or the Go loop runs.
 var (
 	hasAVX512 = cpu.X86.AVX512F && cpu.X86.AVX512VL
 	hasAVXFMA = cpu.X86.AVX && cpu.X86.FMA

@@ -13,9 +13,9 @@ import (
 // runs the operation twice at each length in aliastest.Sizes: once into a
 // separate destination, once with the destination physically overlaid on an
 // input, and asserts the two results are bit-identical. forTiers forces each
-// amd64 tier and both the Go and NEON arm64 paths. A
-// few f32 ops (CopySign, AbsPow34, PairSumScaleAdd, and the transcendentals) test
-// cpu.X86 directly, which forTiers does not change; the size sweep still runs
+// amd64 tier and both the Go and NEON arm64 paths. Many f32 ops, such as CopySign,
+// ReLU, MulComplex, BiquadCascade and the transcendentals, test cpu.X86 directly,
+// which forTiers does not change; the size sweep still runs
 // their Go and native-SIMD kernels, and TestAliasingDirectKernels (amd64)
 // exercises the CopySign and AbsPow34 SSE and Go kernels that an AVX host would
 // otherwise never reach.

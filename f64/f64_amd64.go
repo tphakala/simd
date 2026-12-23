@@ -18,7 +18,8 @@ const (
 )
 
 // The CPU features the dispatchers test, best first. A new flag also goes into the list in
-// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags).
+// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags). Some
+// dispatchers test cpu.X86 directly, and forTiers does not reach those.
 //
 // The dispatchers call the kernels directly. A call through a function value defeats
 // //go:noescape, and the caller's stack buffers then move to the heap (#326).

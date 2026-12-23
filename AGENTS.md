@@ -171,12 +171,13 @@ guard spelled through a cached package var or a local, and follow a helper to it
 call sites. None of them can see across a package boundary: only
 `<pkg>/*_amd64.go` is parsed.
 
-In f32, f64, c64 and c128 a dispatcher is a tagless switch over the flags at the top
-of `<pkg>_amd64.go`, best first, and it calls its `//go:noescape` kernels directly. A
+In f32, f64, c64 and c128 a dispatcher is a tagless switch over the flags at the top of
+`<pkg>_amd64.go`, best first, and it calls its `//go:noescape` kernels directly. Some
+dispatchers of f32 and f64 test `cpu.X86` instead; `forTiers` does not reach those. A
 call through a function value makes every slice argument escape, so the caller's stack
-buffers move to the heap (#326); `TestArgumentsDoNotEscape` fails on it. A new flag
-also goes into the list in `forTiers`. `TestAmd64TierFlags` checks that list and the
-order of the cases.
+buffers move to the heap (#326); `TestArgumentsDoNotEscape` fails on it. A new flag also
+goes into the list in `forTiers`. `TestAmd64TierFlags` checks that list and, in a switch
+over these flags, the order of the cases.
 
 Separately, `TestNoFMAContract` forbids fusing in the kernels listed in
 `singleRoundingKernels`. That is the #156 numerical contract about where rounding

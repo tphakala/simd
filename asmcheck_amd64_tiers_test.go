@@ -13,10 +13,10 @@ import (
 
 // TestAmd64TierFlags asserts, for each package whose tests force its amd64 tiers with
 // aliastest.ForTiers, that forTiers lists every CPU flag of the package in the order of
-// declaration, and that every dispatcher tests the flags in that order. No other test sees either
-// mistake, because every kernel gives the same results: a flag that is not listed stays set, so the
-// runs named after the lower tiers and after Go still use its kernels, and a case behind that of
-// a lower tier never runs its kernel.
+// declaration, and that every switch over these flags tests them in that order. No other test sees
+// either mistake, because every kernel gives the same results: a flag that is not listed stays set,
+// so the runs named after the lower tiers and after Go still use its kernels, and a case behind
+// that of a lower tier never runs its kernel.
 func TestAmd64TierFlags(t *testing.T) {
 	files, _ := filepath.Glob("*/aliasing_amd64_test.go")
 	checked := 0

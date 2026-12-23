@@ -6,7 +6,7 @@
 // physically overlaid on one of the inputs, and asserts the two results are
 // bit-identical. ForTiers repeats the sweep with the CPU feature flags of a package
 // cleared from the best one down, so every kernel behind such a flag is measured.
-// An op whose dispatcher tests cpu.X86 instead (a few in f32 and f64) is still swept across
+// An op whose dispatcher tests cpu.X86 instead (some in f32 and f64) is still swept across
 // sizes, which runs both its Go and its native-SIMD kernel, and its overlay
 // safety is verified by source audit; where such an op has a distinct SSE kernel
 // the sweep cannot reach on an AVX host, the per-package suite exercises that
