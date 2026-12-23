@@ -299,6 +299,7 @@ func MulAdd(dst, a, b []float64) {
 }
 
 // Clamp clamps each element to [min, max]: dst[i] = clamp(a[i], min, max).
+// If minVal > maxVal, every element that is not NaN becomes maxVal.
 func Clamp(dst, a []float64, minVal, maxVal float64) {
 	n := min(len(a), len(dst))
 	if n == 0 {
@@ -932,6 +933,7 @@ func ReLUInPlace(a []float64) {
 
 // ClampScale performs fused clamp and scale: dst[i] = (clamp(src[i], min, max) - min) * scale.
 // This is useful for normalizing data to a specific range.
+// If minVal > maxVal, every element that is not NaN becomes (maxVal - minVal) * scale.
 // Processes min(len(dst), len(src)) elements.
 //
 // Uses AVX on AMD64 (4x float64), NEON on ARM64 (2x float64).

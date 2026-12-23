@@ -223,6 +223,32 @@ func TestVectorPathClampScale64(t *testing.T) {
 	}
 }
 
+// TestClamp_ReversedBounds checks Clamp and ClampScale with minVal above maxVal at every length up
+// to two of the widest vectors and one more, because a short slice takes the Go loop and a long one
+// a kernel.
+func TestClamp_ReversedBounds(t *testing.T) {
+	const minVal, maxVal, scale = float64(5), float64(-5), float64(2)
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for n := range 2*8 + 2 {
+			a := vpSeq64(n, 6) // values below, between and above the bounds
+			got := make([]float64, n)
+			Clamp(got, a, minVal, maxVal)
+			for i, v := range got {
+				if v != maxVal {
+					t.Errorf("n=%d: Clamp(%v)[%d] = %v, want %v", n, a[i], i, v, maxVal)
+				}
+			}
+			ClampScale(got, a, minVal, maxVal, scale)
+			for i, v := range got {
+				if v != (maxVal-minVal)*scale {
+					t.Errorf("n=%d: ClampScale(%v)[%d] = %v, want %v", n, a[i], i, v, (maxVal-minVal)*scale)
+				}
+			}
+		}
+	})
+}
+
 func TestVectorPathAddScaled64(t *testing.T) {
 	const alpha = 0.6
 	for _, n := range vpLens {

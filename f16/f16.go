@@ -263,7 +263,8 @@ func AddScalar(dst, a []Float16, s Float16) {
 	addScalar16(dst[:n], a[:n], s)
 }
 
-// Clamp clamps each element to [minVal, maxVal].
+// Clamp clamps each element to [minVal, maxVal]. If minVal > maxVal, every element that is not
+// NaN becomes maxVal.
 func Clamp(dst, a []Float16, minVal, maxVal Float16) {
 	n := min(len(a), len(dst))
 	if n == 0 {
@@ -475,6 +476,7 @@ func Deinterleave2(a, b, src []Float16) {
 }
 
 // ClampScale performs fused clamp and scale: dst[i] = (clamp(src[i], min, max) - min) * scale.
+// If minVal > maxVal, every element that is not NaN becomes (maxVal - minVal) * scale.
 func ClampScale(dst, src []Float16, minVal, maxVal, scale Float16) {
 	n := min(len(dst), len(src))
 	if n == 0 {

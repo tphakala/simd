@@ -239,7 +239,8 @@ func clampGo(dst, a []float32, minVal, maxVal float32) {
 		v := a[i]
 		if v < minVal {
 			v = minVal
-		} else if v > maxVal {
+		}
+		if v > maxVal { // not else: maxVal wins when the bounds are reversed, as in the kernels
 			v = maxVal
 		}
 		dst[i] = v
@@ -645,7 +646,8 @@ func clampScale32Go(dst, src []float32, minVal, maxVal, scale float32) {
 		v := src[i]
 		if v < minVal {
 			v = minVal
-		} else if v > maxVal {
+		}
+		if v > maxVal { // not else: maxVal wins when the bounds are reversed, as in the kernels
 			v = maxVal
 		}
 		dst[i] = (v - minVal) * scale
