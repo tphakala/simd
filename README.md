@@ -135,10 +135,8 @@ SIMD_DISABLE=avx512 go test -count=1 ./...   # run as if the CPU had no AVX-512
 SIMD_DISABLE=all go test -count=1 ./...      # force the pure-Go path everywhere
 ```
 
-The variable must be set before the process starts; it cannot be toggled at
-runtime, because the SIMD packages cache their selected kernels during package
-init based on the features visible at that moment (function pointers on amd64,
-capability flags on arm64).
+The variable must be set before the process starts. It cannot be toggled at
+runtime, because it is read once, when the `cpu` package is initialized.
 
 ### `crc` - Cyclic Redundancy Checks
 

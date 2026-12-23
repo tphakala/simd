@@ -120,7 +120,7 @@ checks these rules:
 
 - The reference has exactly the signature of the kernel, because it finds the arguments
   where the caller left them. It must not let its slices escape either: the `//go:noescape`
-  of the kernel speaks for it too (`TestArmReferencesDoNotEscape`).
+  of the kernel speaks for it too (`TestArgumentsDoNotEscape`).
 - A kernel never writes to its argument slots, and it leaves for a Go function only with
   `RET ·f(SB)`, which drops the frame first. The garbage collector scans those slots with the
   argument map of the Go function.
@@ -155,9 +155,8 @@ suite rather than SIGILLing on hardware CI does not own.
   protects it; renaming it to `...AVX2` is the better fix.
 - **FMA3** (`asmcheck_amd64_fma_test.go`, #201). `cpu.X86.FMA` is a CPUID bit
   separate from AVX, so a `VFMADD`-family instruction needs its own conjunct in
-  the guard. A kernel using one may not be assigned by `initAVXNoFMA`, `initSSE`,
-  `initSSE2` or `initGo`, and may not be dispatched from a branch testing only
-  `cpu.X86.AVX`. f64 and c128 keep an `initAVXNoFMA` tier precisely for the parts
+  the guard. A kernel using one may not be dispatched from a branch that tests only
+  `cpu.X86.AVX`. f64 and c128 have a `hasAVX` case next to `hasAVXFMA` for the parts
   that have AVX and no FMA3.
 - **AVX** (`asmcheck_amd64_avx_test.go`). A kernel with any VEX or EVEX encoding (a
   `V...` mnemonic at any width, a YMM or ZMM operand, or a hand-encoded byte run)
@@ -165,14 +164,19 @@ suite rather than SIGILLing on hardware CI does not own.
   it: `AVX2`, `AVX512F`, `AVX512VL`, `AVXVNNI` or `F16C`. `cpu.X86.FMA` does not
   count, although the cpu package sets it only with AVX (#350): every FMA guard
   names AVX or AVX2 as well, so the rule keeps asking for that conjunct rather
-  than relying on how the cpu package derives FMA. A helper that takes the tier
-  as a bool parameter, such as `interleave2Kernels(avx bool)`, passes when every
-  call site is either gated or passes the literal `false` for that parameter.
+  than relying on how the cpu package derives FMA.
 
 All three checks are pure source analysis, so they run on any host. They resolve a
-guard spelled through a cached package var, a function parameter or a local, so
-write the dispatch in whatever shape reads best. None of them can see across a
-package boundary: only `<pkg>/*_amd64.go` is parsed.
+guard spelled through a cached package var or a local, and follow a helper to its
+call sites. None of them can see across a package boundary: only
+`<pkg>/*_amd64.go` is parsed.
+
+In f32, f64, c64 and c128 a dispatcher is a tagless switch over the flags at the top
+of `<pkg>_amd64.go`, best first, and it calls its `//go:noescape` kernels directly. A
+call through a function value makes every slice argument escape, so the caller's stack
+buffers move to the heap (#326); `TestArgumentsDoNotEscape` fails on it. A new flag
+also goes into the list in `forTiers`. `TestAmd64TierFlags` checks that list and the
+order of the cases.
 
 Separately, `TestNoFMAContract` forbids fusing in the kernels listed in
 `singleRoundingKernels`. That is the #156 numerical contract about where rounding
