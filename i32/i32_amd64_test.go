@@ -294,7 +294,8 @@ func TestInterleave2LEAVX2_ShortInput(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	checkInterleave2LEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2)
+	checkInterleave2LEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2, packMono(packInt16LEAVX2), packMono(packInt24LEAVX2))
+	checkUnpackLEShort(t, deinterleave2Int16LEAVX2, deinterleave2Int24LEAVX2, unpackMono(unpackInt16LEAVX2), unpackMono(unpackInt24LEAVX2))
 }
 
 func TestShiftLeftAVX2_ParityWithGo(t *testing.T) {

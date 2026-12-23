@@ -1,9 +1,9 @@
 package i32
 
-// Bytes per frame, one sample of each channel, in the packed formats.
+// Bytes per frame, one sample of each channel, in the packed two-channel formats.
 const (
-	frameInt16LE = interleave2Channels * 2
-	frameInt24LE = interleave2Channels * 3
+	frameInt16LE = interleave2Channels * sampleInt16LE
+	frameInt24LE = interleave2Channels * sampleInt24LE
 )
 
 // Interleave2Int16LE writes the low 16 bits of a[i] and then those of b[i] to dst[4*i:], both
@@ -35,4 +35,28 @@ func Interleave2Int24LE(dst []byte, a, b []int32) {
 		return
 	}
 	interleave2Int24LEI32(dst[:n*frameInt24LE], a[:n], b[:n])
+}
+
+// Deinterleave2Int16LE sets a[i] and b[i] to the two little-endian int16 values at src[4*i:],
+// sign-extended, for i in [0, n), n = min(len(a), len(b), len(src)/4). It is the inverse of
+// [Interleave2Int16LE] for values in the int16 range. A partial frame at the end of src is
+// ignored. src needs no alignment. a, b and src must not overlap.
+func Deinterleave2Int16LE(a, b []int32, src []byte) {
+	n := min(len(src)/frameInt16LE, len(a), len(b))
+	if n == 0 {
+		return
+	}
+	deinterleave2Int16LEI32(a[:n], b[:n], src[:n*frameInt16LE])
+}
+
+// Deinterleave2Int24LE sets a[i] and b[i] to the two little-endian 24-bit integers at src[6*i:],
+// sign-extended, for i in [0, n), n = min(len(a), len(b), len(src)/6). It is the inverse of
+// [Interleave2Int24LE] for values in the 24-bit range. The other rules are those of
+// [Deinterleave2Int16LE].
+func Deinterleave2Int24LE(a, b []int32, src []byte) {
+	n := min(len(src)/frameInt24LE, len(a), len(b))
+	if n == 0 {
+		return
+	}
+	deinterleave2Int24LEI32(a[:n], b[:n], src[:n*frameInt24LE])
 }

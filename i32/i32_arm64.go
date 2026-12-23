@@ -357,3 +357,71 @@ func shiftLeftI32(dst, a []int32, shift int) {
 
 //go:noescape
 func shiftLeftNEON(dst, a []int32, shift int)
+
+const minNEONPCM = 8
+
+func packInt16LEI32(dst []byte, a []int32) {
+	if hasNEON && len(a) >= minNEONPCM {
+		packInt16LENEON(dst, a)
+		return
+	}
+	packInt16LEGo(dst, a)
+}
+
+func packInt24LEI32(dst []byte, a []int32) {
+	if hasNEON && len(a) >= minNEONPCM {
+		packInt24LENEON(dst, a)
+		return
+	}
+	packInt24LEGo(dst, a)
+}
+
+func unpackInt16LEI32(dst []int32, src []byte) {
+	if hasNEON && len(dst) >= minNEONPCM {
+		unpackInt16LENEON(dst, src)
+		return
+	}
+	unpackInt16LEGo(dst, src)
+}
+
+func unpackInt24LEI32(dst []int32, src []byte) {
+	if hasNEON && len(dst) >= minNEONPCM {
+		unpackInt24LENEON(dst, src)
+		return
+	}
+	unpackInt24LEGo(dst, src)
+}
+
+func deinterleave2Int16LEI32(a, b []int32, src []byte) {
+	if hasNEON && len(a) >= minNEONPCM {
+		deinterleave2Int16LENEON(a, b, src)
+		return
+	}
+	deinterleave2Int16LEGo(a, b, src)
+}
+
+func deinterleave2Int24LEI32(a, b []int32, src []byte) {
+	if hasNEON && len(a) >= minNEONPCM {
+		deinterleave2Int24LENEON(a, b, src)
+		return
+	}
+	deinterleave2Int24LEGo(a, b, src)
+}
+
+//go:noescape
+func packInt16LENEON(dst []byte, a []int32)
+
+//go:noescape
+func packInt24LENEON(dst []byte, a []int32)
+
+//go:noescape
+func unpackInt16LENEON(dst []int32, src []byte)
+
+//go:noescape
+func unpackInt24LENEON(dst []int32, src []byte)
+
+//go:noescape
+func deinterleave2Int16LENEON(a, b []int32, src []byte)
+
+//go:noescape
+func deinterleave2Int24LENEON(a, b []int32, src []byte)

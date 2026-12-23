@@ -157,7 +157,7 @@ func FuzzI32Interleave(f *testing.F) {
 	})
 }
 
-// FuzzI32Interleave2LE compares both packed interleaves with the byte oracle. dst has one more
+// FuzzI32Interleave2LE compares the functions that write PCM bytes with the byte oracle. dst has one more
 // byte than the frames need, which has to keep its value.
 func FuzzI32Interleave2LE(f *testing.F) {
 	addLenSeeds(f)
@@ -166,13 +166,34 @@ func FuzzI32Interleave2LE(f *testing.F) {
 		h := len(v) / 2
 		a, b := v[:h], v[h:2*h]
 		for _, op := range interleave2LEOps {
-			want := append(interleave2LEOracle(op.frame, a, b), 0xA5)
+			want := append(interleave2LEOracle(op.channels, op.width, a, b), 0xA5)
 			got := make([]byte, len(want))
 			got[len(got)-1] = 0xA5
 			op.fn(got, a, b)
 			if !bytes.Equal(got, want) {
 				t.Fatalf("%s (len=%d):\n got %x\nwant %x", op.name, h, got, want)
 			}
+		}
+	})
+}
+
+// FuzzI32UnpackLE compares the functions that read PCM bytes with the byte oracle. src has one
+// more byte than the frames need, which they have to ignore.
+func FuzzI32UnpackLE(f *testing.F) {
+	addLenSeeds(f)
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		for _, op := range unpackLEOps {
+			n := (len(raw) - 1) / (op.channels * op.width)
+			if n <= 0 {
+				continue
+			}
+			src := raw[:op.channels*op.width*n+1]
+			gotA, gotB := make([]int32, n), make([]int32, n)
+			wantA, wantB := make([]int32, n), make([]int32, n)
+			op.fn(gotA, gotB, src)
+			unpackLEOracle(op.channels, op.width, wantA, wantB, src)
+			equalI32(t, op.name+".a", gotA, wantA)
+			equalI32(t, op.name+".b", gotB, wantB)
 		}
 	})
 }

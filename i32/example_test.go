@@ -49,6 +49,32 @@ func ExampleInterleave2Int24LE() {
 	// Output: 01 00 00 56 34 12 fe ff ff 00 00 00
 }
 
+// ExampleDeinterleave2Int24LE reads the frames with sign extension.
+func ExampleDeinterleave2Int24LE() {
+	pcm := []byte{0x01, 0x00, 0x00, 0x56, 0x34, 0x12, 0xfe, 0xff, 0xff, 0x00, 0x00, 0x80}
+	left := make([]int32, len(pcm)/6)
+	right := make([]int32, len(pcm)/6)
+
+	i32.Deinterleave2Int24LE(left, right, pcm)
+	fmt.Println(left, right)
+	// Output: [1 -2] [1193046 -8388608]
+}
+
+// ExamplePackInt16LE packs one channel and reads it back. The last sample does not fit 16 bits
+// and wraps.
+func ExamplePackInt16LE() {
+	pcm := make([]byte, 6)
+	i32.PackInt16LE(pcm, []int32{1, -2, 0x18000})
+	fmt.Printf("% x\n", pcm)
+
+	back := make([]int32, 3)
+	i32.UnpackInt16LE(back, pcm)
+	fmt.Println(back)
+	// Output:
+	// 01 00 fe ff 00 80
+	// [1 -2 -32768]
+}
+
 // ExampleSub shows the element-wise difference dst[i] = a[i] - b[i].
 func ExampleSub() {
 	a := []int32{10, 20, 30}

@@ -456,3 +456,59 @@ func shiftLeftGo(dst, a []int32, shift int) {
 		dst[i] = a[i] << s
 	}
 }
+
+// Shifts of the PCM references: signShift24 brings a 24-bit integer down from the top of an
+// int32 with its sign, and halfShift the upper half of 32 bits.
+const (
+	signShift24 = 8
+	halfShift   = 16
+)
+
+func packInt16LEGo(dst []byte, a []int32) {
+	for i, x := range a {
+		binary.LittleEndian.PutUint16(dst[sampleInt16LE*i:sampleInt16LE*i+sampleInt16LE], uint16(x))
+	}
+}
+
+func packInt24LEGo(dst []byte, a []int32) {
+	for i, x := range a {
+		s := dst[sampleInt24LE*i : sampleInt24LE*i+sampleInt24LE]
+		binary.LittleEndian.PutUint16(s, uint16(x))
+		s[2] = byte(x >> halfShift)
+	}
+}
+
+func unpackInt16LEGo(dst []int32, src []byte) {
+	for i := range dst {
+		dst[i] = int32(int16(binary.LittleEndian.Uint16(src[sampleInt16LE*i : sampleInt16LE*i+sampleInt16LE])))
+	}
+}
+
+// unpackInt24LEGo puts the 24 bits at the top of an int32 and shifts them down with the sign.
+func unpackInt24LEGo(dst []int32, src []byte) {
+	for i := range dst {
+		s := src[sampleInt24LE*i : sampleInt24LE*i+sampleInt24LE]
+		dst[i] = int32(uint32(binary.LittleEndian.Uint16(s))<<8|uint32(s[2])<<24) >> signShift24
+	}
+}
+
+func deinterleave2Int16LEGo(a, b []int32, src []byte) {
+	b = b[:len(a)]
+	for i := range a {
+		frame := binary.LittleEndian.Uint32(src[frameInt16LE*i : frameInt16LE*i+frameInt16LE])
+		a[i] = int32(int16(frame))
+		b[i] = int32(frame) >> halfShift
+	}
+}
+
+// deinterleave2Int24LEGo reads a[i] and the low byte of b[i] with a 32-bit load and the other
+// two bytes of b[i] with a 16-bit one.
+func deinterleave2Int24LEGo(a, b []int32, src []byte) {
+	b = b[:len(a)]
+	for i := range a {
+		frame := src[frameInt24LE*i : frameInt24LE*i+frameInt24LE]
+		lo, hi := binary.LittleEndian.Uint32(frame), binary.LittleEndian.Uint16(frame[4:])
+		a[i] = int32(lo<<signShift24) >> signShift24
+		b[i] = int32(lo>>24<<8|uint32(hi)<<16) >> signShift24
+	}
+}

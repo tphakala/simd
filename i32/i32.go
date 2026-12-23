@@ -32,7 +32,9 @@
 //
 // Some operations do not take an element-for-element overlay. Interleave2 and
 // Deinterleave2 have a destination whose length differs from their inputs
-// (twice, or half), and Interleave2Int16LE and Interleave2Int24LE write bytes.
+// (twice, or half), and the functions for little-endian PCM bytes (Interleave2Int16LE,
+// Deinterleave2Int16LE, PackInt16LE, UnpackInt16LE and their Int24LE forms) have bytes
+// on one side.
 // FIRValidQ15 and FIRSymValidQ15 write a valid-convolution output shorter than
 // their input and read a sliding window ahead of each output, so their dst must
 // be distinct from x. Butterfly rewrites its two operands in place, so lo and
