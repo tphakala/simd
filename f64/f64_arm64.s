@@ -4059,6 +4059,51 @@ realfftpow64_neon_scalar:
 realfftpow64_neon_done:
     RET
 
+// func int32ToFloat64MulNEON(dst []float64, src []int32, b []float64)
+// dst[i] = float64(src[i]) * b[i] for i in 0..len(dst)-1. The conversion is exact, the
+// product rounds once. Each block is loaded before it is stored and no block overlaps
+// another, so dst may be b.
+TEXT ·int32ToFloat64MulNEON(SB), NOSPLIT, $0-72
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R3
+    MOVD src_base+24(FP), R1
+    MOVD b_base+48(FP), R2
+    LSR $2, R3, R4
+    CBZ R4, i32mul_neon_tail2
+
+i32mul_neon_loop4:
+    VLD1.P 16(R1), [V0.S4]
+    VLD1.P 32(R2), [V4.D2, V5.D2]
+    WORD $0x0F20A410           // SXTL V16.2D, V0.2S
+    WORD $0x4F20A411           // SXTL2 V17.2D, V0.4S
+    WORD $0x4E61DA10           // SCVTF V16.2D, V16.2D
+    WORD $0x4E61DA31           // SCVTF V17.2D, V17.2D
+    WORD $0x6E64DE10           // FMUL V16.2D, V16.2D, V4.2D
+    WORD $0x6E65DE31           // FMUL V17.2D, V17.2D, V5.2D
+    VST1.P [V16.D2, V17.D2], 32(R0)
+    SUB $1, R4
+    CBNZ R4, i32mul_neon_loop4
+
+i32mul_neon_tail2:
+    TBZ $1, R3, i32mul_neon_tail1
+    VLD1.P 8(R1), [V0.S2]
+    VLD1.P 16(R2), [V4.D2]
+    WORD $0x0F20A410           // SXTL V16.2D, V0.2S
+    WORD $0x4E61DA10           // SCVTF V16.2D, V16.2D
+    WORD $0x6E64DE10           // FMUL V16.2D, V16.2D, V4.2D
+    VST1.P [V16.D2], 16(R0)
+
+i32mul_neon_tail1:
+    TBZ $0, R3, i32mul_neon_done
+    MOVW (R1), R5
+    SCVTFWD R5, F0
+    FMOVD (R2), F1
+    FMULD F1, F0, F0
+    FMOVD F0, (R0)
+
+i32mul_neon_done:
+    RET
+
 // func vecMatBlock16NEON(dst, x, m []float64, stride int)
 // dst[0:16] = sum over r in [0, len(x)) of x[r]*m[r*stride+0:16]. Requires len(x) >= 1,
 // len(dst) >= 16 and m covering 16 columns of every row. Lane per output column:

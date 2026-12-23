@@ -47,6 +47,8 @@
 //   - AddScaled and AccumulateAdd read and rewrite dst in place (they are
 //     accumulators); their source slice must be disjoint from the destination
 //     window, except that AddScaled also permits s==dst exactly.
+//   - Int32ToFloat64Mul permits dst==b exactly; dst must not overlap src, whose
+//     elements are half as wide.
 //   - ButterflyComplex, ButterflyComplexStage and ButterflyComplexStage4 update
 //     their data slices in place; those slices must not overlap one another, and
 //     the twiddles must not overlap them. FFTPlan.Forward and FFTPlan.Inverse
@@ -333,6 +335,29 @@ func Sqrt(dst, a []float64) {
 		return
 	}
 	sqrt64(dst[:n], a[:n])
+}
+
+// Int32ToFloat64Mul converts int32 samples to float64 and multiplies them by b, element by
+// element:
+//
+//	dst[i] = float64(src[i]) * b[i]
+//
+// It applies a float64 window to integer samples in one pass. Every int32 is exact in
+// float64, so the product is the only rounding and the result is bit-identical on every
+// path and every architecture, NaN bit patterns aside.
+//
+// Processes min(len(dst), len(src), len(b)) elements.
+//
+// dst may be b exactly, for a product in place. dst must not overlap b at a shifted
+// offset, and it must not overlap src.
+//
+// Uses AVX or SSE2 on AMD64 and NEON on ARM64, with a pure-Go fallback.
+func Int32ToFloat64Mul(dst []float64, src []int32, b []float64) {
+	n := minLen(len(dst), len(src), len(b))
+	if n == 0 {
+		return
+	}
+	int32ToFloat64Mul(dst[:n], src[:n], b[:n])
 }
 
 // QuantizePow34Bands applies a signed |x|^(3/4) power-law quantizer band by

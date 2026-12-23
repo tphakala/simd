@@ -932,6 +932,15 @@ func realFFTPower64Go(dst, zRe, zIm, twRe, twIm []float64, n int) {
 	}
 }
 
+// int32ToFloat64MulGo is the reference for Int32ToFloat64Mul. src and b have the length
+// of dst.
+func int32ToFloat64MulGo(dst []float64, src []int32, b []float64) {
+	src, b = src[:len(dst)], b[:len(dst)]
+	for i := range dst {
+		dst[i] = float64(src[i]) * b[i]
+	}
+}
+
 // vecMatGo is the reference for VecMat: dst[c] = sum over r of x[r]*m[r*stride+c],
 // each column summed from +0.0 in ascending r with every product rounded to
 // float64 before its add. The caller has validated the shapes (len(x) >= 1 and
