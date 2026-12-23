@@ -154,6 +154,7 @@ func FuzzI32Interleave(f *testing.F) {
 		da, db := make([]int32, h+1), make([]int32, h+1)
 		daRef, dbRef := make([]int32, h+1), make([]int32, h+1)
 		da[h], db[h], daRef[h], dbRef[h] = sentinel, sentinel, sentinel, sentinel
+		dst[2*h] = 1 // the odd element, if copied, must not look like the sentinel
 		Deinterleave2(da, db, dst)
 		deinterleave2Go(daRef[:h], dbRef[:h], dstRef[:2*h])
 		equalI32(t, "Deinterleave2.a", da, daRef)
