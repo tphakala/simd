@@ -1095,3 +1095,116 @@ shift_neon_scalar:
 
 shift_neon_done:
     RET
+
+// Two int32 channels to interleaved little-endian bytes (NEON).
+//
+// Both kernels work in blocks of 8 frames, a frame being one sample of each channel. The last
+// block ends at the last frame and overlaps the one before it when the length is not a
+// multiple of 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer
+// returns without a load or a store. dst has to hold all frames and b as many elements as a.
+
+// func interleave2Int16LENEON(dst []byte, a, b []int32)
+// Writes the low 16 bits of a[i] and of b[i] to dst[4*i:]. TRN1 on halfwords takes the even
+// ones of both sources in turn, and those are the low halves of the 32-bit lanes.
+TEXT ·interleave2Int16LENEON(SB), NOSPLIT, $0-72
+    MOVD dst_base+0(FP), R0
+    MOVD a_base+24(FP), R1
+    MOVD a_len+32(FP), R3
+    MOVD b_base+48(FP), R2
+    CMP  $8, R3
+    BLT  int16le_neon_done
+    SUBS $16, R3
+    BLT  int16le_neon_block8
+
+int16le_neon_loop16:
+    FLDPQ (R1), (F0, F1)
+    FLDPQ 32(R1), (F2, F3)
+    FLDPQ (R2), (F4, F5)
+    FLDPQ 32(R2), (F6, F7)
+    ADD  $64, R1
+    ADD  $64, R2
+    VTRN1 V4.H8, V0.H8, V0.H8        // a0 b0 a1 b1 ...
+    VTRN1 V5.H8, V1.H8, V1.H8
+    VTRN1 V6.H8, V2.H8, V2.H8
+    VTRN1 V7.H8, V3.H8, V3.H8
+    FSTPQ (F0, F1), (R0)
+    FSTPQ (F2, F3), 32(R0)
+    ADD  $64, R0
+    SUBS $16, R3
+    BGE  int16le_neon_loop16
+
+int16le_neon_block8:
+    TBZ  $3, R3, int16le_neon_last8  // R3 = n % 16 - 16: its low four bits are n % 16
+    FLDPQ.P 32(R1), (F0, F1)
+    FLDPQ.P 32(R2), (F4, F5)
+    VTRN1 V4.H8, V0.H8, V0.H8
+    VTRN1 V5.H8, V1.H8, V1.H8
+    FSTPQ.P (F0, F1), 32(R0)
+
+int16le_neon_last8:
+    ANDS $7, R3
+    BEQ  int16le_neon_done
+    ADD  R3<<2, R1, R1               // step to the end of the slices
+    ADD  R3<<2, R2, R2
+    ADD  R3<<2, R0, R0
+    FLDPQ -32(R1), (F0, F1)
+    FLDPQ -32(R2), (F4, F5)
+    VTRN1 V4.H8, V0.H8, V0.H8
+    VTRN1 V5.H8, V1.H8, V1.H8
+    FSTPQ (F0, F1), -32(R0)
+
+int16le_neon_done:
+    RET
+
+// Byte indexes for interleave2Int24LENEON. A block of 8 frames is 48 bytes, or three
+// registers: the first takes its bytes from samples 0 to 2, the second from 2 to 5 and the
+// third from 5 to 7. Each TBL reads a register pair with four samples of a in the first
+// register and the same four of b in the second.
+DATA int24le_tbl<>+0(SB)/8, $0x0504121110020100   // samples 0 to 3
+DATA int24le_tbl<>+8(SB)/8, $0x180a090816151406
+DATA int24le_tbl<>+16(SB)/8, $0x1615140605041211  // samples 2 to 5
+DATA int24le_tbl<>+24(SB)/8, $0x0d0c1a19180a0908
+DATA int24le_tbl<>+32(SB)/8, $0x180a090816151406  // samples 4 to 7
+DATA int24le_tbl<>+40(SB)/8, $0x1e1d1c0e0d0c1a19
+GLOBL int24le_tbl<>(SB), RODATA|NOPTR, $48
+
+// func interleave2Int24LENEON(dst []byte, a, b []int32)
+// Writes the low 24 bits of a[i] and of b[i] to dst[6*i:]. The stores of a block touch nothing
+// past it. An ST3 of three byte planes writes the same bytes and is slower on a Cortex-A76.
+TEXT ·interleave2Int24LENEON(SB), NOSPLIT, $0-72
+    MOVD dst_base+0(FP), R0
+    MOVD a_base+24(FP), R1
+    MOVD a_len+32(FP), R3
+    MOVD b_base+48(FP), R2
+    SUBS $8, R3
+    BLT  int24le_neon_done
+    MOVD $int24le_tbl<>(SB), R4
+    VLD1 (R4), [V16.B16, V17.B16, V18.B16]
+
+int24le_neon_loop8:
+    FMOVQ 8(R1), F4                  // a[2:6]
+    FMOVQ 8(R2), F5                  // b[2:6]
+    FLDPQ (R1), (F0, F2)
+    FLDPQ (R2), (F1, F3)
+    ADD  $32, R1
+    ADD  $32, R2
+    VTBL V16.B16, [V0.B16, V1.B16], V0.B16
+    VTBL V17.B16, [V4.B16, V5.B16], V1.B16
+    VTBL V18.B16, [V2.B16, V3.B16], V2.B16
+    FSTPQ (F0, F1), (R0)
+    FMOVQ F2, 32(R0)
+    ADD  $48, R0
+    SUBS $8, R3
+    BGE  int24le_neon_loop8
+
+    CMN  $8, R3                      // R3 = n % 8 - 8
+    BEQ  int24le_neon_done
+    ADD  R3<<2, R1, R1               // step back to the last 8 frames
+    ADD  R3<<2, R2, R2
+    ADD  R3<<2, R0, R0
+    ADD  R3<<1, R0, R0
+    MOVD ZR, R3
+    B    int24le_neon_loop8
+
+int24le_neon_done:
+    RET

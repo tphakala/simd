@@ -214,12 +214,12 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesSIMD pins the dispatch state Sum, Abs, DotProduct
-// and the right shifts depend on. It has to be a white-box check: the kernels are bit-identical to the Go
-// references by design, so a dispatcher that silently routed every call to Go
-// would pass every parity test in this package. Below AVX2 the Go reference
-// is the intended path. It must not call t.Parallel(): it reads
-// package-level dispatch state.
+// TestTier3Dispatch_ReachesSIMD pins the dispatch state Sum, Abs, DotProduct,
+// the right shifts and the packed interleaves depend on. It has to be a white-box
+// check: the kernels are bit-identical to the Go references by design, so a
+// dispatcher that silently routed every call to Go would pass every
+// parity test in this package. Below AVX2 the Go reference is the intended path.
+// It must not call t.Parallel(): it reads package-level dispatch state.
 //
 // Scope, so the next reader does not over-trust it: this pins the INPUTS the
 // dispatcher reads (the feature flag, and thresholds low enough to vectorize),
@@ -237,6 +237,9 @@ func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 	}
 	if minAVX2Dot > 16 || minAVX2ShiftRight > 16 {
 		t.Fatalf("AVX2 thresholds exceed two vector blocks (DotProduct %d, ShiftRight %d)", minAVX2Dot, minAVX2ShiftRight)
+	}
+	if minAVX2Interleave2LE > 8 {
+		t.Fatalf("the AVX2 threshold of the packed interleaves is %d, above one 8-frame block", minAVX2Interleave2LE)
 	}
 }
 
@@ -285,4 +288,11 @@ func TestShiftRightAVX2_ParityWithGo(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	checkShiftRightKernel(t, shiftRightAVX2)
+}
+
+func TestInterleave2LEAVX2_ShortInput(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	checkInterleave2LEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2)
 }

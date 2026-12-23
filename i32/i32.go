@@ -31,17 +31,18 @@
 // undefined and varies with kernel width and length.
 //
 // Some operations do not take an element-for-element overlay. Interleave2 and
-// Deinterleave2 have a destination whose length differs from their inputs (twice,
-// or half). FIRValidQ15 and FIRSymValidQ15 write a valid-convolution output
-// shorter than their input and read a sliding window ahead of each output, so
-// their dst must be distinct from x. Butterfly rewrites its two operands in
-// place, so lo and hi must not overlap each other. The reductions (Sum,
-// DotProduct, MaxAbs, MinMax, SumSqShiftedQ31) write no output slice, so aliasing
-// does not apply to them.
+// Deinterleave2 have a destination whose length differs from their inputs
+// (twice, or half), and Interleave2Int16LE and Interleave2Int24LE write bytes.
+// FIRValidQ15 and FIRSymValidQ15 write a valid-convolution output shorter than
+// their input and read a sliding window ahead of each output, so their dst must
+// be distinct from x. Butterfly rewrites its two operands in place, so lo and
+// hi must not overlap each other. The reductions (Sum, DotProduct, MaxAbs,
+// MinMax, SumSqShiftedQ31) write no output slice, so aliasing does not apply to
+// them.
 package i32
 
-// interleave2Channels is the number of channels handled by Interleave2 and
-// Deinterleave2 (stereo).
+// interleave2Channels is the number of channels of the two-channel interleaves
+// (stereo).
 const interleave2Channels = 2
 
 // Interleave2 interleaves two slices: dst[0]=a[0], dst[1]=b[0], dst[2]=a[1], dst[3]=b[1], ...

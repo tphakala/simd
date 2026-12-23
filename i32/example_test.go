@@ -27,6 +27,28 @@ func ExampleDeinterleave2() {
 	// Output: [1 2 3] [-1 -2 -3]
 }
 
+// ExampleInterleave2Int16LE packs 16-bit samples. Bits above the 16th are dropped, as in the
+// last sample.
+func ExampleInterleave2Int16LE() {
+	left := []int32{1, -2}
+	right := []int32{0x1234, 0x7F5678}
+	pcm := make([]byte, 4*len(left))
+
+	i32.Interleave2Int16LE(pcm, left, right)
+	fmt.Printf("% x\n", pcm)
+	// Output: 01 00 34 12 fe ff 78 56
+}
+
+func ExampleInterleave2Int24LE() {
+	left := []int32{1, -2}
+	right := []int32{0x123456, 0x7F000000}
+	pcm := make([]byte, 6*len(left))
+
+	i32.Interleave2Int24LE(pcm, left, right)
+	fmt.Printf("% x\n", pcm)
+	// Output: 01 00 00 56 34 12 fe ff ff 00 00 00
+}
+
 // ExampleSub shows the element-wise difference dst[i] = a[i] - b[i].
 func ExampleSub() {
 	a := []int32{10, 20, 30}

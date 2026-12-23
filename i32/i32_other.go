@@ -5,6 +5,9 @@ package i32
 func interleave2I32(dst, a, b []int32)   { interleave2Go(dst, a, b) }
 func deinterleave2I32(a, b, src []int32) { deinterleave2Go(a, b, src) }
 
+func interleave2Int16LEI32(dst []byte, a, b []int32) { interleave2Int16LEGo(dst, a, b) }
+func interleave2Int24LEI32(dst []byte, a, b []int32) { interleave2Int24LEGo(dst, a, b) }
+
 func addI32(dst, a, b []int32) { addGo(dst, a, b) }
 func subI32(dst, a, b []int32) { subGo(dst, a, b) }
 func absI32(dst, a []int32)    { absGo(dst, a) }

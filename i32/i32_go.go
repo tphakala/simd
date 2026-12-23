@@ -1,6 +1,7 @@
 package i32
 
 import (
+	"encoding/binary"
 	"math"
 	"math/bits"
 )
@@ -14,6 +15,9 @@ const is32Bit = bits.UintSize == 32
 // right shift of the raw bits by this amount broadcasts the sign bit across a
 // full int32 lane (all-ones when set, zero otherwise).
 const float32SignBitPos = 31
+
+// low24Bits masks the bits of an int32 that a 24-bit sample keeps.
+const low24Bits = 1<<24 - 1
 
 // Pure-Go reference implementations.
 //
@@ -32,6 +36,29 @@ func deinterleave2Go(a, b, src []int32) {
 	for i := range a {
 		a[i] = src[i*2]
 		b[i] = src[i*2+1]
+	}
+}
+
+// interleave2Int16LEGo stores through encoding/binary, so the bytes are little-endian on
+// big-endian targets as well.
+func interleave2Int16LEGo(dst []byte, a, b []int32) {
+	b = b[:len(a)]
+	for i, x := range a {
+		frame := dst[frameInt16LE*i : frameInt16LE*i+frameInt16LE]
+		binary.LittleEndian.PutUint32(frame, uint32(uint16(x))|uint32(b[i])<<16)
+	}
+}
+
+// interleave2Int24LEGo puts a[i] and the low byte of b[i] into a 32-bit store and the other two
+// bytes of b[i] into a 16-bit one.
+func interleave2Int24LEGo(dst []byte, a, b []int32) {
+	b = b[:len(a)]
+	for i, x := range a {
+		y := uint32(b[i])
+		frame := dst[frameInt24LE*i : frameInt24LE*i+frameInt24LE]
+		binary.LittleEndian.PutUint32(frame, uint32(x)&low24Bits|y<<24)
+		y >>= 8
+		binary.LittleEndian.PutUint16(frame[4:], uint16(y))
 	}
 }
 

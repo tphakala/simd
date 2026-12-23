@@ -1,6 +1,7 @@
 package i32
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 )
@@ -156,5 +157,25 @@ func FuzzI32Interleave(f *testing.F) {
 		deinterleave2Go(daRef, dbRef, dstRef)
 		equalI32(t, "Deinterleave2.a", da, daRef)
 		equalI32(t, "Deinterleave2.b", db, dbRef)
+	})
+}
+
+// FuzzI32Interleave2LE compares both packed interleaves with the byte oracle. dst has one more
+// byte than the frames need, which has to keep its value.
+func FuzzI32Interleave2LE(f *testing.F) {
+	addLenSeeds(f)
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		v := i32sFromBits(raw)
+		h := len(v) / 2
+		a, b := v[:h], v[h:2*h]
+		for _, op := range interleave2LEOps {
+			want := append(interleave2LEOracle(op.frame, a, b), 0xA5)
+			got := make([]byte, len(want))
+			got[len(got)-1] = 0xA5
+			op.fn(got, a, b)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%s (len=%d):\n got %x\nwant %x", op.name, h, got, want)
+			}
+		}
 	})
 }
