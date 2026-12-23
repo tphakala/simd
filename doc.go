@@ -38,8 +38,8 @@
 //   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct
 //     and i16.XCorr (SMLAD), i16.DotProductShifted (SMLAWB, SMLAWT),
 //     i32.ScaleQ31 and i32.GainQ31 (SMMUL), i32.DotProduct (SMLAL), cint.Mul
-//     (SMULL), i16.MaxAbs (SSUB16, SEL), i32.ShiftRight, i32.ShiftRightRound
-//     and i32.MaxAbs; pure Go for the rest.
+//     (SMULL), i16.MaxAbs (SSUB16, SEL), i32.ShiftRight, i32.ShiftRightRound,
+//     i32.ShiftLeft and i32.MaxAbs; pure Go for the rest.
 //   - Other: Pure Go fallback
 //
 // f16 is a storage type: SIMD acceleration is ARM64-only for compute (NEON+FP16),
@@ -111,7 +111,7 @@
 //
 // Integer DSP (i16): Interleave2, Deinterleave2, DotProduct, DotProductUnsafe, XCorr (widening int16 x int16 -> wrapping int32; ARM64 SMLAL/SMLAL2, amd64 PMADDWD/VPMADDWD; XCorr evaluates 4 correlation lags per pass over x), DotProductShifted (the same products, each shifted right before it is added), Abs, MaxAbs, MulQ15 (wrapping 16-bit absolute value, widened abs-max, rounding Q15 multiply), Sum (wrapping int32), MinMax
 //
-// Integer DSP (i32): Interleave2, Deinterleave2, Interleave2Int16LE, Interleave2Int24LE (two channels to little-endian PCM bytes), Add, Sub, Abs, Sum, DotProduct (int64), MinMax, MaxAbs, NegWhereNeg, ScaleQ31, ScaleQ15, GainQ31, ShiftRight, ShiftRightRound, Butterfly, FIRValidQ15, FIRSymValidQ15
+// Integer DSP (i32): Interleave2, Deinterleave2, Interleave2Int16LE, Interleave2Int24LE (two channels to little-endian PCM bytes), Add, Sub, Abs, Sum, DotProduct (int64), MinMax, MaxAbs, NegWhereNeg, ScaleQ31, ScaleQ15, GainQ31, ShiftRight, ShiftRightRound, ShiftLeft, Butterfly, FIRValidQ15, FIRSymValidQ15
 //
 // Integer DSP (i8): AddSaturate, SubSaturate, AddScalarSaturate, SubScalarSaturate, Min, Max, Clamp, Abs, Neg, AbsDiff, MaxAbs, SumAbs, SAD, ToInt16, ToInt32, Sum, MinMax, DotProduct (int32-accumulated; ARM64 SDOT / amd64 VPMADDWD)
 //

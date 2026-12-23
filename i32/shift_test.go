@@ -21,6 +21,22 @@ func shiftRightOracle(v int32, shift int, round bool) int32 {
 	return int32(int64(v)+bias) >> shift //nolint:gosec // deliberate wrap
 }
 
+// shiftLeftOracle multiplies in int64, where the product is exact, and wraps it to int32.
+func shiftLeftOracle(v int32, shift int) int32 {
+	return int32(int64(v) * (1 << shift)) //nolint:gosec // deliberate wrap
+}
+
+// shiftOps lists the three shifts with their oracles.
+var shiftOps = []struct {
+	name   string
+	fn     func(dst, a []int32, shift int)
+	oracle func(v int32, shift int) int32
+}{
+	{"ShiftRight", ShiftRight, func(v int32, shift int) int32 { return shiftRightOracle(v, shift, false) }},
+	{"ShiftRightRound", ShiftRightRound, func(v int32, shift int) int32 { return shiftRightOracle(v, shift, true) }},
+	{"ShiftLeft", ShiftLeft, shiftLeftOracle},
+}
+
 // shiftInput returns n values whose extremes make the rounding add overflow. They sit at
 // both ends, so the scalar tail gets one as well as the first block.
 func shiftInput(n int, seed uint32) []int32 {
@@ -34,18 +50,11 @@ func shiftInput(n int, seed uint32) []int32 {
 	return a
 }
 
-// TestShiftRight covers ShiftRight and ShiftRightRound at every shift. dst is longer
+// TestShiftRight covers the right shifts and ShiftLeft at every shift. dst is longer
 // than a, so the sweep also covers the clamp, and its extra elements have to survive.
 func TestShiftRight(t *testing.T) {
 	const sentinel = 0x5A5A5A5A
-	for _, op := range []struct {
-		name  string
-		fn    func(dst, a []int32, shift int)
-		round bool
-	}{
-		{"ShiftRight", ShiftRight, false},
-		{"ShiftRightRound", ShiftRightRound, true},
-	} {
+	for _, op := range shiftOps {
 		for _, n := range tier3Lengths {
 			a := shiftInput(n, 91)
 			got, want := make([]int32, n+8), make([]int32, n+8)
@@ -54,7 +63,7 @@ func TestShiftRight(t *testing.T) {
 					got[i], want[i] = sentinel, sentinel
 				}
 				for i, v := range a {
-					want[i] = shiftRightOracle(v, shift, op.round)
+					want[i] = op.oracle(v, shift)
 				}
 				op.fn(got, a, shift)
 				equalI32(t, op.name, got, want)
@@ -64,7 +73,7 @@ func TestShiftRight(t *testing.T) {
 					got[i], want[i] = sentinel, sentinel
 				}
 				for i, v := range a[:n/2] {
-					want[i] = shiftRightOracle(v, shift, op.round)
+					want[i] = op.oracle(v, shift)
 				}
 				op.fn(got[:n/2], a, shift)
 				equalI32(t, op.name+" short dst", got, want)
@@ -74,10 +83,7 @@ func TestShiftRight(t *testing.T) {
 }
 
 func TestShiftRight_ShiftRange(t *testing.T) {
-	for _, op := range []struct {
-		name string
-		fn   func(dst, a []int32, shift int)
-	}{{"ShiftRight", ShiftRight}, {"ShiftRightRound", ShiftRightRound}} {
+	for _, op := range shiftOps {
 		for _, a := range [][]int32{nil, {1, 2}} {
 			for _, shift := range []int{-1, 32} {
 				func() {
@@ -118,7 +124,22 @@ func TestShiftRight_AllocFree(t *testing.T) {
 		var a, dst [100]int32
 		ShiftRight(dst[:], a[:], 3)
 		ShiftRightRound(dst[:], a[:], 3)
+		ShiftLeft(dst[:], a[:], 3)
 	}); n != 0 {
-		t.Errorf("the right shifts force %v caller allocations per run, want 0", n)
+		t.Errorf("the shifts force %v caller allocations per run, want 0", n)
+	}
+}
+
+// checkShiftLeftKernel is checkShiftRightKernel for the left shift.
+func checkShiftLeftKernel(t *testing.T, kernel func(dst, a []int32, shift int)) {
+	t.Helper()
+	for _, n := range tier3Lengths {
+		a := shiftInput(n+8, 93)
+		got, want := make([]int32, n+8), make([]int32, n+8)
+		for _, shift := range []int{0, 12, 31} {
+			kernel(got[:n], a[:n], shift)
+			shiftLeftGo(want[:n], a[:n], shift)
+			equalI32(t, "shift left kernel", got, want)
+		}
 	}
 }

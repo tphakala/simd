@@ -447,3 +447,12 @@ func firSymValidQ15Go(dst, x []int32, center int16, pairs []int16) {
 		dst[i] = acc
 	}
 }
+
+// shiftLeftGo is ShiftLeft's source of truth. a and shift are as in shiftRightGo.
+func shiftLeftGo(dst, a []int32, shift int) {
+	s := uint(shift) & gainShiftMax
+	a = a[:len(dst)]
+	for i := range dst {
+		dst[i] = a[i] << s
+	}
+}

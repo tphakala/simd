@@ -461,6 +461,18 @@ func BenchmarkShiftRightRound_960(b *testing.B) { benchmarkAbs(b, 960, shiftRigh
 func BenchmarkShiftRightRoundGo_8(b *testing.B)   { benchmarkAbs(b, 8, shiftRightRound12Go) }
 func BenchmarkShiftRightRoundGo_960(b *testing.B) { benchmarkAbs(b, 960, shiftRightRound12Go) }
 
+// BenchmarkShiftLeft covers short calls, which the dispatch cut decides, and audio block sizes.
+func BenchmarkShiftLeft(b *testing.B) {
+	for _, n := range []int{2, 4, 7, 8, 12, 16, 24, 40, 88, 480, 1000, 4096} {
+		b.Run(fmt.Sprintf("SIMD_%d", n), func(b *testing.B) {
+			benchmarkAbs(b, n, func(dst, a []int32) { ShiftLeft(dst, a, 4) })
+		})
+		b.Run(fmt.Sprintf("Go_%d", n), func(b *testing.B) {
+			benchmarkAbs(b, n, func(dst, a []int32) { shiftLeftGo(dst, a, 4) })
+		})
+	}
+}
+
 // BenchmarkInterleave2LE runs one block of the kernels (8 frames), 11 frames, whose last block
 // overlaps the first, and audio block sizes. SetBytes counts the bytes written.
 func BenchmarkInterleave2LE(b *testing.B) {

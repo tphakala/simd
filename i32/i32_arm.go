@@ -23,3 +23,6 @@ func shiftRightI32(dst, a []int32, bias int32, shift int)
 
 //go:noescape
 func maxAbsI32(a []int32) int32
+
+//go:noescape
+func shiftLeftI32(dst, a []int32, shift int)

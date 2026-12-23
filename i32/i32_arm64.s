@@ -1208,3 +1208,55 @@ int24le_neon_loop8:
 
 int24le_neon_done:
     RET
+
+// func shiftLeftNEON(dst, a []int32, shift int)
+// dst[i] = a[i] << shift for len(dst) elements; a must be at least as long.
+TEXT ·shiftLeftNEON(SB), NOSPLIT, $0-56
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R2
+    MOVD a_base+24(FP), R1
+    MOVD shift+48(FP), R4
+    VDUP R4, V17.S4
+    SUBS $16, R2
+    BLT  left_neon_block8
+
+left_neon_loop16:
+    FLDPQ (R1), (F0, F1)
+    FLDPQ 32(R1), (F2, F3)
+    ADD  $64, R1
+    WORD $0x6EB14400                 // USHL V0.4S, V0.4S, V17.4S
+    WORD $0x6EB14421                 // USHL V1.4S, V1.4S, V17.4S
+    WORD $0x6EB14442                 // USHL V2.4S, V2.4S, V17.4S
+    WORD $0x6EB14463                 // USHL V3.4S, V3.4S, V17.4S
+    FSTPQ (F0, F1), (R0)
+    FSTPQ (F2, F3), 32(R0)
+    ADD  $64, R0
+    SUBS $16, R2
+    BGE  left_neon_loop16
+
+left_neon_block8:
+    TBZ  $3, R2, left_neon_block4    // R2 = n % 16 - 16: its low four bits are n % 16
+    FLDPQ.P 32(R1), (F0, F1)
+    WORD $0x6EB14400                 // USHL V0.4S, V0.4S, V17.4S
+    WORD $0x6EB14421                 // USHL V1.4S, V1.4S, V17.4S
+    FSTPQ.P (F0, F1), 32(R0)
+
+left_neon_block4:
+    TBZ  $2, R2, left_neon_tail
+    FMOVQ.P 16(R1), F0
+    WORD $0x6EB14400                 // USHL V0.4S, V0.4S, V17.4S
+    FMOVQ.P F0, 16(R0)
+
+left_neon_tail:
+    ANDS $3, R2
+    BEQ  left_neon_done
+
+left_neon_scalar:
+    MOVW.P 4(R1), R5
+    LSLW R4, R5, R5
+    MOVW.P R5, 4(R0)
+    SUBS $1, R2
+    BNE  left_neon_scalar
+
+left_neon_done:
+    RET

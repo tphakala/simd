@@ -1324,3 +1324,61 @@ int24le_avx2_done:
 
 int24le_avx2_ret:
     RET
+
+// func shiftLeftAVX2(dst, a []int32, shift int)
+// dst[i] = a[i] << shift for len(dst) elements; a must be at least as long.
+TEXT ·shiftLeftAVX2(SB), NOSPLIT, $0-56
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), DX
+    MOVQ a_base+24(FP), SI
+    MOVQ shift+48(FP), CX            // CL = shift for the scalar tail
+    VMOVQ CX, X2
+    SUBQ $16, DX
+    JLT  left_avx2_tail
+
+left_avx2_loop16:
+    VMOVDQU (SI), Y0
+    VMOVDQU 32(SI), Y1
+    VPSLLD X2, Y0, Y0
+    VPSLLD X2, Y1, Y1
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y1, 32(DI)
+    ADDQ $64, SI
+    ADDQ $64, DI
+    SUBQ $16, DX
+    JGE  left_avx2_loop16
+
+left_avx2_tail:
+    TESTQ $8, DX                     // DX = n % 16 - 16, whose low four bits are n % 16
+    JZ   left_avx2_tail8
+    VMOVDQU (SI), Y0
+    VPSLLD X2, Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $32, SI
+    ADDQ $32, DI
+
+left_avx2_tail8:
+    TESTQ $4, DX
+    JZ   left_avx2_tail4
+    VMOVDQU (SI), X0
+    VPSLLD X2, X0, X0
+    VMOVDQU X0, (DI)
+    ADDQ $16, SI
+    ADDQ $16, DI
+
+left_avx2_tail4:
+    ANDQ $3, DX
+    JZ   left_avx2_done
+
+left_avx2_scalar:
+    MOVL (SI), R8
+    SHLL CX, R8
+    MOVL R8, (DI)
+    ADDQ $4, SI
+    ADDQ $4, DI
+    DECQ DX
+    JNZ  left_avx2_scalar
+
+left_avx2_done:
+    VZEROUPPER
+    RET

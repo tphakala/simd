@@ -15,3 +15,5 @@ func maxAbsI32(a []int32) int32 { return maxAbsGo(a) }
 func dotI32(a, b []int32) int64 { return dotGo(a, b) }
 
 func shiftRightI32(dst, a []int32, bias int32, shift int) { shiftRightGo(dst, a, bias, shift) }
+
+func shiftLeftI32(dst, a []int32, shift int) { shiftLeftGo(dst, a, shift) }

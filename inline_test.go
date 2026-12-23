@@ -41,7 +41,7 @@ func TestPublicFunctionsInline(t *testing.T) {
 		"cint": {"MulByScalar"},
 		"i16":  {"Abs", "DotProduct", "DotProductUnsafe", "MaxAbs", "MinMax", "Sum", "XCorr"},
 		"i32": {
-			"Abs", "Butterfly", "DotProduct", "MaxAbs", "MinMax", "ScaleQ15", "ScaleQ31", "Sum",
+			"Abs", "Butterfly", "DotProduct", "MaxAbs", "MinMax", "ScaleQ15", "ScaleQ31", "ShiftLeft", "Sum",
 			"SumSqShiftedQ31",
 		},
 	}

@@ -420,3 +420,41 @@ shift_loop1:
 
 shift_done:
 	WORD $0xE12FFF1E // BX LR
+
+// func shiftLeftI32(dst, a []int32, shift int)
+// dst[i] = a[i] << shift for len(dst) elements; a must be at least as long.
+TEXT ·shiftLeftI32(SB), NOSPLIT, $0-28
+	GO_UNLESS_ARMV6(·shiftLeftGo(SB))
+	MOVW  dst_base+0(FP), R0
+	MOVW  dst_len+4(FP), R2
+	MOVW  a_base+12(FP), R1
+	MOVW  shift+24(FP), R8
+	ORR   R0, R1, R3          // low two bits are 0 when dst and a are word aligned
+	SUB.S $4, R2
+	BLT   left_tail
+	TST   $3, R3
+	BNE   left_tail
+
+left_loop4:
+	MOVM.IA.W (R1), [R4-R7]
+	SUB.S     $4, R2
+	MOVW      R4<<R8, R4
+	MOVW      R5<<R8, R5
+	MOVW      R6<<R8, R6
+	MOVW      R7<<R8, R7
+	MOVM.IA.W [R4-R7], (R0)
+	BGE       left_loop4
+
+left_tail:
+	ADD.S $4, R2              // the elements left: n % 4, or n if not aligned
+	BEQ   left_done
+
+left_loop1:
+	MOVW.P 4(R1), R4
+	SUB.S  $1, R2
+	MOVW   R4<<R8, R4
+	MOVW.P R4, 4(R0)
+	BGT    left_loop1
+
+left_done:
+	WORD $0xE12FFF1E // BX LR

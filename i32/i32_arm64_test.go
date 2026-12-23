@@ -299,3 +299,10 @@ func TestInterleave2LENEON_ShortInput(t *testing.T) {
 	}
 	checkInterleave2LEShort(t, interleave2Int16LENEON, interleave2Int24LENEON)
 }
+
+func TestShiftLeftNEON_ParityWithGo(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkShiftLeftKernel(t, shiftLeftNEON)
+}

@@ -349,3 +349,19 @@ func interleave2Int16LEAVX2(dst []byte, a, b []int32)
 
 //go:noescape
 func interleave2Int24LEAVX2(dst []byte, a, b []int32)
+
+// minAVX2ShiftLeft is the 4-wide step of the kernel. The kernel is correct at any length, so
+// this is a performance cut only. An i5-7260U shifts 4 elements in 6.9 ns, 8 in 6.7 and 24 in
+// 7.9, against 6.8, 9.5 and 20.1 ns with the kernels turned off.
+const minAVX2ShiftLeft = 4
+
+func shiftLeftI32(dst, a []int32, shift int) {
+	if hasAVX2 && len(dst) >= minAVX2ShiftLeft {
+		shiftLeftAVX2(dst, a, shift)
+		return
+	}
+	shiftLeftGo(dst, a, shift)
+}
+
+//go:noescape
+func shiftLeftAVX2(dst, a []int32, shift int)

@@ -90,6 +90,7 @@ func i32AliasCases() []aliastest.Case {
 		aliastest.UnaryCase("GainQ31", aliasEqI32, aliasGenI32, func(dst, a []int32) { GainQ31(dst, a, aliasGainG, aliasGainPre, aliasGainPost) }),
 		aliastest.UnaryCase("ShiftRight", aliasEqI32, aliasGenI32, func(dst, a []int32) { ShiftRight(dst, a, aliasGainPost) }),
 		aliastest.UnaryCase("ShiftRightRound", aliasEqI32, aliasGenI32, func(dst, a []int32) { ShiftRightRound(dst, a, aliasGainPost) }),
+		aliastest.UnaryCase("ShiftLeft", aliasEqI32, aliasGenI32, func(dst, a []int32) { ShiftLeft(dst, a, aliasGainPost) }),
 		negWhereNegAliasCase(),
 	}
 }
