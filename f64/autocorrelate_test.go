@@ -104,6 +104,21 @@ func TestAutocorrelateNonFinite(t *testing.T) {
 	}
 }
 
+// TestAutocorrelateNegativeZeros flips the sign of a zero input every lag samples, so every
+// product of that lag is -0. A sum from +0.0 stays +0.0; one that starts with the first
+// product is -0.
+func TestAutocorrelateNegativeZeros(t *testing.T) {
+	x := make([]float64, 60)
+	for lag := 1; lag <= 40; lag++ {
+		for i := range x {
+			x[i] = math.Copysign(0, float64(i/lag%2)-0.5)
+		}
+		for maxLag := lag; maxLag <= 40; maxLag++ {
+			checkAutocorrelate(t, x, maxLag)
+		}
+	}
+}
+
 // TestAutocorrelateGolden pins the bits. The oracle above cannot tell that a compiler
 // fuses its multiply and add if the kernels fuse as well, but 24 of these 33 lags change
 // when that happens. The values were computed in exact rational arithmetic, with every
