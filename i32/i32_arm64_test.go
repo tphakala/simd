@@ -214,11 +214,12 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesNEON pins the dispatch state Sum, Abs, DotProduct
-// and the right shifts depend on. It has to be a white-box check: the kernels are bit-identical to the Go
-// references by design, so a dispatcher that silently routed every call to Go
-// would pass every parity test in this package. It must not call
-// t.Parallel(): it reads package-level dispatch state.
+// TestTier3Dispatch_ReachesNEON pins the dispatch state Sum, Abs, DotProduct,
+// the right shifts and the packed interleaves depend on. It has to be a white-box
+// check: the kernels are bit-identical to the Go references by design, so a
+// dispatcher that silently routed every call to Go would pass every
+// parity test in this package. It must not call t.Parallel(): it reads
+// package-level dispatch state.
 //
 // Scope, so the next reader does not over-trust it: this pins the INPUTS the
 // dispatcher reads (the feature flag, and thresholds low enough to vectorize),
@@ -239,6 +240,9 @@ func TestTier3Dispatch_ReachesNEON(t *testing.T) {
 	}
 	if minNEONDot > 16 || minNEONShiftRight > 16 {
 		t.Fatalf("NEON thresholds exceed two kernel blocks (DotProduct %d, ShiftRight %d)", minNEONDot, minNEONShiftRight)
+	}
+	if minNEONInterleave2LE > 8 {
+		t.Fatalf("the NEON threshold of the packed interleaves is %d, above one 8-frame block", minNEONInterleave2LE)
 	}
 }
 
@@ -287,4 +291,11 @@ func TestShiftRightNEON_ParityWithGo(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	checkShiftRightKernel(t, shiftRightNEON)
+}
+
+func TestInterleave2LENEON_ShortInput(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkInterleave2LEShort(t, interleave2Int16LENEON, interleave2Int24LENEON)
 }

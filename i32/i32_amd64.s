@@ -1190,3 +1190,137 @@ shift_avx2_scalar:
 shift_avx2_done:
     VZEROUPPER
     RET
+
+// Two int32 channels to interleaved little-endian bytes (AVX2).
+//
+// Both kernels work in blocks of 8 frames, a frame being one sample of each channel. The last
+// block ends at the last frame and overlaps the one before it when the length is not a
+// multiple of 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer
+// returns without a load or a store. dst has to hold all frames and b as many elements as a.
+
+// func interleave2Int16LEAVX2(dst []byte, a, b []int32)
+// Writes the low 16 bits of a[i] and of b[i] to dst[4*i:]: b moves to the upper half of each
+// dword and a fills the lower one. b is loaded first, because VPSLLD by an immediate assembles
+// to EVEX when its source is memory.
+TEXT ·interleave2Int16LEAVX2(SB), NOSPLIT, $0-72
+    MOVQ dst_base+0(FP), DI
+    MOVQ a_base+24(FP), SI
+    MOVQ a_len+32(FP), CX
+    MOVQ b_base+48(FP), DX
+    CMPQ CX, $8
+    JLT  int16le_avx2_ret
+    SUBQ $16, CX
+    JLT  int16le_avx2_block8
+
+int16le_avx2_loop16:
+    VMOVDQU (DX), Y0
+    VMOVDQU 32(DX), Y1
+    VPSLLD $16, Y0, Y0
+    VPSLLD $16, Y1, Y1
+    VPBLENDW $0x55, (SI), Y0, Y0     // words: a0 b0 a1 b1 ...
+    VPBLENDW $0x55, 32(SI), Y1, Y1
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y1, 32(DI)
+    ADDQ $64, SI
+    ADDQ $64, DX
+    ADDQ $64, DI
+    SUBQ $16, CX
+    JGE  int16le_avx2_loop16
+
+int16le_avx2_block8:
+    TESTQ $8, CX                     // CX = n % 16 - 16, whose low four bits are n % 16
+    JZ   int16le_avx2_last8
+    VMOVDQU (DX), Y0
+    VPSLLD $16, Y0, Y0
+    VPBLENDW $0x55, (SI), Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $32, SI
+    ADDQ $32, DX
+    ADDQ $32, DI
+
+int16le_avx2_last8:
+    ANDQ $7, CX
+    JZ   int16le_avx2_done
+    VMOVDQU -32(DX)(CX*4), Y0
+    VPSLLD $16, Y0, Y0
+    VPBLENDW $0x55, -32(SI)(CX*4), Y0, Y0
+    VMOVDQU Y0, -32(DI)(CX*4)
+
+int16le_avx2_done:
+    VZEROUPPER
+
+int16le_avx2_ret:
+    RET
+
+// Byte shuffles for interleave2Int24LEAVX2. A block of 8 frames is 48 bytes, or three XMM
+// stores: the first takes its bytes from samples 0 to 2, the second from 2 to 5 and the third
+// from 5 to 7. An index of 0x80 gives a zero byte, which the other channel fills.
+//
+// Low lane: samples 0 to 3 to the first store. High lane: samples 4 to 7 to the third.
+DATA int24le_ends_a<>+0(SB)/8, $0x0504808080020100
+DATA int24le_ends_a<>+8(SB)/8, $0x800a090880808006
+DATA int24le_ends_a<>+16(SB)/8, $0x800a090880808006
+DATA int24le_ends_a<>+24(SB)/8, $0x8080800e0d0c8080
+GLOBL int24le_ends_a<>(SB), RODATA|NOPTR, $32
+DATA int24le_ends_b<>+0(SB)/8, $0x8080020100808080
+DATA int24le_ends_b<>+8(SB)/8, $0x0880808006050480
+DATA int24le_ends_b<>+16(SB)/8, $0x0880808006050480
+DATA int24le_ends_b<>+24(SB)/8, $0x0e0d0c8080800a09
+GLOBL int24le_ends_b<>(SB), RODATA|NOPTR, $32
+// Samples 2 to 5 to the second store.
+DATA int24le_mid_a<>+0(SB)/8, $0x8080800605048080
+DATA int24le_mid_a<>+8(SB)/8, $0x0d0c8080800a0908
+GLOBL int24le_mid_a<>(SB), RODATA|NOPTR, $16
+DATA int24le_mid_b<>+0(SB)/8, $0x0605048080800201
+DATA int24le_mid_b<>+8(SB)/8, $0x80800a0908808080
+GLOBL int24le_mid_b<>(SB), RODATA|NOPTR, $16
+
+// func interleave2Int24LEAVX2(dst []byte, a, b []int32)
+// Writes the low 24 bits of a[i] and of b[i] to dst[6*i:]. The three stores of a block touch
+// neither each other nor anything past the block.
+TEXT ·interleave2Int24LEAVX2(SB), NOSPLIT, $0-72
+    MOVQ dst_base+0(FP), DI
+    MOVQ a_base+24(FP), SI
+    MOVQ a_len+32(FP), CX
+    MOVQ b_base+48(FP), DX
+    SUBQ $8, CX
+    JLT  int24le_avx2_ret
+    VMOVDQU int24le_ends_a<>(SB), Y4
+    VMOVDQU int24le_ends_b<>(SB), Y5
+    VMOVDQU int24le_mid_a<>(SB), X6
+    VMOVDQU int24le_mid_b<>(SB), X7
+
+int24le_avx2_loop8:
+    VMOVDQU (SI), Y0
+    VMOVDQU (DX), Y1
+    VMOVDQU 8(SI), X2                // a[2:6]
+    VMOVDQU 8(DX), X3                // b[2:6]
+    VPSHUFB Y4, Y0, Y0
+    VPSHUFB Y5, Y1, Y1
+    VPSHUFB X6, X2, X2
+    VPSHUFB X7, X3, X3
+    VPOR Y1, Y0, Y0
+    VPOR X3, X2, X2
+    VMOVDQU X0, (DI)
+    VMOVDQU X2, 16(DI)
+    VEXTRACTI128 $1, Y0, 32(DI)
+    ADDQ $32, SI
+    ADDQ $32, DX
+    ADDQ $48, DI
+    SUBQ $8, CX
+    JGE  int24le_avx2_loop8
+
+    CMPQ CX, $-8                     // CX = n % 8 - 8
+    JE   int24le_avx2_done
+    LEAQ (SI)(CX*4), SI              // step back to the last 8 frames
+    LEAQ (DX)(CX*4), DX
+    LEAQ (DI)(CX*4), DI
+    LEAQ (DI)(CX*2), DI
+    XORL CX, CX
+    JMP  int24le_avx2_loop8
+
+int24le_avx2_done:
+    VZEROUPPER
+
+int24le_avx2_ret:
+    RET

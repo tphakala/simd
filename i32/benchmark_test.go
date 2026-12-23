@@ -1,6 +1,7 @@
 package i32
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
 	"testing"
@@ -459,3 +460,28 @@ func BenchmarkShiftRightRound_960(b *testing.B) { benchmarkAbs(b, 960, shiftRigh
 
 func BenchmarkShiftRightRoundGo_8(b *testing.B)   { benchmarkAbs(b, 8, shiftRightRound12Go) }
 func BenchmarkShiftRightRoundGo_960(b *testing.B) { benchmarkAbs(b, 960, shiftRightRound12Go) }
+
+// BenchmarkInterleave2LE runs one block of the kernels (8 frames), 11 frames, whose last block
+// overlaps the first, and audio block sizes. SetBytes counts the bytes written.
+func BenchmarkInterleave2LE(b *testing.B) {
+	for _, op := range []struct {
+		name  string
+		frame int
+		fn    func(dst []byte, x, y []int32)
+	}{
+		{"Int16", 4, Interleave2Int16LE},
+		{"Int16Go", 4, interleave2Int16LEGo},
+		{"Int24", 6, Interleave2Int24LE},
+		{"Int24Go", 6, interleave2Int24LEGo},
+	} {
+		for _, n := range []int{8, 11, 64, 576, 1152, 4096} {
+			b.Run(fmt.Sprintf("%s_%d", op.name, n), func(b *testing.B) {
+				x, y, dst := genI32(n, 1), genI32(n, 2), make([]byte, op.frame*n)
+				b.SetBytes(int64(len(dst)))
+				for b.Loop() {
+					op.fn(dst, x, y)
+				}
+			})
+		}
+	}
+}
