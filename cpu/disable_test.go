@@ -2,6 +2,7 @@ package cpu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -134,8 +135,14 @@ func TestSIMDDisableAllIntegration(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperInfo$", "-test.v")
 	cmd.Env = append(os.Environ(), "SIMD_DISABLE_HELPER=1", "SIMD_DISABLE=all")
+	// SDE's pind process holds the output open and can outlive the helper.
+	cmd.WaitDelay = 30 * time.Second
 	out, err := cmd.CombinedOutput()
-	if err != nil {
+	// An emulator can hang at exit, after the helper has printed its answer and PASS (#360). That
+	// is no failure of the helper, so go on to the answer.
+	hungAtExit := os.Getenv("SIMD_TEST_EMULATED") == "1" && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+		strings.HasSuffix(strings.TrimSpace(string(out)), "\nPASS")
+	if err != nil && !hungAtExit {
 		t.Fatalf("helper process failed: %v\n%s", err, out)
 	}
 
