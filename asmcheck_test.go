@@ -2,7 +2,6 @@ package simd
 
 import (
 	"context"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -117,9 +116,7 @@ func TestPackageGlobsSkipIgnoredFiles(t *testing.T) {
 	for name, src := range map[string]string{
 		"a_amd64.go":    "package p\n\nfunc kept() {}\n",
 		"_old_amd64.go": "package p\n\nfunc broken( {\n",
-		"_old_amd64.s":  "TEXT ·old(SB), 4, $0\n\tVFMADD231PS Y0, Y1, Y2\n\tRET\n",
 		".old_amd64.go": "package p\n\nfunc broken( {\n",
-		".old_amd64.s":  "TEXT ·dot(SB), 4, $0\n\tVFMADD231PS Y0, Y1, Y2\n\tRET\n",
 	} {
 		if err := os.WriteFile(name, []byte(src), 0o600); err != nil {
 			t.Fatal(err)
@@ -127,9 +124,6 @@ func TestPackageGlobsSkipIgnoredFiles(t *testing.T) {
 	}
 	if pf := parseAmd64Package(t, "."); pf.funcs["kept"] == nil {
 		t.Errorf("parseAmd64Package lost kept from a_amd64.go")
-	}
-	if got := fmaKernels(t, "."); len(got) != 0 {
-		t.Errorf("fmaKernels read an ignored file: %v", slices.Collect(maps.Keys(got)))
 	}
 }
 

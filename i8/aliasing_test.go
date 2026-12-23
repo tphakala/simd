@@ -45,7 +45,7 @@ func i8AliasCases() []aliastest.Case {
 	}
 }
 
-// TestAliasingSweep drives the exact-overlay sweep across every bound kernel.
+// TestAliasingSweep drives the exact-overlay sweep across every kernel tier.
 func TestAliasingSweep(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()

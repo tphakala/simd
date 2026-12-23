@@ -8,7 +8,8 @@ package simd
 import (
 	"os"
 	"os/exec"
-	"path/filepath"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,8 @@ func runGo(t *testing.T, target string, args ...string) string {
 // The i32 functions for PCM bytes are checked on amd64 only. They have no kernel on 32-bit ARM,
 // where the compiler may inline the Go loop into the public function, and that one then costs
 // too much to inline itself.
+//
+// f32.DotProduct stands for the packages whose dispatchers are too large to inline.
 func TestPublicFunctionsInline(t *testing.T) {
 	want := map[string][]string{
 		"cint": {"MulByScalar"},
@@ -65,6 +68,7 @@ func TestPublicFunctionsInline(t *testing.T) {
 			checkInlines(t, goarch, pkg, funcs...)
 		}
 	}
+	checkInlines(t, "amd64", "f32", "DotProduct")
 	checkInlines(t, "amd64", "i32",
 		"Deinterleave2Int16LE", "Deinterleave2Int24LE", "Interleave2Int16LE", "Interleave2Int24LE",
 		"PackInt16LE", "PackInt24LE", "UnpackInt16LE", "UnpackInt24LE")
@@ -81,20 +85,35 @@ func checkInlines(t *testing.T, goarch, pkg string, funcs ...string) {
 	}
 }
 
-// TestArmReferencesDoNotEscape asserts that no function of the packages with ARMv6 kernels
-// keeps a slice it is given. A kernel is declared //go:noescape, so its callers may pass
-// slices of stack memory, and with the kernels turned off those slices reach the Go
-// reference without the compiler knowing.
-func TestArmReferencesDoNotEscape(t *testing.T) {
-	files := findAsm(t, "_arm.s")
-	pkgs := make([]string, len(files))
-	for i, file := range files {
-		pkgs[i] = "./" + filepath.Dir(file)
+// TestArgumentsDoNotEscape asserts that no function of a package with assembly keeps a slice or a
+// pointer it is given, so a caller can pass a buffer on its stack without an allocation. A
+// call through a function value breaks that for every argument (#326), and so does a kernel declared
+// without //go:noescape. No test that counts allocations sees it if its buffer is on the heap
+// anyway.
+//
+// The Go functions behind the kernels count too, not only the exported ones. The //go:noescape
+// of an ARMv6 kernel speaks for its Go reference, which gets the same slices with the kernels
+// turned off, without the compiler knowing.
+func TestArgumentsDoNotEscape(t *testing.T) {
+	var pkgs []string
+	for _, file := range findAsm(t, ".s") {
+		if pkg := "./" + path.Dir(file); !slices.Contains(pkgs, pkg) {
+			pkgs = append(pkgs, pkg)
+		}
 	}
-	for note := range strings.Lines(compilerNotes(t, "arm", pkgs...)) {
-		// "to result" is a slice that the function returns to its caller.
-		if strings.Contains(note, "leaking param") && !strings.Contains(note, " to result ") {
-			t.Error(strings.TrimSpace(note))
+	for _, goarch := range []string{"amd64", "arm64", "386", "arm"} {
+		for note := range strings.Lines(compilerNotes(t, goarch, pkgs...)) {
+			// "to result" is a slice that the function returns to its caller.
+			if !strings.Contains(note, "leaking param") || strings.Contains(note, " to result ") {
+				continue
+			}
+			// The 64-bit atomics of a 32-bit target let the receiver of pow34BoundCache.get
+			// escape. The only one is a package variable.
+			if (goarch == "386" || goarch == "arm") && strings.HasSuffix(note, ": leaking param: c\n") &&
+				strings.Contains(note, "f64_go.go:") {
+				continue
+			}
+			t.Errorf("%s: %s", goarch, strings.TrimSpace(note))
 		}
 	}
 }

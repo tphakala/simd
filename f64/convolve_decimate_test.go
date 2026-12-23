@@ -183,11 +183,6 @@ func TestConvolveDecimate_Parity(t *testing.T) {
 // kernel must produce bit-identical results to a loop calling DotProductUnsafe at
 // the same strided windows on every backend.
 func TestConvolveDecimate_MatchesDotProductUnsafe(t *testing.T) {
-	checkConvolveDecimateExact(t)
-}
-
-func checkConvolveDecimateExact(t *testing.T) {
-	t.Helper()
 	rng := rand.New(rand.NewSource(0xC0FFEE))
 	randSlice := func(n int) []float64 {
 		s := make([]float64, n)

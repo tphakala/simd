@@ -47,7 +47,7 @@ var postSSE2Mnemonics = map[string]string{
 }
 
 // TestSSE2KernelsAreBaselineSSE2 guards the c128 dispatch contract: c128_amd64.go
-// routes the *SSE2 kernels through `case cpu.X86.SSE2` (genuine SSE2 baseline),
+// routes the *SSE2 kernels through `case hasSSE2` (genuine SSE2 baseline),
 // unlike c64 which gates its similarly named kernels on SSE4.1. So every
 // instruction in a c128 *SSE2 TEXT block must be SSE2 (or older). A post-SSE2
 // instruction here SIGILLs on a CPU that lacks the feature (reproduced under

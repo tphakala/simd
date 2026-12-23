@@ -41,10 +41,10 @@ func Run(t *testing.T, check func()) {
 // the parts, all elements are 0 when the world stops. It looks only at the first and the last one,
 // because a search of dst can take longer than the call. On a busy machine a call can end before this
 // goroutine runs again, so it tries for ten seconds.
-func Halfway(t *testing.T, n int, call func(dst []int32)) {
+func Halfway[T int32 | float32 | float64](t *testing.T, n int, call func(dst []T)) {
 	t.Helper()
 	const untouched = 1
-	dst := make([]int32, n)
+	dst := make([]T, n)
 	for start := time.Now(); time.Since(start) < 10*time.Second; {
 		for i := range dst {
 			dst[i] = untouched
@@ -72,4 +72,4 @@ func Halfway(t *testing.T, n int, call func(dst []int32)) {
 // writes, but a CPU without a kernel for the operation runs Go code.
 //
 //go:norace
-func peek(s []int32, i int) int32 { return s[i] }
+func peek[T any](s []T, i int) T { return s[i] }

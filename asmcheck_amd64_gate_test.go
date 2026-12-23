@@ -25,6 +25,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -311,6 +312,90 @@ func passesLiteralFalse(call *ast.CallExpr, indices []int) bool {
 		}
 	}
 	return false
+}
+
+// bindParams returns a view of pf in which identifiers local to the named
+// function resolve to the CPU expressions behind them. Two kinds are bound, and
+// both are real dispatch idioms here:
+//
+//   - Parameters, from the arguments at the function's single call site. This is
+//     what makes c128's `case avxFMA:` resolve to the expression bindHostTier
+//     passes into selectImpl.
+//   - Local declarations, `useAVX := !useAVX512 && cpu.X86.AVX && cpu.X86.FMA`,
+//     which f32's indexed batch dot uses before an early-out guard. Without this
+//     the guard reads as a test of an opaque bool and the kernel looks ungated.
+//
+// Locals are collected function-wide rather than only up to the reference. That
+// cannot manufacture a gate: an assignment only matters when the identifier also
+// appears in a condition that dominates the reference, and dominance is decided
+// separately. It does mean a reassigned or shadowed name resolves to whichever
+// binding is seen last, which no dispatch function in this repo does.
+//
+// A parameter list with anything other than exactly one call site is left
+// unbound: the condition then fails to resolve and the caller reports that
+// rather than guessing.
+func bindParams(pf *pkgFuncs, name string) *pkgFuncs {
+	fn := pf.funcs[name]
+	if fn == nil || fn.Body == nil {
+		return pf
+	}
+
+	locals := map[string]ast.Expr{}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || len(as.Lhs) != len(as.Rhs) {
+			return true
+		}
+		for i, lhs := range as.Lhs {
+			if id, ok := lhs.(*ast.Ident); ok {
+				locals[id.Name] = as.Rhs[i]
+			}
+		}
+		return true
+	})
+
+	var params []string
+	if fn.Type.Params != nil {
+		for _, field := range fn.Type.Params.List {
+			for _, id := range field.Names {
+				params = append(params, id.Name)
+			}
+		}
+	}
+	if len(params) > 0 {
+		var args []ast.Expr
+		calls := 0
+		for _, caller := range sortedFuncNames(pf.funcs) {
+			cf := pf.funcs[caller]
+			if cf.Body == nil || caller == name {
+				continue
+			}
+			ast.Inspect(cf.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == name {
+					calls++
+					args = call.Args
+				}
+				return true
+			})
+		}
+		if calls == 1 && len(args) == len(params) {
+			for i, p := range params {
+				locals[p] = args[i]
+			}
+		}
+	}
+
+	if len(locals) == 0 {
+		return pf
+	}
+	bound := &pkgFuncs{funcs: pf.funcs, varInits: map[string]ast.Expr{}}
+	maps.Copy(bound.varInits, pf.varInits)
+	maps.Copy(bound.varInits, locals)
+	return bound
 }
 
 // callSiteDepth bounds the walk up the call graph. This repo's deepest gated

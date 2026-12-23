@@ -4,11 +4,9 @@
 // Each helper computes a reference result into a destination that does not
 // overlap any input, then re-runs the same operation with the destination
 // physically overlaid on one of the inputs, and asserts the two results are
-// bit-identical. Both runs execute on whatever kernel the caller has bound: the
-// per-package suites force each amd64 function-pointer dispatch tier in turn and
-// flip the arm64 hasNEON (or amd64 hasAVX2) gate, so every tier reachable through
-// those mechanisms is measured. An op dispatched by an inline CPU-feature branch
-// that the harness cannot rebind (a few f32/f64 kernels) is still swept across
+// bit-identical. ForTiers repeats the sweep with the CPU feature flags of a package
+// cleared from the best one down, so every kernel behind such a flag is measured.
+// An op whose dispatcher tests cpu.X86 instead (a few in f32 and f64) is still swept across
 // sizes, which runs both its Go and its native-SIMD kernel, and its overlay
 // safety is verified by source audit; where such an op has a distinct SSE kernel
 // the sweep cannot reach on an AVX host, the per-package suite exercises that
@@ -45,7 +43,7 @@ type Case struct {
 }
 
 // Sweep runs every case's overlay comparison over every length in Sizes under the
-// currently bound kernel tier.
+// current kernel tier.
 func Sweep(t *testing.T, cases []Case) {
 	t.Helper()
 	for _, c := range cases {
@@ -57,7 +55,7 @@ func Sweep(t *testing.T, cases []Case) {
 	}
 }
 
-// SweepAlloc runs every case's allocation check under the currently bound kernel
+// SweepAlloc runs every case's allocation check under the current kernel
 // tier, enforcing the package's zero-allocation contract on the in-place overlay
 // path (a kernel that allocates only when dst aliases an input would pass the
 // value comparison but fail here).
@@ -192,52 +190,34 @@ const (
 	offC = 202
 )
 
-// ForGate runs the sweep on both settings of a boolean dispatch gate (an arm64
-// hasNEON or amd64 hasAVX2 var): once with the gate on (named onName) when the
-// host supports it, and once forced off (the pure-Go path), restoring the gate on
-// cleanup. It is the bool-gate counterpart of ForTiers for packages that dispatch
-// on a mutable feature flag rather than a function-pointer table.
-func ForGate(t *testing.T, gate *bool, onName string, run func(t *testing.T)) {
-	t.Helper()
-	saved := *gate
-	ForTiers(t, []Tier{
-		{Name: onName, Bind: func() { *gate = saved }, Supported: saved},
-		{Name: "Go", Bind: func() { *gate = false }, Supported: true},
-	}, run)
-}
-
-// Tier names one bindable kernel configuration (an amd64 SIMD tier, or the arm64
-// Go/NEON gate) together with the CPU support it needs.
+// Tier is a CPU feature flag that the dispatchers of a package test, and the name of the runs in
+// which it is the best one set.
 type Tier struct {
-	// Name is the sub-test name for this tier.
 	Name string
-	// Bind installs the tier's kernels (an init* function on amd64, a hasNEON
-	// flip on arm64).
-	Bind func()
-	// Supported reports whether the host can run this tier.
-	Supported bool
+	Flag *bool
 }
 
-// ForTiers binds each supported tier in turn and runs run under it, then restores
-// the host default on cleanup. tiers must be listed in descending priority so the
-// first supported entry is the configuration the package's own init would have
-// chosen; that entry is re-bound on cleanup so the sweep leaves global dispatch
-// state untouched for the rest of the suite.
+// ForTiers runs run once for each tier the host can take. tiers lists every flag the
+// dispatchers test, best first. The first run has them as the host set them, each later one has
+// the best flag of the run before cleared, and the last one, named Go, has none left. The
+// flags are set again when t ends.
 func ForTiers(t *testing.T, tiers []Tier, run func(t *testing.T)) {
 	t.Helper()
-	for _, tr := range tiers {
-		if tr.Supported {
-			t.Cleanup(tr.Bind)
-			break
-		}
-	}
-	for _, tr := range tiers {
-		if !tr.Supported {
+	for _, tier := range tiers {
+		if !*tier.Flag {
 			continue
 		}
-		tr.Bind()
-		t.Run(tr.Name, run)
+		t.Run(tier.Name, run)
+		*tier.Flag = false
+		t.Cleanup(func() { *tier.Flag = true })
 	}
+	t.Run("Go", run)
+}
+
+// ForGate is ForTiers for a package whose swept operations test one flag.
+func ForGate(t *testing.T, gate *bool, onName string, run func(t *testing.T)) {
+	t.Helper()
+	ForTiers(t, []Tier{{onName, gate}}, run)
 }
 
 // UnaryCase builds a Case that runs Unary for op(dst, a). Its Alloc check runs the
