@@ -51,6 +51,22 @@ func TestDetectX86_GatesVEXFeatures(t *testing.T) {
 	}
 }
 
+// TestDetectX86_LZCNT pins the flag to its own x/sys bit. Without LZCNT the encoding runs as BSR
+// instead of faulting, so a flag wired to another bit gives wrong results and nothing else.
+//
+// It must not call t.Parallel(): it sets x/sys's package-level flags.
+func TestDetectX86_LZCNT(t *testing.T) {
+	saved := cpu.X86
+	t.Cleanup(func() { cpu.X86 = saved })
+	for _, want := range []bool{false, true} {
+		cpu.X86.HasLZCNT = want
+		cpu.X86.HasBMI1, cpu.X86.HasBMI2, cpu.X86.HasPOPCNT = !want, !want, !want
+		if got := detectX86().LZCNT; got != want {
+			t.Errorf("LZCNT = %v, want %v", got, want)
+		}
+	}
+}
+
 // TestX86Features_NetBSDMasksAVX pins the NetBSD override: with every AVX-family
 // flag reported by x/sys, netbsd gets the features clearAVX leaves, linux keeps
 // them all, and SIMD_DISABLE still applies on netbsd.

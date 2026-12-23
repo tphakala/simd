@@ -52,6 +52,7 @@ func detectX86() Features {
 	f.AVX512VL = cpu.X86.HasAVX512VL
 	f.BMI1 = cpu.X86.HasBMI1
 	f.BMI2 = cpu.X86.HasBMI2
+	f.LZCNT = cpu.X86.HasLZCNT
 	f.POPCNT = cpu.X86.HasPOPCNT
 	f.PCLMULQDQ = cpu.X86.HasPCLMULQDQ
 
