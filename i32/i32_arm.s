@@ -18,8 +18,8 @@
 //
 // The block loops use MOVM, which faults on an address that is not word aligned. A
 // []int32 made from bytes with unsafe can have one, so such a slice runs the tail
-// loops from the start: MOVW works there on Linux. Every loop reads a block or an
-// element of a before it stores over it, so dst may alias a exactly.
+// loops from the start: MOVW works there on Linux. Every elementwise loop reads a block or
+// an element of a before it stores over it, so dst may alias a exactly.
 
 // GO_UNLESS_ARMV6 runs ref, the Go reference with the signature of the kernel, when
 // SIMD_DISABLE cleared the flag. Every kernel starts with it, see AGENTS.md.
@@ -335,7 +335,7 @@ max_signed_loop:
 
 // func dotI32(a, b []int32) int64
 // Sums int64(a[i])*int64(b[i]) over len(a) elements; b must be at least as long. MULAL
-// is SMLAL. Only a is loaded with MOVM, so b may have any alignment.
+// is SMLAL. dot_loop4 is ordered for ARM1176, whose latencies are in AGENTS.md.
 TEXT ·dotI32(SB), NOSPLIT, $0-32
 	GO_UNLESS_ARMV6(·dotGo(SB))
 	MOVW  a_base+0(FP), R0
@@ -343,22 +343,22 @@ TEXT ·dotI32(SB), NOSPLIT, $0-32
 	MOVW  b_base+12(FP), R1
 	MOVW  $0, R3              // R12:R3 = sum
 	MOVW  $0, R12
+	ORR   R0, R1, R4          // low two bits are 0 when a and b are word aligned
 	SUB.S $4, R2
 	BLT   dot_tail
-	TST   $3, R0
+	TST   $3, R4
 	BNE   dot_tail
 
 dot_loop4:
-	MOVM.IA.W (R0), [R4-R7]
-	MOVW.P    4(R1), R8
-	MOVW.P    4(R1), R9
-	MULAL     R4, R8, (R12, R3)
-	MOVW.P    4(R1), R8
-	MULAL     R5, R9, (R12, R3)
-	MOVW.P    4(R1), R9
-	MULAL     R6, R8, (R12, R3)
+	MOVM.IA.W (R0), [R4,R5]
+	MOVM.IA.W (R1), [R6,R7]
+	MOVM.IA.W (R0), [R8,R9]
 	SUB.S     $4, R2
-	MULAL     R7, R9, (R12, R3)
+	MULAL     R4, R6, (R12, R3)
+	MOVM.IA.W (R1), [R4,R6]
+	MULAL     R5, R7, (R12, R3)
+	MULAL     R8, R4, (R12, R3)
+	MULAL     R9, R6, (R12, R3)
 	BGE       dot_loop4
 
 dot_tail:
@@ -376,6 +376,177 @@ dot_done:
 	MOVW R3, ret_lo+24(FP)
 	MOVW R12, ret_hi+28(FP)
 	WORD $0xE12FFF1E // BX LR
+
+// func sumAbsShiftedI32(a []int32, shift int) int32
+// |v >> s| is ((v ^ m) >> s) - m with m = v >> 31, for every shift. EORS with ASR #32 forms
+// v ^ m and leaves -m, the sign of v, in the carry, so ADC adds both parts at once.
+TEXT ·sumAbsShiftedI32(SB), NOSPLIT, $0-20
+	GO_UNLESS_ARMV6(·sumAbsShiftedGo(SB))
+	MOVW  a_base+0(FP), R0
+	MOVW  a_len+4(FP), R1
+	MOVW  shift+12(FP), R2
+	MOVW  $0, R3
+	SUB.S $4, R1
+	BLT   sumabs_tail
+	TST   $3, R0
+	BNE   sumabs_tail
+
+sumabs_loop4:
+	MOVM.IA.W (R0), [R4-R7]
+	WORD $0xE0344044 // EORS R4, R4, R4, ASR #32
+	ADC       R4->R2, R3
+	WORD $0xE0355045 // EORS R5, R5, R5, ASR #32
+	ADC       R5->R2, R3
+	WORD $0xE0366046 // EORS R6, R6, R6, ASR #32
+	ADC       R6->R2, R3
+	WORD $0xE0377047 // EORS R7, R7, R7, ASR #32
+	ADC       R7->R2, R3
+	SUB.S     $4, R1
+	BGE       sumabs_loop4
+
+sumabs_tail:
+	ADD.S $4, R1              // the elements left: n % 4, or n if not aligned
+	BEQ   sumabs_done
+
+sumabs_loop1:
+	MOVW.P 4(R0), R4
+	WORD $0xE0344044 // EORS R4, R4, R4, ASR #32
+	ADC    R4->R2, R3
+	SUB.S  $1, R1
+	BGT    sumabs_loop1
+
+sumabs_done:
+	MOVW R3, ret+16(FP)
+	WORD $0xE12FFF1E // BX LR
+
+// func sumSqShiftedQ31I32(a []int32, shift int) int32
+// Sums int32(t*t >> 31) with t = a[i]<<shift. Bits 31 to 62 of the product are twice its
+// high word plus the top bit of its low word: ADD.S moves that bit into the carry.
+TEXT ·sumSqShiftedQ31I32(SB), NOSPLIT, $0-20
+	GO_UNLESS_ARMV6(·sumSqShiftedQ31Go(SB))
+	MOVW  a_base+0(FP), R0
+	MOVW  a_len+4(FP), R1
+	MOVW  shift+12(FP), R2
+	MOVW  $0, R3
+	SUB.S $4, R1
+	BLT   sumsq_tail
+	TST   $3, R0
+	BNE   sumsq_tail
+
+sumsq_loop4:
+	MOVM.IA.W (R0), [R4-R7]
+	MOVW      R4<<R2, R4
+	MOVW      R5<<R2, R5
+	MULL      R4, R4, (R9, R8)
+	MOVW      R6<<R2, R6
+	MULL      R5, R5, (R12, R4)
+	ADD.S     R8, R8
+	ADC       R9<<1, R3
+	MOVW      R7<<R2, R7
+	ADD.S     R4, R4
+	ADC       R12<<1, R3
+	MULL      R6, R6, (R9, R8)
+	MULL      R7, R7, (R12, R4)
+	ADD.S     R8, R8
+	ADC       R9<<1, R3
+	ADD.S     R4, R4
+	ADC       R12<<1, R3
+	SUB.S     $4, R1
+	BGE       sumsq_loop4
+
+sumsq_tail:
+	ADD.S $4, R1              // the elements left: n % 4, or n if not aligned
+	BEQ   sumsq_done
+
+sumsq_loop1:
+	MOVW.P 4(R0), R4
+	MOVW   R4<<R2, R4
+	MULL   R4, R4, (R9, R8)
+	ADD.S  R8, R8
+	ADC    R9<<1, R3
+	SUB.S  $1, R1
+	BGT    sumsq_loop1
+
+sumsq_done:
+	MOVW R3, ret+16(FP)
+	WORD $0xE12FFF1E // BX LR
+
+// func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16)
+// dst must not be empty and x has to hold the window of every output, which FIRSymValidQ15
+// checks. firsym_loop1 runs two pairs in [-2^14, 2^14) over a word aligned x, and firsym_any
+// everything else.
+//
+// int32(v*c >> 15) is bits 16 to 47 of v*2c, which SMULWB and SMLAWT give for a 2c that fits an
+// int16. The center may be any int16: 2c = j*2^16 + h, with h an int16 and j in {-1, 0, 1}, so
+// its term is j*v plus bits 16 to 47 of v*h. The frame is there to save R14.
+TEXT ·firSymValidQ15I32(SB), NOSPLIT, $4-40
+	GO_UNLESS_ARMV6(·firSymValidQ15Go(SB))
+	MOVW    dst_base+0(FP), R0
+	MOVW    dst_len+4(FP), R7    // the outputs left
+	MOVW    x_base+12(FP), R1
+	MOVH    center+24(FP), R12
+	MOVW    pairs_base+28(FP), R14
+	MOVW    pairs_len+32(FP), R3
+	CMP     $2, R3
+	TST.EQ  $3, R1               // MOVM needs word alignment
+	BNE     firsym_any
+	MOVW    (R14), R4            // both pairs
+	WORD $0xE6249F14 // QADD16 R9, R4, R4
+	WORD $0xE6144F14 // SADD16 R4, R4, R4
+	CMP     R4, R9               // R9 = both doubled, if neither saturated
+	BNE     firsym_any
+	ADD     R12, R12             // the low halfword of R12 = h
+	ADD     $0x8000, R12, R14
+	MOVW    R14->16, R14         // R14 = j
+	SUB     $1, R7
+	ADD     R7<<2, R0, R7        // R7 = the address of the last output
+	MOVM.IA (R1), [R2-R6]        // the window x[i:i+5]
+
+firsym_loop1:
+	MULWB      R12, R4, R8
+	MULA       R14, R4, R8, R8
+	ADD        R3, R5
+	ADD        R6, R2
+	MULAWB     R9, R5, R8, R8
+	CMP        R7, R0
+	MULAWT     R9, R2, R8, R8
+	MOVM.IB.NE (R1), [R2-R6]     // the next window, x[i+1:i+6]
+	ADD        $4, R1
+	MOVW.P     R8, 4(R0)
+	BNE        firsym_loop1
+	RET
+
+// Any number of pairs, zero included. A term is bits 15 to 46 of what SMULL gives.
+firsym_any:
+	ADD    R3<<2, R1             // R1 = the center sample of the window
+	ADD    R3, R3
+	SUB    $2, R14               // R14 + 2*k = the coefficient of pair k, counted from 1
+
+firsym_any_out:
+	MOVW   (R1), R4
+	MULL   R4, R12, (R6, R5)
+	MOVW   R5>>15, R8
+	ADD    R6<<17, R8
+	MOVW.S R3, R2                // R2 = 2*k
+	BEQ    firsym_any_store
+
+firsym_any_pair:
+	MOVW.U R2<<1(R1), R4         // x[c-k]
+	MOVW   R2<<1(R1), R5         // x[c+k]
+	MOVH   R2<<0(R14), R9
+	SUB.S  $2, R2
+	ADD    R5, R4
+	MULL   R4, R9, (R6, R5)
+	ADD    R5>>15, R8
+	ADD    R6<<17, R8
+	BNE    firsym_any_pair
+
+firsym_any_store:
+	MOVW.P R8, 4(R0)
+	ADD    $4, R1
+	SUB.S  $1, R7
+	BNE    firsym_any_out
+	RET
 
 // func shiftRightI32(dst, a []int32, bias int32, shift int)
 // dst[i] = (a[i] + bias) >> shift for len(dst) elements; a must be at least as long.

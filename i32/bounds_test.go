@@ -4,6 +4,7 @@ package i32
 
 import (
 	"bytes"
+	"math"
 	"slices"
 	"testing"
 
@@ -85,4 +86,36 @@ func atGuard[T any](s []T, n int, before bool) []T {
 		return s[len(s)-n:]
 	}
 	return s[:n]
+}
+
+// TestStaysInBounds does the same for the other operations that have a kernel on 32-bit ARM. A load
+// outside of a slice faults even when the kernel drops the value. The results are up to the parity
+// tests.
+func TestStaysInBounds(t *testing.T) {
+	const maxN = 40
+	pairs := memtest.BeforeGuard[int16](t, len(twoPairs))
+	copy(pairs, twoPairs)
+	for _, side := range guardSides {
+		as, dsts := side.ints(t, maxN), side.ints(t, maxN)
+		copy(as, genI32(maxN, 171))
+		for n := range maxN + 1 {
+			a, dst := atGuard(as, n, side.before), atGuard(dsts, n, side.before)
+			DotProduct(a, a)
+			SumAbsShifted(a, 12)
+			SumSqShiftedQ31(a, 3)
+			for _, k := range q31RangeEdges {
+				ScaleQ31(dst, a, k)
+				GainQ31(dst, a, k, 9, 12)
+			}
+			FIRSymValidQ15(dst[min(n, 4):], a, twoPairsCenter, pairs)
+			FIRSymValidQ15(dst[min(n, 2):], a, twoPairsCenter, pairs[1:]) // the general loop on ARM
+			MaxAbs(a)
+			if n > 0 {
+				last := a[n-1]
+				a[n-1] = math.MinInt32 // MaxAbs has a second loop for it
+				MaxAbs(a)
+				a[n-1] = last
+			}
+		}
+	}
 }

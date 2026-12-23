@@ -82,17 +82,23 @@ func TestShift(t *testing.T) {
 	}
 }
 
-func TestShift_ShiftRange(t *testing.T) {
+func TestShiftRange(t *testing.T) {
+	fns := map[string]func(dst, a []int32, shift int){
+		"SumAbsShifted": func(_, a []int32, shift int) { SumAbsShifted(a, shift) },
+	}
 	for _, op := range shiftOps {
+		fns[op.name] = op.fn
+	}
+	for name, fn := range fns {
 		for _, a := range [][]int32{nil, {1, 2}} {
 			for _, shift := range []int{-1, 32} {
 				func() {
 					defer func() {
 						if recover() == nil {
-							t.Errorf("%s with shift=%d on %d elements did not panic", op.name, shift, len(a))
+							t.Errorf("%s with shift=%d on %d elements did not panic", name, shift, len(a))
 						}
 					}()
-					op.fn(a, a, shift)
+					fn(a, a, shift)
 				}()
 			}
 		}

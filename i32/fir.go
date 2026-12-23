@@ -1,5 +1,7 @@
 package i32
 
+import "math/bits"
+
 // FIRValidQ15 writes the int32 valid convolution of x with the Q15 taps into
 // dst, computing min(len(dst), len(x)-len(taps)+1) outputs in correlation
 // orientation. It is the integer analog of the f32 ConvolveValidMaxAbs
@@ -98,5 +100,38 @@ func FIRSymValidQ15(dst, x []int32, center int16, pairs []int16) {
 	}
 	// x is passed whole: the kernel reads the sliding window x[i+K-k .. i+K+k] up
 	// to index n-1+2K <= len(x)-1, so x must not be pre-sliced to n.
-	firSymValidQ15I32(dst[:n], x, center, pairs)
+	dst = dst[:n]
+	if hi, products := bits.Mul(uint(n), uint(k+1)); hi != 0 || products > firMaxProducts {
+		firSymValidQ15Long(dst, x, center, pairs)
+		return
+	}
+	firSymValidQ15I32(dst, x, center, pairs)
+}
+
+const (
+	// firMaxProducts is the work of one kernel call. The runtime cannot stop a goroutine in
+	// assembly, so a garbage collection has to wait until the kernel returns.
+	firMaxProducts = 1 << 16
+	// firMinPart is the least number of outputs in such a call, also for a filter whose length
+	// makes that more work. The NEON kernel reads all pairs once before its first output: 4096
+	// pairs take 45% longer on a Cortex-A76 in parts of 8 outputs, and 3% longer in parts of 128.
+	firMinPart = 128
+)
+
+// firSymValidQ15Long computes the outputs of a long call in parts, each a whole number of vectors.
+func firSymValidQ15Long(dst, x []int32, center int16, pairs []int16) {
+	const vector = 8 // the outputs of an AVX2 block, the widest
+	part := max(firMaxProducts/(len(pairs)+1)&^(vector-1), firMinPart)
+	for len(dst) > 0 {
+		n := min(len(dst), part)
+		firSymValidQ15Part(dst[:n], x, center, pairs)
+		dst, x = dst[n:], x[n:]
+	}
+}
+
+// firSymValidQ15Part has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func firSymValidQ15Part(dst, x []int32, center int16, pairs []int16) {
+	firSymValidQ15I32(dst, x, center, pairs)
 }

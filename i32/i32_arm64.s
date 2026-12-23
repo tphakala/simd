@@ -1096,6 +1096,73 @@ shift_neon_scalar:
 shift_neon_done:
     RET
 
+// func sumAbsShiftedNEON(a []int32, shift int) int32
+// Wrapping sum of |a[i] >> shift|. ABS leaves MinInt32 as it is, which is its magnitude
+// modulo 2^32.
+TEXT ·sumAbsShiftedNEON(SB), NOSPLIT, $0-36
+    MOVD a_base+0(FP), R1
+    MOVD a_len+8(FP), R2
+    MOVD shift+24(FP), R4
+    NEG  R4, R5
+    VDUP R5, V17.S4                  // -shift in every lane
+    VEOR V16.B16, V16.B16, V16.B16
+    SUBS $16, R2
+    BLT  sumabs_neon_block4
+    VEOR V18.B16, V18.B16, V18.B16
+    VEOR V19.B16, V19.B16, V19.B16
+    VEOR V20.B16, V20.B16, V20.B16
+
+sumabs_neon_loop16:
+    VLD1.P 64(R1), [V0.S4, V1.S4, V2.S4, V3.S4]
+    WORD $0x4EB14400                 // SSHL V0.4S, V0.4S, V17.4S
+    WORD $0x4EB14421                 // SSHL V1.4S, V1.4S, V17.4S
+    WORD $0x4EB14442                 // SSHL V2.4S, V2.4S, V17.4S
+    WORD $0x4EB14463                 // SSHL V3.4S, V3.4S, V17.4S
+    WORD $0x4EA0B800                 // ABS V0.4S, V0.4S
+    WORD $0x4EA0B821                 // ABS V1.4S, V1.4S
+    WORD $0x4EA0B842                 // ABS V2.4S, V2.4S
+    WORD $0x4EA0B863                 // ABS V3.4S, V3.4S
+    VADD V0.S4, V16.S4, V16.S4
+    VADD V1.S4, V18.S4, V18.S4
+    VADD V2.S4, V19.S4, V19.S4
+    VADD V3.S4, V20.S4, V20.S4
+    SUBS $16, R2
+    BGE  sumabs_neon_loop16
+    VADD V18.S4, V16.S4, V16.S4
+    VADD V20.S4, V19.S4, V19.S4
+    VADD V19.S4, V16.S4, V16.S4
+
+sumabs_neon_block4:
+    ADDS $12, R2                     // R2 = n % 16 - 4
+    BLT  sumabs_neon_reduce
+
+sumabs_neon_loop4:
+    VLD1.P 16(R1), [V0.S4]
+    WORD $0x4EB14400                 // SSHL V0.4S, V0.4S, V17.4S
+    WORD $0x4EA0B800                 // ABS V0.4S, V0.4S
+    VADD V0.S4, V16.S4, V16.S4
+    SUBS $4, R2
+    BGE  sumabs_neon_loop4
+
+sumabs_neon_reduce:
+    VADDV V16.S4, V16
+    FMOVS F16, R5
+    ANDS $3, R2
+    BEQ  sumabs_neon_done
+
+sumabs_neon_scalar:
+    MOVW.P 4(R1), R6
+    ASRW R4, R6, R6
+    CMPW $0, R6
+    CNEGW LT, R6, R6                 // wraps at MinInt32
+    ADDW R6, R5
+    SUBS $1, R2
+    BNE  sumabs_neon_scalar
+
+sumabs_neon_done:
+    MOVW R5, ret+32(FP)
+    RET
+
 // int32 samples to and from little-endian PCM bytes, one channel or two (NEON). This holds for
 // all eight kernels with Int16LE or Int24LE in their name.
 //

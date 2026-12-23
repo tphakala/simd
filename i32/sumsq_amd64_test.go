@@ -135,7 +135,7 @@ func BenchmarkSumSqShiftedQ31CrossoverAVX2(b *testing.B) {
 		b.Skip("AVX2 not available")
 	}
 	for _, n := range []int{8, 16, 32, 64, 128, 160, 256, 512} {
-		b.Run(fmt.Sprintf("AVX2_n%d", n), func(b *testing.B) { benchmarkSumSqShiftedQ31(b, n, sumSqShiftedQ31AVX2) })
-		b.Run(fmt.Sprintf("Go_n%d", n), func(b *testing.B) { benchmarkSumSqShiftedQ31(b, n, sumSqShiftedQ31Go) })
+		b.Run(fmt.Sprintf("AVX2_n%d", n), func(b *testing.B) { benchmarkShiftedSum(b, n, sumSqShiftedQ31AVX2) })
+		b.Run(fmt.Sprintf("Go_n%d", n), func(b *testing.B) { benchmarkShiftedSum(b, n, sumSqShiftedQ31Go) })
 	}
 }

@@ -19,6 +19,15 @@ func gainQ31I32(dst, a []int32, gain int32, preShift, postShift int)
 func dotI32(a, b []int32) int64
 
 //go:noescape
+func sumAbsShiftedI32(a []int32, shift int) int32
+
+//go:noescape
+func sumSqShiftedQ31I32(a []int32, shift int) int32
+
+//go:noescape
+func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16)
+
+//go:noescape
 func shiftRightI32(dst, a []int32, bias int32, shift int)
 
 //go:noescape

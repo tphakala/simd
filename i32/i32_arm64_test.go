@@ -221,12 +221,8 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 // parity test in this package. It must not call t.Parallel(): it reads
 // package-level dispatch state.
 //
-// Scope, so the next reader does not over-trust it: this pins the INPUTS the
-// dispatcher reads (the feature flag, and thresholds low enough to vectorize),
-// not that the dispatcher consults them. It kills a mis-wired flag and an
-// out-of-range threshold; it does not kill a dispatch branch deleted outright,
-// which leaves the kernel dead while every test here still passes. Closing
-// that needs the call to be observable, e.g. a counter behind a build tag.
+// It does not see a dispatch branch that is deleted outright. TestArm64KernelDispatchRequiresNEON
+// in the root package does.
 func TestTier3Dispatch_ReachesNEON(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
@@ -238,9 +234,9 @@ func TestTier3Dispatch_ReachesNEON(t *testing.T) {
 		t.Fatalf("tier-3 NEON thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
 			minNEONSum, minNEONAbs)
 	}
-	if minNEONDot > 16 || minNEONShiftRight > 16 || minNEONShiftLeft > 16 {
-		t.Fatalf("NEON thresholds exceed two kernel blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d)",
-			minNEONDot, minNEONShiftRight, minNEONShiftLeft)
+	if minNEONDot > 16 || minNEONShiftRight > 16 || minNEONShiftLeft > 16 || minNEONSumAbsShifted > 16 {
+		t.Fatalf("NEON thresholds exceed two kernel blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d, SumAbsShifted %d)",
+			minNEONDot, minNEONShiftRight, minNEONShiftLeft, minNEONSumAbsShifted)
 	}
 	if minNEONPCM > 8 {
 		t.Fatalf("the NEON threshold of the PCM byte functions is %d, above one 8-frame block", minNEONPCM)
@@ -307,4 +303,11 @@ func TestShiftLeftNEON_ParityWithGo(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	checkShiftKernel(t, shiftLeftNEON, shiftLeftGo)
+}
+
+func TestSumAbsShiftedNEON_ParityWithOracle(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkSumAbsShifted(t, sumAbsShiftedNEON)
 }

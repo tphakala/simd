@@ -1191,6 +1191,79 @@ shift_avx2_done:
     VZEROUPPER
     RET
 
+// func sumAbsShiftedAVX2(a []int32, shift int) int32
+// Wrapping sum of |a[i] >> shift|. VPABSD leaves MinInt32 as it is, which is its magnitude
+// modulo 2^32.
+TEXT ·sumAbsShiftedAVX2(SB), NOSPLIT, $0-36
+    MOVQ a_base+0(FP), SI
+    MOVQ a_len+8(FP), DX
+    VMOVQ shift+24(FP), X2
+    VPXOR Y3, Y3, Y3
+    SUBQ $16, DX
+    JLT  sumabs_avx2_block8
+
+sumabs_avx2_loop16:
+    VMOVDQU (SI), Y0
+    VMOVDQU 32(SI), Y1
+    VPSRAD X2, Y0, Y0
+    VPSRAD X2, Y1, Y1
+    VPABSD Y0, Y0
+    VPABSD Y1, Y1
+    VPADDD Y1, Y0, Y0
+    VPADDD Y0, Y3, Y3
+    ADDQ $64, SI
+    SUBQ $16, DX
+    JGE  sumabs_avx2_loop16
+
+sumabs_avx2_block8:
+    TESTQ $8, DX                     // DX = n % 16 - 16, whose low four bits are n % 16
+    JZ   sumabs_avx2_block4
+    VMOVDQU (SI), Y0
+    VPSRAD X2, Y0, Y0
+    VPABSD Y0, Y0
+    VPADDD Y0, Y3, Y3
+    ADDQ $32, SI
+
+sumabs_avx2_block4:
+    VEXTRACTI128 $1, Y3, X0
+    VPADDD X0, X3, X3                // fold 8 -> 4 sums
+    TESTQ $7, DX
+    JZ   sumabs_avx2_reduce
+    TESTQ $4, DX
+    JZ   sumabs_avx2_block2
+    VMOVDQU (SI), X0
+    VPSRAD X2, X0, X0
+    VPABSD X0, X0
+    VPADDD X0, X3, X3
+    ADDQ $16, SI
+
+sumabs_avx2_block2:
+    TESTQ $2, DX
+    JZ   sumabs_avx2_block1
+    VMOVQ (SI), X0                   // the other lanes are 0
+    VPSRAD X2, X0, X0
+    VPABSD X0, X0
+    VPADDD X0, X3, X3
+    ADDQ $8, SI
+
+sumabs_avx2_block1:
+    TESTQ $1, DX
+    JZ   sumabs_avx2_reduce
+    VMOVD (SI), X0
+    VPSRAD X2, X0, X0
+    VPABSD X0, X0
+    VPADDD X0, X3, X3
+
+sumabs_avx2_reduce:
+    VPSHUFD $0x4E, X3, X0            // swap 64-bit halves
+    VPADDD X0, X3, X3
+    VPSHUFD $0xB1, X3, X0            // swap 32-bit within pairs
+    VPADDD X0, X3, X3
+    VMOVD X3, AX
+    MOVL AX, ret+32(FP)
+    VZEROUPPER
+    RET
+
 // int32 samples to and from little-endian PCM bytes, one channel or two (AVX2). This holds for
 // all eight kernels with Int16LE or Int24LE in their name.
 //

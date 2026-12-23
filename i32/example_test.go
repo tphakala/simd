@@ -113,3 +113,12 @@ func ExampleMinMax() {
 	fmt.Println(minVal, maxVal)
 	// Output: -7 42
 }
+
+// ExampleSumAbsShifted shows that the shift comes before the absolute value: -5 >> 1 is -3,
+// because an arithmetic shift rounds toward minus infinity.
+func ExampleSumAbsShifted() {
+	a := []int32{5, -5, 8, -8}
+
+	fmt.Println(i32.SumAbsShifted(a, 1))
+	// Output: 13
+}

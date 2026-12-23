@@ -10,7 +10,7 @@ a toolchain bump, since the assembler's accepted set can change between releases
 ## ARM (32-bit): the halfword SIMD instructions need a WORD, the multiplies mostly do not
 
 Go's arm assembler rejects `SMLAD`, `SMUAD`, `SMLSD`, `SMULTT`, `SMULTB`, `SMULBT`, `SMLABT`,
-`SSUB16` and `SEL` with `unrecognized instruction`, so a kernel spells them as `WORD`:
+`SADD16`, `QADD16`, `SSUB16` and `SEL` with `unrecognized instruction`, so a kernel spells them as `WORD`:
 
 ```
 SMLAD Rd, Rn, Rm, Ra  =  0xE7000010 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
@@ -18,12 +18,18 @@ SMULTT Rd, Rn, Rm     =  0xE16000E0 | Rd<<16 | Rm<<8 | Rn
 SMULTB Rd, Rn, Rm     =  0xE16000A0 | Rd<<16 | Rm<<8 | Rn
 SMULBT Rd, Rn, Rm     =  0xE16000C0 | Rd<<16 | Rm<<8 | Rn
 SMLABT Rd, Rn, Rm, Ra =  0xE10000C0 | Rd<<16 | Ra<<12 | Rm<<8 | Rn
+SADD16 Rd, Rn, Rm     =  0xE6100F10 | Rn<<16 | Rd<<12 | Rm
+QADD16 Rd, Rn, Rm     =  0xE6200F10 | Rn<<16 | Rd<<12 | Rm
 SSUB16 Rd, Rn, Rm     =  0xE6100F70 | Rn<<16 | Rd<<12 | Rm
 SEL Rd, Rn, Rm        =  0xE6800FB0 | Rn<<16 | Rd<<12 | Rm
 ```
 
-These are native under Go's names: `MULL` (SMULL), `MULAL` (SMLAL), `MMUL` (SMMUL), `MMULA` (SMMLA),
-`MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB), `MULWT` (SMULWT),
+A shift by 32 fails with `register shift count too large`. ARM encodes it as a count of 0, so
+`EORS Rd, Rn, Rm, ASR #32 = 0xE0300040 | Rn<<16 | Rd<<12 | Rm`. It leaves the sign of Rm in the
+carry.
+
+These are native under Go's names: `MULL` (SMULL), `MULLU` (UMULL), `MULAL` (SMLAL), `MMUL` (SMMUL),
+`MMULA` (SMMLA), `MULA` (MLA), `MULBB` (SMULBB), `MULABB` (SMLABB), `MULWB` (SMULWB), `MULWT` (SMULWT),
 `MULAWB` (SMLAWB) and `MULAWT` (SMLAWT). The operand order is `MMUL Rm, Rn, Rd`,
 `MMULA Rm, Rn, Ra, Rd` and `MULAL Rm, Rn, (RdHi, RdLo)`.
 

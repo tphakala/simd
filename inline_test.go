@@ -56,7 +56,7 @@ func TestPublicFunctionsInline(t *testing.T) {
 		"i16":  {"Abs", "DotProduct", "DotProductUnsafe", "MaxAbs", "MinMax", "Sum", "XCorr"},
 		"i32": {
 			"Abs", "Butterfly", "DotProduct", "MaxAbs", "MinMax", "ScaleQ15", "ScaleQ31", "ShiftLeft", "Sum",
-			"SumSqShiftedQ31",
+			"SumAbsShifted", "SumSqShiftedQ31",
 		},
 	}
 	// The functions cost the same on arm64 as on amd64.

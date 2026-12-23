@@ -25,7 +25,7 @@ func offsetI32(n, off int) []int32 {
 // whose value is dropped.
 func TestARMv6Kernels_ByteOffsets(t *testing.T) {
 	const pre, post = 9, 12
-	for _, off := range []struct{ a, dst int }{{0, 0}, {1, 0}, {0, 2}, {3, 3}, {1, 3}} {
+	for _, off := range []struct{ a, dst int }{{0, 0}, {1, 0}, {2, 0}, {0, 2}, {3, 3}, {1, 3}} {
 		for _, n := range tier3Lengths {
 			a, got, want := offsetI32(n, off.a), offsetI32(n, off.dst), offsetI32(n, 0)
 			b := offsetI32(n, off.dst)
@@ -48,6 +48,21 @@ func TestARMv6Kernels_ByteOffsets(t *testing.T) {
 			}
 			if got, want := dotI32(a[:n], b[:n]), dotGo(a[:n], b[:n]); got != want {
 				t.Fatalf("dotI32 n=%d off=%v: got %d, want %d", n, off, got, want)
+			}
+			for _, shift := range []int{0, post, 31} {
+				if got, want := sumAbsShiftedI32(a[:n], shift), sumAbsShiftedOracle(a[:n], shift); got != want {
+					t.Fatalf("sumAbsShiftedI32 n=%d off=%d shift=%d: got %d, want %d", n, off.a, shift, got, want)
+				}
+				if got, want := sumSqShiftedQ31I32(a[:n], shift), sumSqShiftedQ31Go(a[:n], shift); got != want {
+					t.Fatalf("sumSqShiftedQ31I32 n=%d off=%d shift=%d: got %d, want %d", n, off.a, shift, got, want)
+				}
+			}
+			if out := n - 2*len(twoPairs); out > 0 {
+				firSymValidQ15I32(got[:out], a[:n], twoPairsCenter, twoPairs)
+				firSymValidQ15Oracle(want[:out], a[:n], twoPairsCenter, twoPairs)
+				if !slices.Equal(got, want) {
+					t.Fatalf("firSymValidQ15I32 n=%d off=%v: got %v, want %v", n, off, got, want)
+				}
 			}
 			shiftRightI32(got[:n], a[:n], 1<<(post-1), post)
 			shiftRightGo(want[:n], a[:n], 1<<(post-1), post)
