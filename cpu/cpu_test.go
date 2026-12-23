@@ -104,7 +104,6 @@ func TestFeatures(_ *testing.T) {
 	_ = X86.FMA
 	_ = X86.BMI1
 	_ = X86.BMI2
-	_ = X86.LZCNT
 	_ = X86.POPCNT
 	_ = X86.PCLMULQDQ
 

@@ -10,19 +10,44 @@ import (
 	"github.com/tphakala/simd/internal/memtest"
 )
 
-// TestPCM_StaysInBounds puts every slice right before an unmapped page and then right after
-// one, so a kernel that loads or stores outside of them faults.
+// guardSides are the two places of a slice next to an unmapped page.
+var guardSides = []struct {
+	name   string
+	before bool
+	ints   func(testing.TB, int) []int32
+	bytes  func(testing.TB, int) []byte
+}{
+	{"before", true, memtest.BeforeGuard[int32], memtest.BeforeGuard[byte]},
+	{"after", false, memtest.AfterGuard[int32], memtest.AfterGuard[byte]},
+}
+
+// TestShift_StaysInBounds puts dst and a right before an unmapped page and then right after one,
+// so a kernel that loads or stores outside of them faults. The lengths cover two passes of the
+// longest loop with every remainder.
+func TestShift_StaysInBounds(t *testing.T) {
+	const maxN, shift = 2*16 + 15, 12
+	input := shiftInput(maxN, 94)
+	for _, side := range guardSides {
+		dsts, as := side.ints(t, maxN), side.ints(t, maxN)
+		copy(as, input)
+		for n := range maxN + 1 {
+			dst, a := atGuard(dsts, n, side.before), atGuard(as, n, side.before)
+			for _, op := range shiftOps {
+				op.fn(dst, a, shift)
+				for i, v := range a {
+					if want := op.oracle(v, shift); dst[i] != want {
+						t.Fatalf("%s %s the page, n=%d: dst[%d] = %d, want %d", op.name, side.name, n, i, dst[i], want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestPCM_StaysInBounds does the same for the PCM byte functions.
 func TestPCM_StaysInBounds(t *testing.T) {
 	a, b := genI32(pcmMaxFrames, 105), genI32(pcmMaxFrames, 106)
-	for _, side := range []struct {
-		name   string
-		before bool
-		ints   func(testing.TB, int) []int32
-		bytes  func(testing.TB, int) []byte
-	}{
-		{"before", true, memtest.BeforeGuard[int32], memtest.BeforeGuard[byte]},
-		{"after", false, memtest.AfterGuard[int32], memtest.AfterGuard[byte]},
-	} {
+	for _, side := range guardSides {
 		xs, ys := side.ints(t, pcmMaxFrames), side.ints(t, pcmMaxFrames)
 		buf := side.bytes(t, frameInt24LE*pcmMaxFrames)
 		for n := range pcmMaxFrames + 1 {
