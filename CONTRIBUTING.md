@@ -184,9 +184,10 @@ width, as `vector_path_test.go` does, and add it to a fuzz target in `fuzz_test.
 ### 7. Update Documentation
 
 Update `README.md` to include the new operation in the API table, and add it to
-the package index in `doc.go`. Both are hand-maintained, and `TestOperationIndex` fails
-when an exported function is missing from either. Only the `InPlace` and `Unsafe` forms
-need no entry.
+the package index in `doc.go`. Both are hand-maintained. `TestOperationIndex` fails when
+either does not name an exported function, except for the `InPlace` and `Unsafe` forms.
+It does not see which float package an entry is for: `f16`, `f32` and `f64` share their
+lines in `doc.go`, and the README tables of `f64` count for `f32` too.
 
 ## Code Style
 
