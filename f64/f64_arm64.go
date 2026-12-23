@@ -237,46 +237,116 @@ func dotProductBatch64(results []float64, rows [][]float64, vec []float64) {
 	}
 }
 
-// autocorrelate64 computes autoc[lag] for lag in 0..maxLag. On NEON it
-// vectorizes ACROSS lags (two consecutive lags per accumulator register), each
-// lane summing its lag's x[i]*x[i-lag] terms in increasing-i order. The kernel
-// uses fused FMLA because Go's arm64 compiler fuses the scalar reference's
-// multiply-add into FMADDD, so FMLA is what reproduces autocorrelateGo
-// bit-for-bit on arm64 (the amd64 AVX2 path instead uses separate mul+add to
-// match its own non-fused fallback). The triangular prologue (i < pmax) is
-// seeded in scalar Go; the kernel sweeps the rectangular steady region
-// i in pmax..n-1. Mirrors the amd64 orchestrator with two lanes instead of four.
-func autocorrelate64(autoc, x []float64, maxLag int) {
-	const lanes = 2
-	n := len(x)
-	groups := (maxLag + lanes) / lanes // ceil((maxLag+1)/lanes)
-	pmax := groups*lanes - 1           // steady-region start = padded max lag
-	if !hasNEON || n <= pmax {
-		autocorrelateGo(autoc, x, maxLag)
+const (
+	// minAutocorrNEON is the shortest x for the Autocorrelate kernel: below it the Go
+	// loops are faster.
+	minAutocorrNEON = 9
+
+	autocorrMaxLagsNEON = 14 // most lags in one autocorrStepNEON pass
+)
+
+func autocorrelate64(autoc, x []float64) {
+	if hasNEON && len(x) >= minAutocorrNEON {
+		if len(autoc) <= 2 {
+			autocorrPass2NEON(autoc, x, x) // one call less, a sixth of the time at n = 16
+			return
+		}
+		autocorrelateNEON(autoc, x)
 		return
 	}
-	autocorrTriangularSeed(autoc, x, maxLag, pmax)
-	count := n - pmax
-	bcast := &x[pmax]
-	for g := range groups {
-		base := g * lanes
-		window := &x[pmax-base-(lanes-1)]
-		if base+lanes-1 <= maxLag {
-			autocorrStep2NEON(&autoc[base], bcast, window, count)
-			continue
+	autocorrelateGo(autoc, x)
+}
+
+// autocorrelateNEON makes one pass over x per 14 lags, and a narrower one for the lags
+// that are left. A pass for the lags from base on is the correlation of y = x[base:]
+// with x at lags 0, 1, 2 and so on.
+func autocorrelateNEON(autoc, x []float64) {
+	for base := 0; base < len(autoc); {
+		out := autoc[base:]
+		if base >= len(x) {
+			clear(out) // empty sums
+			return
 		}
-		// Final partial group (odd lag count): run the kernel over a padded
-		// stack buffer; the pad lane accumulates a valid-but-unused lag.
-		var buf [lanes]float64
-		realLanes := maxLag + 1 - base
-		copy(buf[:realLanes], autoc[base:maxLag+1])
-		autocorrStep2NEON(&buf[0], bcast, window, count)
-		copy(autoc[base:maxLag+1], buf[:realLanes])
+		y := x[base:]
+		if len(out) <= 2 {
+			autocorrPass2NEON(out, x, y)
+			return
+		}
+		if len(out) <= 4 && len(y) >= 4 {
+			autocorrPass4NEON(out, x, y)
+			return
+		}
+		regs := autocorrRegsNEON(len(out))
+		autocorrPassNEON(out[:min(2*regs, len(out))], x, y, regs)
+		base += 2 * regs
 	}
 }
 
+// autocorrPass2NEON writes the first len(out) <= 2 lags of y against x.
+func autocorrPass2NEON(out, x, y []float64) {
+	acc := [2]float64{0, 0 + float64(y[0]*x[0])}
+	if len(y) > 1 {
+		autocorrStepNEON(&acc[0], &y[1], &x[0], len(y)-1, 1)
+	}
+	out[0] = acc[1]
+	if len(out) > 1 {
+		out[1] = acc[0]
+	}
+}
+
+// autocorrPass4NEON writes the first len(out) <= 4 lags of y against x. It needs
+// len(y) >= 4.
+func autocorrPass4NEON(out, x, y []float64) {
+	const h = 3
+	acc := autocorrHead4(x, y)
+	autocorrStepNEON(&acc[0], &y[h], &x[0], len(y)-h, 2)
+	for lag := range out {
+		out[lag] = acc[(h-lag)&h]
+	}
+}
+
+// autocorrRegsNEON returns the number of two-lane accumulators for a wide pass with this
+// many lags to go: the smallest one autocorrStepNEON has a loop for, or its largest.
+func autocorrRegsNEON(lags int) int {
+	switch {
+	case lags <= 8:
+		return 4
+	case lags <= 10:
+		return 5
+	default:
+		return autocorrMaxLagsNEON / 2
+	}
+}
+
+// autocorrPassNEON writes the first len(out) <= 2*regs lags of y against x, for regs in
+// {4, 5, 7}. The first h = 2*regs-1 samples of y have no partner in x at the higher lags,
+// so they run on a copy of x with h zeros in front: a product with a zero leaves the sum
+// at +0.0. Only an infinity or a NaN times a zero does not. Every zero product of a sample
+// also goes to lag h, so that sum is then NaN, and the Go loop computes these h samples
+// again.
+func autocorrPassNEON(out, x, y []float64, regs int) {
+	var acc [autocorrMaxLagsNEON]float64 // acc[h-lag]
+	var head [2 * (autocorrMaxLagsNEON - 1)]float64
+	h := 2*regs - 1
+	copy(head[h:2*h], x)
+	n := min(len(y), h)
+	autocorrStepNEON(&acc[0], &y[0], &head[0], n, regs)
+	if acc[0] != 0 {
+		autocorrHeadGo(acc[:h+1], x, y[:n])
+	}
+	if len(y) > h {
+		autocorrStepNEON(&acc[0], &y[h], &x[0], len(y)-h, regs)
+	}
+	for lag := range out {
+		out[lag] = acc[h-lag]
+	}
+}
+
+// autocorrStepNEON adds y[i]*win[i+j] to acc[j] for j in 0..2*regs-1 and i in 0..n-1, in
+// ascending i. It reads win[0:n+2*regs-1] and needs n >= 1 and regs in {1, 2, 4, 5, 7}.
+//
 //go:noescape
-func autocorrStep2NEON(acc, broadcast, window *float64, count int)
+func autocorrStepNEON(acc, y, win *float64, n, regs int)
 
 func convolveValid64(dst, signal, kernel []float64) {
 	// Convolution as sliding dot products

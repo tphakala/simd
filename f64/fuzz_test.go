@@ -555,6 +555,18 @@ func FuzzF64VecMat(f *testing.F) {
 	})
 }
 
+// FuzzF64Autocorrelate checks every path of Autocorrelate against the scalar oracle bit
+// for bit (any NaN equals any NaN). The first byte picks maxLag, the rest is x as raw bits.
+func FuzzF64Autocorrelate(f *testing.F) {
+	addByteLenSeeds(f)
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) < 9 {
+			return
+		}
+		checkAutocorrelate(t, f64sBits(raw[1:]), int(raw[0])%40)
+	})
+}
+
 // FuzzF64QuantizePow34Bands drives every kernel and the public API with
 // arbitrary parameters, band splits (including zero and odd widths) and scales
 // (negative, NaN, Inf) and compares them with the literal formula.

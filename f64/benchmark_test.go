@@ -583,31 +583,25 @@ func BenchmarkDotProductBatch(b *testing.B) {
 }
 
 func BenchmarkAutocorrelate(b *testing.B) {
-	// FLAC LPC analysis: a windowed block (typically 4096 samples) correlated
-	// at lags 0..maxOrder. maxLag 8 mirrors libFLAC -l 8 (compression level 5);
-	// 32 is the subset maximum.
-	blockSizes := []int{4096}
-	maxLags := []int{8, 12, 32}
-
-	for _, n := range blockSizes {
+	for _, n := range []int{16, 64, 4096} {
 		x := make([]float64, n)
 		for i := range x {
 			x[i] = (float64((int64(i)*2654435761)%65536) - 32768) * 0.7
 		}
-		for _, maxLag := range maxLags {
+		for _, maxLag := range []int{1, 3, 6, 8, 12, 32} {
 			autoc := make([]float64, maxLag+1)
 			name := fmt.Sprintf("n%d_lag%d", n, maxLag)
-			b.Run(fmt.Sprintf("SIMD_%s", name), func(b *testing.B) {
-				for i := 0; i < b.N; i++ {
+			b.Run("SIMD_"+name, func(b *testing.B) {
+				b.SetBytes(int64(n * 8))
+				for b.Loop() {
 					Autocorrelate(autoc, x, maxLag)
 				}
-				b.SetBytes(int64(n * 8))
 			})
-			b.Run(fmt.Sprintf("Go_%s", name), func(b *testing.B) {
-				for i := 0; i < b.N; i++ {
-					autocorrelateGo(autoc, x, maxLag)
-				}
+			b.Run("Go_"+name, func(b *testing.B) {
 				b.SetBytes(int64(n * 8))
+				for b.Loop() {
+					autocorrelateGo(autoc, x)
+				}
 			})
 		}
 	}

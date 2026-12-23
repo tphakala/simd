@@ -1445,37 +1445,64 @@ dot4_avx_done:
     VZEROUPPER
     RET
 
-// func autocorrStep4AVX(acc, broadcast, window *float64, count int)
-// Steady-region accumulation for four autocorrelation lags at once. Y0 holds
-// the four seeded accumulators (lanes = lags base..base+3). Each iteration
-// broadcasts x[i], loads the four ascending window samples, reverses them with
-// VPERMPD so lane j carries x[i-(base+j)], multiplies, and adds. Separate
-// VMULPD + VADDPD (no FMA) keep each lane's sum bit-identical to the scalar
-// reference. broadcast and window advance one float64 (8 bytes) per iteration.
+// func autocorrStep4AVX(acc, y, win *float64, n int)
+// acc[j] += y[i]*win[i+j] for j in 0..3, i ascending from 0 to n-1, n >= 1. The four
+// sums are the lanes of Y0. Separate VMULPD and VADDPD, never a VFMADD: the product
+// rounds before the add, as in autocorrelateGo. The memory-source broadcast is AVX1.
 TEXT ·autocorrStep4AVX(SB), NOSPLIT, $0-32
-    MOVQ acc+0(FP), DX
-    MOVQ broadcast+8(FP), SI
-    MOVQ window+16(FP), DI
-    MOVQ count+24(FP), CX
+    MOVQ acc+0(FP), DI
+    MOVQ y+8(FP), SI
+    MOVQ win+16(FP), DX
+    MOVQ n+24(FP), CX
+    VMOVUPD 0(DI), Y0
+    LEAQ (SI)(CX*8), SI        // index from the ends, CX counts up to zero
+    LEAQ (DX)(CX*8), DX
+    NEGQ CX
 
-    VMOVUPD (DX), Y0           // Y0 = seeded accumulators (lags base..base+3)
-    TESTQ CX, CX
-    JZ    autocorr4_done
+autocorrStep4AVX_loop:
+    VBROADCASTSD (SI)(CX*8), Y8
+    VMULPD 0(DX)(CX*8), Y8, Y9
+    VADDPD Y9, Y0, Y0
+    INCQ CX
+    JNZ  autocorrStep4AVX_loop
 
-autocorr4_loop:
-    VBROADCASTSD (SI), Y1      // Y1 = x[i] in all four lanes
-    VMOVUPD (DI), Y2           // Y2 = [x[i-base-3], x[i-base-2], x[i-base-1], x[i-base]]
-    VPERMPD $0x1B, Y2, Y2      // reverse -> [x[i-base], x[i-base-1], x[i-base-2], x[i-base-3]]
-    VMULPD Y1, Y2, Y2          // Y2 = x[i] * window         (separate multiply)
-    VADDPD Y2, Y0, Y0          // Y0 += Y2                   (separate add, no FMA)
-    ADDQ $8, SI
-    ADDQ $8, DI
-    DECQ CX
-    JNZ  autocorr4_loop
+    VMOVUPD Y0, 0(DI)
+    VZEROUPPER
+    RET
 
-    VMOVUPD Y0, (DX)           // store the four lag accumulators back
+// func autocorrStep16AVX(acc, y, win *float64, n int)
+// autocorrStep4AVX for j in 0..15, with the sums in Y0..Y3. Four independent chains of
+// additions overlap, so this loop costs far less than four 4-lane ones.
+TEXT ·autocorrStep16AVX(SB), NOSPLIT, $0-32
+    MOVQ acc+0(FP), DI
+    MOVQ y+8(FP), SI
+    MOVQ win+16(FP), DX
+    MOVQ n+24(FP), CX
+    VMOVUPD 0(DI), Y0
+    VMOVUPD 32(DI), Y1
+    VMOVUPD 64(DI), Y2
+    VMOVUPD 96(DI), Y3
+    LEAQ (SI)(CX*8), SI        // index from the ends, CX counts up to zero
+    LEAQ (DX)(CX*8), DX
+    NEGQ CX
 
-autocorr4_done:
+autocorrStep16AVX_loop:
+    VBROADCASTSD (SI)(CX*8), Y8
+    VMULPD 0(DX)(CX*8), Y8, Y9
+    VADDPD Y9, Y0, Y0
+    VMULPD 32(DX)(CX*8), Y8, Y10
+    VADDPD Y10, Y1, Y1
+    VMULPD 64(DX)(CX*8), Y8, Y11
+    VADDPD Y11, Y2, Y2
+    VMULPD 96(DX)(CX*8), Y8, Y12
+    VADDPD Y12, Y3, Y3
+    INCQ CX
+    JNZ  autocorrStep16AVX_loop
+
+    VMOVUPD Y0, 0(DI)
+    VMOVUPD Y1, 32(DI)
+    VMOVUPD Y2, 64(DI)
+    VMOVUPD Y3, 96(DI)
     VZEROUPPER
     RET
 

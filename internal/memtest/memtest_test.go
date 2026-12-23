@@ -33,6 +33,23 @@ func TestBeforeGuard_FaultsRightPastTheEnd(t *testing.T) {
 	}
 }
 
+// TestAfterGuard_FaultsRightBeforeTheStart is the same check for the page in front.
+func TestAfterGuard_FaultsRightBeforeTheStart(t *testing.T) {
+	perPage := os.Getpagesize() / 4
+	for _, n := range []int{0, 1, perPage, perPage + 1} {
+		s := AfterGuard[int32](t, n)
+		if len(s) != n {
+			t.Fatalf("AfterGuard(%d) has %d elements", n, len(s))
+		}
+		for i := range s {
+			s[i]++
+		}
+		if !faults((*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(s)), -1))) {
+			t.Errorf("reading the byte before %d elements did not fault", n)
+		}
+	}
+}
+
 // TestOffset checks the address and that the last element is still inside the allocation.
 func TestOffset(t *testing.T) {
 	for _, n := range []int{1, 2, 3} {

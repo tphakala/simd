@@ -229,7 +229,7 @@ NEON and pure Go, NaN bit patterns aside), while the f64 `ButterflyComplex` and
 |                 | `ConvolveValidMaxAbsMulti(sig, ks)` | Multi-kernel abs-max peak (true-peak) | 8x / 4x / 2x                |
 |                 | `ConvolveDecimate(dst,sig,k,f,p)`   | Strided FIR downsample (decimate) | 8x / 4x / 2x                    |
 |                 | `AccumulateAdd(dst, src, off)`      | Overlap-add: dst[off:] += src | 8x / 4x / 2x                        |
-|                 | `Autocorrelate(autoc, x, maxLag)`   | LPC autocorrelation Σ x[i]·x[i-lag] (bit-exact) | 4x (AVX2) / 2x (NEON)     |
+|                 | `Autocorrelate(autoc, x, maxLag)`   | LPC autocorrelation Σ x[i]·x[i-lag] (unfused, bit-exact) | 4x (AVX) / 2x (NEON) |
 | **Complex/FFT** | `ButterflyComplex(uRe,uIm,lRe,lIm,twRe,twIm)` | FFT butterfly with twiddle multiply | 4x (AVX+FMA) / 2x (NEON)   |
 |                 | `ButterflyComplexStage(re,im,span,twRe,twIm)` | One whole radix-2 DIT stage (any span, bit-exact) | 4x (AVX) / 2x (SSE2) / 2x (NEON)   |
 |                 | `ButterflyComplexStage4(re,im,span,tw1..tw3)` | One whole radix-4 DIT stage (two radix-2 stages in one pass) | 4x (AVX+FMA) / 2x (NEON)   |
@@ -251,11 +251,13 @@ Short, ragged, or sub-SIMD-width rows fall back to the per-row dot product, with
 identical results.
 
 `Autocorrelate` computes the LPC autocorrelation `autoc[lag] = Σ x[i]·x[i-lag]`
-used by FLAC-style encoders. It vectorizes across lags (one accumulator lane per
-lag, never fusing the multiply-add), so each lag's sum keeps the exact left-to-right
-order of the scalar loop and every build emits byte-identical results to the pure-Go
-reference. The AVX2 path accumulates four lags per YMM, NEON two lags per V register;
-non-AVX2/NEON CPUs and short blocks use the scalar reference.
+used by FLAC-style encoders. It vectorizes across lags, one accumulator lane per lag,
+and one pass over `x` advances up to 16 lags with AVX and 14 with NEON. Each sum keeps
+the left-to-right order of the scalar loop and the multiply and add are never fused, so
+the results are the same on every path and every architecture, NaN bit patterns aside.
+Up to v1.20.0 arm64 fused them, as did the pure-Go loop on other architectures where the
+compiler fuses, so results from there differ in the last bits. Short blocks and CPUs
+without AVX or NEON use the pure-Go reference.
 
 `VecMat` multiplies a row vector by a strided row-major matrix,
 `dst[c] = Σ x[r]·m[r*stride+c]`. Store the matrix so each output is a column: one
@@ -1102,17 +1104,17 @@ detection, and normalization headroom on its own.
 
 #### Autocorrelate (lag-vectorized LPC autocorrelation, f64)
 
-`Autocorrelate` is the LPC autocorrelation step in a FLAC-style encoder, the
-largest remaining single-core hotspot there. Vectorizing across lags keeps the
-result byte-identical to the scalar reference while still beating it. Block size
-4096, allocation-free, speedup over the pure-Go fallback (AVX2 on x86-64, NEON on
-a Raspberry Pi 5):
+`Autocorrelate` is the LPC autocorrelation step in a FLAC-style encoder. Vectorizing
+across lags keeps the result byte-identical to the scalar loop while beating it. Block
+size 4096, allocation-free, speedup over the pure-Go reference (AVX on an i5-7260U, NEON
+on a Raspberry Pi 5):
 
-| Config (n=4096)       | amd64 (AVX2) | arm64 (NEON) |
+| Config (n=4096)       | amd64 (AVX)  | arm64 (NEON) |
 | --------------------- | ------------ | ------------ |
-| maxLag 8              | **3.0x**     | **2.4x**     |
-| maxLag 12             | **3.2x**     | **2.5x**     |
-| maxLag 32             | **3.4x**     | **2.6x**     |
+| maxLag 6              | **6.8x**     | **3.2x**     |
+| maxLag 8              | **8.7x**     | **3.6x**     |
+| maxLag 12             | **12.6x**    | **3.7x**     |
+| maxLag 32             | **10.8x**    | **3.6x**     |
 
 #### Performance Summary
 
@@ -1275,7 +1277,7 @@ guard names AVX2. Both packages gate `Sigmoid`, `Tanh`, `Exp`, `Log`, `Pow`,
 `InterleaveN` and `DeinterleaveN` on it; `f32` adds `MinIdxOfSumRows` and `MinIdxOfSumRowsAdd` (unit
 slides), `Int16ToFloat32Scale`, `Float32ToInt16Scale` and `Float32ToUint8Bucket`
 (its kernel is named `...AVX2`) and `ExpE1` (its kernel is named `...AVX2` and also needs FMA), and `f64` adds
-`Autocorrelate`, `RealFFTUnpack` and `RealFFTPower`. `cpu.Info()` cannot show this: it collapses
+`RealFFTUnpack` and `RealFFTPower`. `cpu.Info()` cannot show this: it collapses
 AVX2 into `AMD64 AVX+FMA`, so an AVX+FMA host without AVX2 (AMD Piledriver and
 Steamroller) reports the same string while taking the Go path for those
 operations. `f32.BiquadCascade` is the exception: its 8-section kernel (named
