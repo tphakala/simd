@@ -385,11 +385,11 @@ func sumSqLenSeeds(f *testing.F) {
 	}
 }
 
-// FuzzSumSqShiftedQ31 differentially fuzzes the dispatched SumSqShiftedQ31 against
-// the pure-Go reference and the arbitrary-precision oracle over arbitrary int32
-// samples and a shift masked into [0,31], so tail handling and every wrap are
-// explored past the hand-picked seeds.
-func FuzzSumSqShiftedQ31(f *testing.F) {
+// FuzzShiftedSums differentially fuzzes the dispatched SumSqShiftedQ31 against the
+// pure-Go reference and the arbitrary-precision oracle, and SumAbsShifted against its
+// oracle, over arbitrary int32 samples and a shift masked into [0,31], so tail handling
+// and every wrap are explored past the hand-picked seeds.
+func FuzzShiftedSums(f *testing.F) {
 	sumSqLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte, shift uint8) {
 		s := int(shift & 31)
@@ -400,6 +400,9 @@ func FuzzSumSqShiftedQ31(f *testing.F) {
 		}
 		if want := sumSqShiftedQ31Oracle(a, s); got != want {
 			t.Fatalf("SumSqShiftedQ31 = %d, want %d (oracle, len=%d, shift=%d)", got, want, len(a), s)
+		}
+		if got, want := SumAbsShifted(a, s), sumAbsShiftedOracle(a, s); got != want {
+			t.Fatalf("SumAbsShifted = %d, want %d (oracle, len=%d, shift=%d)", got, want, len(a), s)
 		}
 	})
 }

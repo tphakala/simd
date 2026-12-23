@@ -22,8 +22,8 @@ package i32
 // addition is associative and commutative modulo 2^32, so every SIMD lane
 // grouping and horizontal reduction order yields the same bits as the sequential
 // loop, including on inputs engineered to overflow; that reproducibility is the
-// contract that lets the kernels vectorize. Every result is bit-identical across
-// the AVX2, NEON and pure-Go backends (there is no relaxed tier).
+// contract that lets the kernels vectorize. Every result is bit-identical on every
+// target (there is no relaxed tier).
 //
 // shift must be in [0, 31]; SumSqShiftedQ31 panics otherwise, since an
 // out-of-range count would diverge across backends (the NEON SSHL reads it as a

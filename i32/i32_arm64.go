@@ -267,7 +267,8 @@ func firValidQ15NEON(dst, x []int32, taps []int16)
 // kernel: it takes 8 outputs per pass, then 4, with a scalar-output tail. Shorter
 // outputs use the pure-Go reference. The kernel is correct at any output length via
 // that tail, so this is a performance cut only, never a safety requirement. len(dst)
-// here is already the clamped output count n from the public FIRSymValidQ15.
+// here is the number of valid outputs, or of one part of them in a long call: the
+// public FIRSymValidQ15 sees to that.
 const minNEONSymFIR = 4
 
 func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {
@@ -314,6 +315,20 @@ func dotNEON(a, b []int32) int64
 
 //go:noescape
 func shiftRightNEON(dst, a []int32, bias int32, shift int)
+
+// minNEONSumAbsShifted is one 4-wide (.4S) block. The kernel is correct at any length, so this
+// is a performance cut only.
+const minNEONSumAbsShifted = 4
+
+func sumAbsShiftedI32(a []int32, shift int) int32 {
+	if hasNEON && len(a) >= minNEONSumAbsShifted {
+		return sumAbsShiftedNEON(a, shift)
+	}
+	return sumAbsShiftedGo(a, shift)
+}
+
+//go:noescape
+func sumAbsShiftedNEON(a []int32, shift int) int32
 
 // minNEONPCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
 // frames, so it cannot go below 8. They take 8.8 to 13.4 ns for 8 frames on a Cortex-A76, against

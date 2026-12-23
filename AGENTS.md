@@ -131,6 +131,8 @@ checks these rules:
 - After the gate a kernel does not jump to its reference, nor to a Go function that ends up in
   the same loop. That would hide that the kernel never runs: the results are bit-identical.
   Input that is left over goes to a Go function for that part, and `armJumps` lists the jump.
+  Input that the fast loop cannot take goes to a slower loop of the same kernel, as in
+  `dotShiftedI16`.
 - The test knows these ways to use the arguments, the frame, a variable and the program
   counter, and reports any other: a `MOV` between a register and `arg+0(FP)` or `local-4(SP)`,
   a `MOV` from a variable to a register, a branch to a label, `RET ·f(SB)` and the two returns.

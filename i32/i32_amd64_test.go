@@ -221,12 +221,8 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 // parity test in this package. Below AVX2 the Go reference is the intended path.
 // It must not call t.Parallel(): it reads package-level dispatch state.
 //
-// Scope, so the next reader does not over-trust it: this pins the INPUTS the
-// dispatcher reads (the feature flag, and thresholds low enough to vectorize),
-// not that the dispatcher consults them. It kills a mis-wired flag and an
-// out-of-range threshold; it does not kill a dispatch branch deleted outright,
-// which leaves the kernel dead while every test here still passes. Closing
-// that needs the call to be observable, e.g. a counter behind a build tag.
+// It does not see a dispatch branch that is deleted outright. TestAmd64KernelIsDispatched in
+// the root package does.
 func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 	if hasAVX2 != cpu.X86.AVX2 {
 		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
@@ -235,9 +231,9 @@ func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 		t.Fatalf("tier-3 AVX2 thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
 			minAVX2Sum, minAVX2Abs)
 	}
-	if minAVX2Dot > 16 || minAVX2ShiftRight > 16 || minAVX2ShiftLeft > 16 {
-		t.Fatalf("AVX2 thresholds exceed two vector blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d)",
-			minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft)
+	if minAVX2Dot > 16 || minAVX2ShiftRight > 16 || minAVX2ShiftLeft > 16 || minAVX2SumAbsShifted > 16 {
+		t.Fatalf("AVX2 thresholds exceed two vector blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d, SumAbsShifted %d)",
+			minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft, minAVX2SumAbsShifted)
 	}
 	if minAVX2PCM > 8 {
 		t.Fatalf("the AVX2 threshold of the PCM byte functions is %d, above one 8-frame block", minAVX2PCM)
@@ -304,4 +300,11 @@ func TestShiftLeftAVX2_ParityWithGo(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	checkShiftKernel(t, shiftLeftAVX2, shiftLeftGo)
+}
+
+func TestSumAbsShiftedAVX2_ParityWithOracle(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	checkSumAbsShifted(t, sumAbsShiftedAVX2)
 }

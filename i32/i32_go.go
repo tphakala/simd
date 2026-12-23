@@ -253,11 +253,10 @@ func scaleQ15Go(dst, a []int32, k int16) {
 	}
 }
 
-// gainShiftMax is the largest shift count the functions of this package take: a 32-bit
-// lane admits shift counts 0..31. They reject anything outside [0, gainShiftMax]; their Go
-// references reuse it as the low-5-bit mask (31 == 2^5-1) so the compiler can prove the
-// per-element variable shifts take a count in [0,31] and drop the runtime.panicshift and
-// range-clamp guards from the hot loop.
+// gainShiftMax is the largest shift count of a 32-bit lane. The exported operations reject any
+// count outside [0, gainShiftMax]; their Go references reuse it as the low-5-bit mask
+// (31 == 2^5-1) so the compiler can prove the per-element variable shifts take a count
+// in [0,31] and drop the runtime.panicshift and range-clamp guards from the hot loop.
 const gainShiftMax = 31
 
 // gainQ31Go writes the fused Q31 gain that is GainQ31's source of truth:
@@ -343,6 +342,20 @@ func sumSqShiftedQ31Go(a []int32, shift int) int32 {
 	for _, v := range a {
 		x := int32(uint32(v) << s)
 		sum += int32(int64(x) * int64(x) >> scaleQ31Shift)
+	}
+	return sum
+}
+
+// sumAbsShiftedGo is SumAbsShifted's source of truth. The absolute value takes no branch: the
+// signs of a signal are hard to predict, and for a conditional negate the compiler emits one on
+// 32-bit ARM.
+func sumAbsShiftedGo(a []int32, shift int) int32 {
+	s := uint(shift) & gainShiftMax
+	var sum int32
+	for _, v := range a {
+		v >>= s
+		sign := v >> gainShiftMax // all ones for a negative v
+		sum += (v ^ sign) - sign
 	}
 	return sum
 }

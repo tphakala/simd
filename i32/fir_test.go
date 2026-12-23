@@ -246,20 +246,12 @@ func TestFIRValidQ15_Guards(t *testing.T) {
 // written and they match the oracle over the same inputs; nothing past len(dst)
 // is computed. The clamp length forces both the vector body and a scalar tail.
 func TestFIRValidQ15_Clamp(t *testing.T) {
-	x := genI32(40, 51)
-	taps := genI16(5, 52)
-	const shortN = 20 // fewer than the 36 available outputs
-	short := make([]int32, shortN)
-	FIRValidQ15(short, x, taps)
-
-	fullOut := len(x) - len(taps) + 1
-	ref := make([]int32, fullOut)
-	firValidQ15Oracle(ref, x, taps)
-	for i := range short {
-		if short[i] != ref[i] {
-			t.Fatalf("FIRValidQ15 clamp: dst[%d] = %d, want %d", i, short[i], ref[i])
-		}
-	}
+	const n = 20 // fewer than the 36 available outputs
+	x, taps := genI32(40, 51), genI16(5, 52)
+	got, want := make([]int32, 36), make([]int32, 36)
+	FIRValidQ15(got[:n], x, taps)
+	firValidQ15Oracle(want[:n], x, taps)
+	equalI32(t, "FIRValidQ15 with a short dst", got, want)
 }
 
 // TestFIRValidQ15_TailUntouched plants sentinels past the output count and
@@ -490,6 +482,58 @@ func TestFIRSymValidQ15(t *testing.T) {
 	}
 }
 
+// A window for the fast loop on 32-bit ARM, which takes two pairs in [-2^14, 2^14).
+const twoPairsCenter = 19656
+
+var twoPairs = []int16{2460, -398}
+
+// TestFIRSymValidQ15_TwoPairs covers windows of two pairs, which have their own loop on
+// 32-bit ARM. A coefficient is doubled there, and the values around +-2^14 are the ones whose
+// double just fits an int16 or just does not. TestFIRSymValidQ15 never reaches that loop,
+// because one of its pairs is always MaxInt16.
+func TestFIRSymValidQ15_TwoPairs(t *testing.T) {
+	edges := []int16{math.MinInt16, -16385, -16384, -5000, -1, 0, 1, 5000, 16383, 16384, math.MaxInt16}
+	for _, n := range []int{1, 2, 3, 7, 40} {
+		x := genI32(n+4, 161)
+		x[0], x[n/2+2], x[n+3] = math.MinInt32, math.MaxInt32, math.MinInt32
+		got, want := make([]int32, n), make([]int32, n)
+		for _, center := range edges {
+			for _, inner := range edges {
+				for _, outer := range edges {
+					pairs := []int16{inner, outer}
+					FIRSymValidQ15(got, x, center, pairs)
+					firSymValidQ15Oracle(want, x, center, pairs)
+					if !slices.Equal(got, want) {
+						t.Fatalf("n=%d center=%d pairs=%d: got %v, want %v", n, center, pairs, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestFIRSymValidQ15_OutputsAroundParts covers output counts around one and two parts of
+// firSymValidQ15Long. With two pairs a call is split a little after one part, with three pairs right
+// after it. The third filter is so long that a part has firMinPart outputs. dst or x has room for
+// more outputs, and the other one sets the limit. The rest of dst has to stay as it was.
+func TestFIRSymValidQ15_OutputsAroundParts(t *testing.T) {
+	for _, c := range []struct{ pairs, part int }{{2, 21840}, {3, 1 << 14}, {1 << 13, 128}} {
+		x, pairs := genI32(3*c.part+2*c.pairs, 163), genI16(c.pairs, 164)
+		all := make([]int32, 2*c.part+7)
+		firSymValidQ15Oracle(all, x, twoPairsCenter, pairs)
+		for _, n := range []int{c.part - 1, c.part, c.part + 1, 2 * c.part, 2*c.part + 7} {
+			for _, more := range []struct{ dst, x int }{{0, 0}, {3, 0}, {c.part, 0}, {0, c.part - 7}} {
+				dst := slices.Repeat([]int32{-31337}, n+more.dst)
+				want := slices.Concat(all[:n], dst[n:])
+				FIRSymValidQ15(dst, x[:n+2*c.pairs+more.x], twoPairsCenter, pairs)
+				if !slices.Equal(dst, want) {
+					t.Fatalf("%d pairs, %d outputs, room for more %+v: wrong output", c.pairs, n, more)
+				}
+			}
+		}
+	}
+}
+
 // TestFIRSymValidQ15_SingleTruncationPerPair pins the codec fold semantics: each
 // mirror pair is summed and truncated ONCE, not truncated per mirror sample. With
 // center 0 and one pair of 1 over mirror samples of 0x4000, the fold is 0x8000,
@@ -629,20 +673,13 @@ func TestFIRSymValidQ15_K0(t *testing.T) {
 // written and they match the oracle over the same inputs. The clamp length forces
 // both the vector body and a scalar tail.
 func TestFIRSymValidQ15_Clamp(t *testing.T) {
+	const n = 20 // fewer than the 36 available outputs
 	x := genI32(40, 51)
-	center := int16(0x1234)
-	pairs := genI16(2, 52)
-	const shortN = 20 // fewer than the 36 available outputs
-	short := make([]int32, shortN)
-	FIRSymValidQ15(short, x, center, pairs)
-
-	fullOut := len(x) - 2*len(pairs)
-	ref := make([]int32, fullOut)
-	firSymValidQ15Oracle(ref, x, center, pairs)
-	for i := range short {
-		if short[i] != ref[i] {
-			t.Fatalf("FIRSymValidQ15 clamp: dst[%d] = %d, want %d", i, short[i], ref[i])
-		}
+	for _, pairs := range [][]int16{genI16(2, 52), twoPairs} { // the general and the fast loop on ARM
+		got, want := make([]int32, 36), make([]int32, 36)
+		FIRSymValidQ15(got[:n], x, 0x1234, pairs)
+		firSymValidQ15Oracle(want[:n], x, 0x1234, pairs)
+		equalI32(t, "FIRSymValidQ15 with a short dst", got, want)
 	}
 }
 

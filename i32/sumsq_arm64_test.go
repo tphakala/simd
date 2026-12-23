@@ -131,7 +131,7 @@ func BenchmarkSumSqShiftedQ31CrossoverNEON(b *testing.B) {
 		b.Skip("NEON not available")
 	}
 	for _, n := range []int{4, 8, 16, 32, 64, 128, 256} {
-		b.Run(fmt.Sprintf("NEON_n%d", n), func(b *testing.B) { benchmarkSumSqShiftedQ31(b, n, sumSqShiftedQ31NEON) })
-		b.Run(fmt.Sprintf("Go_n%d", n), func(b *testing.B) { benchmarkSumSqShiftedQ31(b, n, sumSqShiftedQ31Go) })
+		b.Run(fmt.Sprintf("NEON_n%d", n), func(b *testing.B) { benchmarkShiftedSum(b, n, sumSqShiftedQ31NEON) })
+		b.Run(fmt.Sprintf("Go_n%d", n), func(b *testing.B) { benchmarkShiftedSum(b, n, sumSqShiftedQ31Go) })
 	}
 }

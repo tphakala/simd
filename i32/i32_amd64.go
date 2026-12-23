@@ -277,8 +277,8 @@ func firValidQ15AVX2(dst, x []int32, taps []int16)
 // pure-Go reference. The kernel is correct at any output length via the
 // scalar-output tail, so this is a performance cut only, never a safety
 // requirement. It gates on AVX2 because VPMULDQ/VPSRLQ/VPSLLQ/VPBLENDD/VPADDD are
-// 256-bit integer ops. len(dst) here is already the clamped output count n from
-// the public FIRSymValidQ15.
+// 256-bit integer ops. len(dst) here is the number of valid outputs, or of one part
+// of them in a long call: the public FIRSymValidQ15 sees to that.
 const minAVX2SymFIR = 8
 
 func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {
@@ -322,6 +322,20 @@ func dotAVX2(a, b []int32) int64
 
 //go:noescape
 func shiftRightAVX2(dst, a []int32, bias int32, shift int)
+
+// minAVX2SumAbsShifted is the 4-wide block of the tail. The kernel is correct at any length, so
+// this is a performance cut only.
+const minAVX2SumAbsShifted = 4
+
+func sumAbsShiftedI32(a []int32, shift int) int32 {
+	if hasAVX2 && len(a) >= minAVX2SumAbsShifted {
+		return sumAbsShiftedAVX2(a, shift)
+	}
+	return sumAbsShiftedGo(a, shift)
+}
+
+//go:noescape
+func sumAbsShiftedAVX2(a []int32, shift int) int32
 
 // minAVX2PCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
 // frames, so it cannot go below 8. They take 7.2 to 9.6 ns for 8 frames on an i5-7260U, against
