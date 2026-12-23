@@ -418,7 +418,7 @@ streaming DSP. These are f32-specific and have no f64 equivalent by design.
 
 | Function | Description | SIMD Width |
 | --- | --- | --- |
-| `Int32ToFloat32Scale(dst, src, s)` | PCM int32 to normalized float | 8x (AVX2) / 4x (NEON) |
+| `Int32ToFloat32Scale(dst, src, s)` | PCM int32 to normalized float | 8x (AVX) / 4x (NEON) |
 | `Int32ToFloat32ScaleAdd(dst, a, src, s)` | Fused dequantize-accumulate `a[i] + float32(src[i])*s`, two roundings, never an FMA | 8x (AVX) / 4x (NEON) |
 | `Int16ToFloat32Scale(dst, src, s)` | PCM int16 to normalized float | 8x (AVX2) / 4x (NEON) |
 | `Float32ToInt16Scale(dst, src, s)` | Normalized float to PCM int16 | 8x (AVX2) / 4x (NEON) |
@@ -1122,10 +1122,10 @@ on a Raspberry Pi 5):
 
 | Package  | Average Speedup | Best         | Operations   |
 | -------- | --------------- | ------------ | ------------ |
-| **f32**  | **6.6x**        | 22.6x (Sum)        | 77 functions |
+| **f32**  | **6.6x**        | 22.6x (Sum)        | 97 functions |
 | **f64**  | **4.1x**        | 16.5x (DotProduct) | 72 functions |
-| **c128** | **2.8x**        | 3.4x (Abs)         | 11 functions |
-| **c64**  | **6.0x**        | 22.0x (Scale)      | 11 functions |
+| **c128** | **2.8x**        | 3.4x (Abs)         | 12 functions |
+| **c64**  | **6.0x**        | 22.0x (Scale)      | 12 functions |
 
 ### ARM64 (Raspberry Pi 5, NEON)
 

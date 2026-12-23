@@ -41,7 +41,7 @@ golangci-lint run
 # (fuzz_test.go in f32, f64, i32, crc, c64, c128, i16, f16). The seed corpus runs
 # as part of `go test ./...`; to actively fuzz a single target, run for example:
 go test ./f32 -run '^$' -fuzz '^FuzzF32Reductions$' -fuzztime=30s
-go test ./i32 -run '^$' -fuzz '^FuzzI32LPC$' -fuzztime=30s
+go test ./i32 -run '^$' -fuzz '^FuzzI32Interleave$' -fuzztime=30s
 go test ./c64 -run '^$' -fuzz '^FuzzC64DotProduct$' -fuzztime=30s
 go test ./f16 -run '^$' -fuzz '^FuzzF16RoundTrip$' -fuzztime=30s
 
