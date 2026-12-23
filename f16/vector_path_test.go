@@ -105,16 +105,16 @@ func TestVarianceStdDevVectorPath(t *testing.T) {
 
 func TestInterleave2VectorPath(t *testing.T) {
 	for _, n := range []int{8, 11, 16, 19, 24} {
-		a := make([]Float16, n)
-		b := make([]Float16, n)
+		a := make([]Float16, n+1)
+		b := make([]Float16, n+1)
 		for i := range a {
 			a[i] = FromFloat32(float32(i + 1))
 			b[i] = FromFloat32(float32(100 + i))
 		}
-		got := make([]Float16, 2*n)
-		want := make([]Float16, 2*n)
+		got := make([]Float16, 2*n+1) // the last element has no room for a pair
+		want := make([]Float16, 2*n+1)
 		Interleave2(got, a, b)
-		interleave2Go(want, a, b)
+		interleave2Go(want, a[:n], b[:n])
 		for i := range got {
 			if got[i] != want[i] {
 				t.Errorf("n=%d Interleave2[%d] = 0x%04X, want 0x%04X", n, i, got[i], want[i])
@@ -125,16 +125,16 @@ func TestInterleave2VectorPath(t *testing.T) {
 
 func TestDeinterleave2VectorPath(t *testing.T) {
 	for _, n := range []int{8, 11, 16, 19, 24} {
-		src := make([]Float16, 2*n)
+		src := make([]Float16, 2*n+1) // the last element is half a pair
 		for i := range src {
 			src[i] = FromFloat32(float32(i + 1))
 		}
-		gotA := make([]Float16, n)
-		gotB := make([]Float16, n)
-		wantA := make([]Float16, n)
-		wantB := make([]Float16, n)
+		gotA := make([]Float16, n+1)
+		gotB := make([]Float16, n+1)
+		wantA := make([]Float16, n+1)
+		wantB := make([]Float16, n+1)
 		Deinterleave2(gotA, gotB, src)
-		deinterleave2Go(wantA, wantB, src)
+		deinterleave2Go(wantA[:n], wantB[:n], src)
 		for i := range gotA {
 			if gotA[i] != wantA[i] || gotB[i] != wantB[i] {
 				t.Errorf("n=%d Deinterleave2[%d] = (0x%04X,0x%04X), want (0x%04X,0x%04X)",

@@ -26,6 +26,35 @@ func AfterGuard[T any](tb testing.TB, n int) []T {
 	return unsafe.Slice((*T)(unsafe.Pointer(&mem[page])), n)
 }
 
+// Side is the place of a slice next to a guard page.
+type Side string
+
+// The two places, as from [BeforeGuard] and from [AfterGuard].
+const (
+	Before Side = "before"
+	After  Side = "after"
+)
+
+// Sides is for a test that puts its slices on one side of a guard page and then on the other.
+var Sides = []Side{Before, After}
+
+// Guarded returns n zeroed elements on the given side of a guard page.
+func Guarded[T any](tb testing.TB, side Side, n int) []T {
+	tb.Helper()
+	if side == Before {
+		return BeforeGuard[T](tb, n)
+	}
+	return AfterGuard[T](tb, n)
+}
+
+// Touching returns the n elements of s, a slice from [Guarded], that are next to the page.
+func Touching[T any](s []T, side Side, n int) []T {
+	if side == Before {
+		return s[len(s)-n:]
+	}
+	return s[:n]
+}
+
 // guarded maps enough pages for n elements between two guard pages. It returns the whole
 // mapping, the size of the elements and the size of a page.
 func guarded[T any](tb testing.TB, n int) (mem []byte, size, page int) {

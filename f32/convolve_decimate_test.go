@@ -249,6 +249,15 @@ func checkConvolveDecimateExact(t *testing.T) {
 								kLen, factor, phase, sigLen, i, dst[i], want[i])
 						}
 					}
+
+					// With room for one output less, the element behind dst stays as it is.
+					last := len(dst) - 1
+					dst[last] = 0
+					ConvolveDecimate(dst[:last], signal, kernel, factor, phase)
+					if dst[last] != 0 {
+						t.Fatalf("taps=%d factor=%d phase=%d sigLen=%d: wrote %v behind a dst of %d",
+							kLen, factor, phase, sigLen, dst[last], last)
+					}
 				}
 			}
 		}

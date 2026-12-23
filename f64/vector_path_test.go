@@ -334,25 +334,27 @@ func TestVectorPathVariance64(t *testing.T) {
 	}
 }
 
+// TestVectorPathInterleave2_64 passes n pairs and one element more in every slice. That element is
+// half a pair in dst and in src, so it stays out of the result.
 func TestVectorPathInterleave2_64(t *testing.T) {
 	for _, n := range vpLens {
-		a := vpSeq64(n, 20)
-		b := vpSeq64(n, 21)
-		got := make([]float64, 2*n)
-		want := make([]float64, 2*n)
+		a := vpSeq64(n+1, 20)
+		b := vpSeq64(n+1, 21)
+		got := make([]float64, 2*n+1)
+		want := make([]float64, 2*n+1)
 		Interleave2(got, a, b)
-		interleave2Go(want, a, b)
-		vpCheck64(t, "Interleave2", 2*n, got, want, vpClose64)
+		interleave2Go(want, a[:n], b[:n])
+		vpCheck64(t, "Interleave2", 2*n+1, got, want, vpClose64)
 
-		src := vpSeq64(2*n, 22)
-		gotA := make([]float64, n)
-		gotB := make([]float64, n)
-		wantA := make([]float64, n)
-		wantB := make([]float64, n)
+		src := vpSeq64(2*n+1, 22)
+		gotA := make([]float64, n+1)
+		gotB := make([]float64, n+1)
+		wantA := make([]float64, n+1)
+		wantB := make([]float64, n+1)
 		Deinterleave2(gotA, gotB, src)
-		deinterleave2Go(wantA, wantB, src)
-		vpCheck64(t, "Deinterleave2.a", n, gotA, wantA, vpClose64)
-		vpCheck64(t, "Deinterleave2.b", n, gotB, wantB, vpClose64)
+		deinterleave2Go(wantA[:n], wantB[:n], src)
+		vpCheck64(t, "Deinterleave2.a", n+1, gotA, wantA, vpClose64)
+		vpCheck64(t, "Deinterleave2.b", n+1, gotB, wantB, vpClose64)
 	}
 }
 
