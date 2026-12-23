@@ -26,8 +26,8 @@ func TestOperationIndex(t *testing.T) {
 		text, _, _ = strings.Cut(text, "\n### ")
 		return text
 	}
-	// check looks for before followed by the name in index, and for a row with a call in tables.
-	check := func(pkg, index, before, tables string) {
+	// check looks for the name after the regexp prefix in index, and for a row with a call in tables.
+	check := func(pkg, index, prefix, tables string) {
 		t.Helper()
 		found := 0
 		for name := range parseBuildPackage(t, pkg, "linux", "amd64").funcs {
@@ -35,7 +35,7 @@ func TestOperationIndex(t *testing.T) {
 				continue
 			}
 			found++
-			if !regexp.MustCompile(before + name + `\b`).MatchString(index) {
+			if !regexp.MustCompile(prefix + name + `\b`).MatchString(index) {
 				t.Errorf("the index in doc.go has no %s.%s", pkg, name)
 			}
 			if !regexp.MustCompile("(?m)^\\|.*`" + name + `\(`).MatchString(tables) {

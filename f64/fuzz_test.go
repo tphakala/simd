@@ -138,10 +138,7 @@ func FuzzF64MinMaxClamp(f *testing.F) {
 		if got, want := Max(a), maxGo(a); !eqF64(got, want) {
 			t.Fatalf("Max got %v want %v (len=%d)", got, want, len(a))
 		}
-		lo, hi := a[0], a[len(a)-1]
-		if lo > hi {
-			lo, hi = hi, lo
-		}
+		lo, hi := a[0], a[len(a)-1] // in either order: reversed bounds have a defined result too
 		got := make([]float64, len(a))
 		want := make([]float64, len(a))
 		Clamp(got, a, lo, hi)

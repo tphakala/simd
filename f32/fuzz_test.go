@@ -153,11 +153,7 @@ func FuzzF32MinMaxClamp(f *testing.F) {
 		if got, want := Max(a), maxGo(a); !eqF32(got, want) {
 			t.Fatalf("Max got %v want %v (len=%d)", got, want, len(a))
 		}
-		// Clamp to a finite range derived from the data so bounds are ordered.
-		lo, hi := a[0], a[len(a)-1]
-		if lo > hi {
-			lo, hi = hi, lo
-		}
+		lo, hi := a[0], a[len(a)-1] // in either order: reversed bounds have a defined result too
 		got := make([]float32, len(a))
 		want := make([]float32, len(a))
 		Clamp(got, a, lo, hi)
