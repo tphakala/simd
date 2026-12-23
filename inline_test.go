@@ -60,7 +60,7 @@ func TestPublicFunctionsInline(t *testing.T) {
 		"PackInt16LE", "PackInt24LE", "UnpackInt16LE", "UnpackInt24LE")
 }
 
-// checkInlines fails for every function of the package that the compiler does not inline.
+// checkInlines fails for each of funcs that the compiler does not inline.
 func checkInlines(t *testing.T, goarch, pkg string, funcs ...string) {
 	t.Helper()
 	notes := compilerNotes(t, goarch, "./"+pkg)
