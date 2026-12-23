@@ -323,13 +323,13 @@ func dotAVX2(a, b []int32) int64
 //go:noescape
 func shiftRightAVX2(dst, a []int32, bias int32, shift int)
 
-// minAVX2Interleave2LE is the 8-frame block of both kernels. They write nothing for fewer frames.
-// An i5-7260U packs 8 frames in 7.9 ns at 16 bits and 9.1 ns at 24 bits, against 12.2 and
-// 16.7 ns with the kernels turned off.
-const minAVX2Interleave2LE = 8
+// minAVX2PCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
+// frames, so it cannot go below 8. They take 7.2 to 9.6 ns for 8 frames on an i5-7260U, against
+// 10.4 to 18.6 ns with the kernels turned off.
+const minAVX2PCM = 8
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {
-	if hasAVX2 && len(a) >= minAVX2Interleave2LE {
+	if hasAVX2 && len(a) >= minAVX2PCM {
 		interleave2Int16LEAVX2(dst, a, b)
 		return
 	}
@@ -337,7 +337,7 @@ func interleave2Int16LEI32(dst []byte, a, b []int32) {
 }
 
 func interleave2Int24LEI32(dst []byte, a, b []int32) {
-	if hasAVX2 && len(a) >= minAVX2Interleave2LE {
+	if hasAVX2 && len(a) >= minAVX2PCM {
 		interleave2Int24LEAVX2(dst, a, b)
 		return
 	}
@@ -349,3 +349,85 @@ func interleave2Int16LEAVX2(dst []byte, a, b []int32)
 
 //go:noescape
 func interleave2Int24LEAVX2(dst []byte, a, b []int32)
+
+// minAVX2ShiftLeft is the 4-wide step of the kernel. The kernel is correct at any length, so
+// this is a performance cut only. An i5-7260U shifts 4 elements in 7.1 ns, 8 in 6.8 and 24 in
+// 8.0, against 7.6, 9.6 and 20.2 ns with the kernels turned off.
+const minAVX2ShiftLeft = 4
+
+func shiftLeftI32(dst, a []int32, shift int) {
+	if hasAVX2 && len(dst) >= minAVX2ShiftLeft {
+		shiftLeftAVX2(dst, a, shift)
+		return
+	}
+	shiftLeftGo(dst, a, shift)
+}
+
+//go:noescape
+func shiftLeftAVX2(dst, a []int32, shift int)
+
+func packInt16LEI32(dst []byte, a []int32) {
+	if hasAVX2 && len(a) >= minAVX2PCM {
+		packInt16LEAVX2(dst, a)
+		return
+	}
+	packInt16LEGo(dst, a)
+}
+
+func packInt24LEI32(dst []byte, a []int32) {
+	if hasAVX2 && len(a) >= minAVX2PCM {
+		packInt24LEAVX2(dst, a)
+		return
+	}
+	packInt24LEGo(dst, a)
+}
+
+func unpackInt16LEI32(dst []int32, src []byte) {
+	if hasAVX2 && len(dst) >= minAVX2PCM {
+		unpackInt16LEAVX2(dst, src)
+		return
+	}
+	unpackInt16LEGo(dst, src)
+}
+
+func unpackInt24LEI32(dst []int32, src []byte) {
+	if hasAVX2 && len(dst) >= minAVX2PCM {
+		unpackInt24LEAVX2(dst, src)
+		return
+	}
+	unpackInt24LEGo(dst, src)
+}
+
+func deinterleave2Int16LEI32(a, b []int32, src []byte) {
+	if hasAVX2 && len(a) >= minAVX2PCM {
+		deinterleave2Int16LEAVX2(a, b, src)
+		return
+	}
+	deinterleave2Int16LEGo(a, b, src)
+}
+
+func deinterleave2Int24LEI32(a, b []int32, src []byte) {
+	if hasAVX2 && len(a) >= minAVX2PCM {
+		deinterleave2Int24LEAVX2(a, b, src)
+		return
+	}
+	deinterleave2Int24LEGo(a, b, src)
+}
+
+//go:noescape
+func packInt16LEAVX2(dst []byte, a []int32)
+
+//go:noescape
+func packInt24LEAVX2(dst []byte, a []int32)
+
+//go:noescape
+func unpackInt16LEAVX2(dst []int32, src []byte)
+
+//go:noescape
+func unpackInt24LEAVX2(dst []int32, src []byte)
+
+//go:noescape
+func deinterleave2Int16LEAVX2(a, b []int32, src []byte)
+
+//go:noescape
+func deinterleave2Int24LEAVX2(a, b []int32, src []byte)

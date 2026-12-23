@@ -8,9 +8,9 @@
 // move 32-bit lanes by bit pattern, so these kernels are the int32 counterparts
 // of interleave2NEON / deinterleave2NEON in ../f32/f32_arm64.s with identical
 // vector bodies; only the scalar tails differ (integer MOVW instead of FMOVS).
-// The ZIP/UZP instructions are hand-encoded as WORD because the Go assembler
-// lacks mnemonics for them; the trailing comment is the decoded form and is
-// cross-checked by asmcheck_test.go.
+// They write ZIP and UZP as WORD, as the f32 kernels do, although the Go assembler
+// has the mnemonics; the trailing comment is the decoded form and is cross-checked
+// by asmcheck_test.go.
 
 // func interleave2NEON(dst, a, b []int32)
 // Interleaves: dst[0]=a[0], dst[1]=b[0], dst[2]=a[1], dst[3]=b[1], ...
@@ -1096,12 +1096,14 @@ shift_neon_scalar:
 shift_neon_done:
     RET
 
-// Two int32 channels to interleaved little-endian bytes (NEON).
+// int32 samples to and from little-endian PCM bytes, one channel or two (NEON). This holds for
+// all eight kernels with Int16LE or Int24LE in their name.
 //
-// Both kernels work in blocks of 8 frames, a frame being one sample of each channel. The last
-// block ends at the last frame and overlaps the one before it when the length is not a
-// multiple of 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer
-// returns without a load or a store. dst has to hold all frames and b as many elements as a.
+// They work in blocks of 8 frames, a frame being one sample of each channel. The last block
+// ends at the last frame and overlaps the one before it when the length is not a multiple of
+// 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer returns
+// without a load or a store. The first []int32 argument gives the number of frames. b has to
+// hold as many samples, and dst or src the bytes of all frames.
 
 // func interleave2Int16LENEON(dst []byte, a, b []int32)
 // Writes the low 16 bits of a[i] and of b[i] to dst[4*i:]. TRN1 on halfwords takes the even
@@ -1207,4 +1209,373 @@ int24le_neon_loop8:
     B    int24le_neon_loop8
 
 int24le_neon_done:
+    RET
+
+// func shiftLeftNEON(dst, a []int32, shift int)
+// dst[i] = a[i] << shift for len(dst) elements; a must be at least as long.
+TEXT ·shiftLeftNEON(SB), NOSPLIT, $0-56
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R2
+    MOVD a_base+24(FP), R1
+    MOVD shift+48(FP), R4
+    VDUP R4, V17.S4
+    SUBS $16, R2
+    BLT  left_neon_block8
+
+left_neon_loop16:
+    FLDPQ (R1), (F0, F1)
+    FLDPQ 32(R1), (F2, F3)
+    ADD  $64, R1
+    WORD $0x6EB14400                 // USHL V0.4S, V0.4S, V17.4S
+    WORD $0x6EB14421                 // USHL V1.4S, V1.4S, V17.4S
+    WORD $0x6EB14442                 // USHL V2.4S, V2.4S, V17.4S
+    WORD $0x6EB14463                 // USHL V3.4S, V3.4S, V17.4S
+    FSTPQ (F0, F1), (R0)
+    FSTPQ (F2, F3), 32(R0)
+    ADD  $64, R0
+    SUBS $16, R2
+    BGE  left_neon_loop16
+
+left_neon_block8:
+    TBZ  $3, R2, left_neon_block4    // R2 = n % 16 - 16: its low four bits are n % 16
+    FLDPQ.P 32(R1), (F0, F1)
+    WORD $0x6EB14400                 // USHL V0.4S, V0.4S, V17.4S
+    WORD $0x6EB14421                 // USHL V1.4S, V1.4S, V17.4S
+    FSTPQ.P (F0, F1), 32(R0)
+
+left_neon_block4:
+    TBZ  $2, R2, left_neon_tail
+    FMOVQ.P 16(R1), F0
+    WORD $0x6EB14400                 // USHL V0.4S, V0.4S, V17.4S
+    FMOVQ.P F0, 16(R0)
+
+left_neon_tail:
+    ANDS $3, R2
+    BEQ  left_neon_done
+
+left_neon_scalar:
+    MOVW.P 4(R1), R5
+    LSLW R4, R5, R5
+    MOVW.P R5, 4(R0)
+    SUBS $1, R2
+    BNE  left_neon_scalar
+
+left_neon_done:
+    RET
+
+// func packInt16LENEON(dst []byte, a []int32)
+// Writes the low 16 bits of a[i] to dst[2*i:]. UZP1 on halfwords keeps the even ones, which are
+// the low halves of the 32-bit lanes.
+TEXT ·packInt16LENEON(SB), NOSPLIT, $0-48
+    MOVD dst_base+0(FP), R0
+    MOVD a_base+24(FP), R1
+    MOVD a_len+32(FP), R3
+    CMP  $8, R3
+    BLT  pack16_neon_done
+    SUBS $32, R3
+    BLT  pack16_neon_tail
+
+pack16_neon_loop32:
+    FLDPQ (R1), (F0, F1)
+    FLDPQ 32(R1), (F2, F3)
+    VUZP1 V1.H8, V0.H8, V0.H8
+    VUZP1 V3.H8, V2.H8, V1.H8
+    FSTPQ (F0, F1), (R0)
+    FLDPQ 64(R1), (F4, F5)
+    FLDPQ 96(R1), (F6, F7)
+    ADD  $128, R1
+    VUZP1 V5.H8, V4.H8, V4.H8
+    VUZP1 V7.H8, V6.H8, V5.H8
+    SUBS $32, R3
+    FSTPQ (F4, F5), 32(R0)
+    ADD  $64, R0
+    BGE  pack16_neon_loop32
+
+pack16_neon_tail:
+    ADDS $24, R3                     // n % 32 - 8
+    BLT  pack16_neon_last8
+
+pack16_neon_loop8:
+    FLDPQ.P 32(R1), (F0, F1)
+    VUZP1 V1.H8, V0.H8, V0.H8
+    SUBS $8, R3
+    FMOVQ.P F0, 16(R0)
+    BGE  pack16_neon_loop8
+
+pack16_neon_last8:
+    ANDS $7, R3
+    BEQ  pack16_neon_done
+    ADD  R3<<2, R1, R1               // step to the end of the slices
+    ADD  R3<<1, R0, R0
+    FLDPQ -32(R1), (F0, F1)
+    VUZP1 V1.H8, V0.H8, V0.H8
+    FMOVQ F0, -16(R0)
+
+pack16_neon_done:
+    RET
+
+// Byte indexes for packInt24LENEON. 16 samples are 48 bytes, or three registers: the first
+// takes its bytes from samples 0 to 5, the second from 5 to 10 and the third from 10 to 15.
+// Each TBL reads the two registers that hold those samples.
+DATA pack24_tbl<>+0(SB)/8, $0x0908060504020100
+DATA pack24_tbl<>+8(SB)/8, $0x141211100e0d0c0a
+DATA pack24_tbl<>+16(SB)/8, $0x0e0d0c0a09080605
+DATA pack24_tbl<>+24(SB)/8, $0x1918161514121110
+DATA pack24_tbl<>+32(SB)/8, $0x141211100e0d0c0a
+DATA pack24_tbl<>+40(SB)/8, $0x1e1d1c1a19181615
+GLOBL pack24_tbl<>(SB), RODATA|NOPTR, $48
+
+// func packInt24LENEON(dst []byte, a []int32)
+// Writes the low 24 bits of a[i] to dst[3*i:].
+TEXT ·packInt24LENEON(SB), NOSPLIT, $0-48
+    MOVD dst_base+0(FP), R0
+    MOVD a_base+24(FP), R1
+    MOVD a_len+32(FP), R3
+    CMP  $8, R3
+    BLT  pack24_neon_done
+    MOVD $pack24_tbl<>(SB), R4
+    VLD1 (R4), [V16.B16, V17.B16, V18.B16]
+    SUBS $16, R3
+    BLT  pack24_neon_tail
+
+pack24_neon_loop16:
+    FLDPQ (R1), (F0, F1)
+    FLDPQ 32(R1), (F2, F3)
+    ADD  $64, R1
+    VTBL V16.B16, [V0.B16, V1.B16], V4.B16
+    VTBL V17.B16, [V1.B16, V2.B16], V5.B16
+    VTBL V18.B16, [V2.B16, V3.B16], V6.B16
+    SUBS $16, R3
+    FSTPQ (F4, F5), (R0)
+    FMOVQ F6, 32(R0)
+    ADD  $48, R0
+    BGE  pack24_neon_loop16
+
+pack24_neon_tail:
+    ADDS $8, R3                      // n % 16 - 8
+    BLT  pack24_neon_last8
+
+pack24_neon_block8:
+    FLDPQ.P 32(R1), (F0, F1)
+    VTBL V16.B16, [V0.B16, V1.B16], V4.B16
+    VTBL V17.B8, [V1.B16], V5.B8     // samples 5 to 7, whose bytes are all in V1
+    FMOVQ F4, (R0)
+    FMOVD F5, 16(R0)
+    ADD  $24, R0
+    SUB  $8, R3
+
+pack24_neon_last8:
+    CMN  $8, R3                      // R3 = n % 8 - 8
+    BEQ  pack24_neon_done
+    ADD  R3<<2, R1, R1               // step back to the last 8 samples
+    ADD  R3<<1, R0, R0
+    ADD  R3, R0, R0
+    MOVD ZR, R3
+    B    pack24_neon_block8
+
+pack24_neon_done:
+    RET
+
+// func unpackInt16LENEON(dst []int32, src []byte)
+// Sets dst[i] to the int16 at src[2*i:]. SADDL with zero sign-extends as SXTL does, but a
+// Cortex-A76 runs it on both vector pipes and shifts on one.
+TEXT ·unpackInt16LENEON(SB), NOSPLIT, $0-48
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R3
+    MOVD src_base+24(FP), R1
+    CMP  $8, R3
+    BLT  unpack16_neon_done
+    VEOR V31.B16, V31.B16, V31.B16
+    SUBS $16, R3
+    BLT  unpack16_neon_block8
+
+unpack16_neon_loop16:
+    FLDPQ.P 32(R1), (F0, F1)
+    WORD $0x0E7F0002                 // SADDL V2.4S, V0.4H, V31.4H
+    WORD $0x4E7F0003                 // SADDL2 V3.4S, V0.8H, V31.8H
+    WORD $0x0E7F0024                 // SADDL V4.4S, V1.4H, V31.4H
+    WORD $0x4E7F0025                 // SADDL2 V5.4S, V1.8H, V31.8H
+    SUBS $16, R3
+    FSTPQ (F2, F3), (R0)
+    FSTPQ (F4, F5), 32(R0)
+    ADD  $64, R0
+    BGE  unpack16_neon_loop16
+
+unpack16_neon_block8:
+    TBZ  $3, R3, unpack16_neon_last8 // R3 = n % 16 - 16: its low four bits are n % 16
+    FMOVQ.P 16(R1), F0
+    WORD $0x0E7F0002                 // SADDL V2.4S, V0.4H, V31.4H
+    WORD $0x4E7F0003                 // SADDL2 V3.4S, V0.8H, V31.8H
+    FSTPQ.P (F2, F3), 32(R0)
+
+unpack16_neon_last8:
+    ANDS $7, R3
+    BEQ  unpack16_neon_done
+    ADD  R3<<1, R1, R1               // step to the end of the slices
+    ADD  R3<<2, R0, R0
+    FMOVQ -16(R1), F0
+    WORD $0x0E7F0002                 // SADDL V2.4S, V0.4H, V31.4H
+    WORD $0x4E7F0003                 // SADDL2 V3.4S, V0.8H, V31.8H
+    FSTPQ (F2, F3), -32(R0)
+
+unpack16_neon_done:
+    RET
+
+// Byte indexes for unpackInt24LENEON. Each puts four samples into the top three bytes of their
+// lanes, and an arithmetic shift by 8 brings them down with their sign. The first is for samples
+// that start at byte 0 of a load. The second is for a load from 4 bytes before its samples, which
+// keeps the load inside the block.
+DATA unpack24_tbl<>+0(SB)/8, $0x0504038002010080
+DATA unpack24_tbl<>+8(SB)/8, $0x0b0a098008070680
+DATA unpack24_tbl<>+16(SB)/8, $0x0908078006050480
+DATA unpack24_tbl<>+24(SB)/8, $0x0f0e0d800c0b0a80
+GLOBL unpack24_tbl<>(SB), RODATA|NOPTR, $32
+
+// func unpackInt24LENEON(dst []int32, src []byte)
+// Sets dst[i] to the 24-bit integer at src[3*i:].
+TEXT ·unpackInt24LENEON(SB), NOSPLIT, $0-48
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R3
+    MOVD src_base+24(FP), R1
+    CMP  $8, R3
+    BLT  unpack24_neon_done
+    MOVD $unpack24_tbl<>(SB), R4
+    VLD1 (R4), [V16.B16, V17.B16]
+    SUBS $16, R3
+    BLT  unpack24_neon_tail
+
+unpack24_neon_loop16:
+    FMOVQ (R1), F0
+    FMOVQ 8(R1), F1
+    FMOVQ 24(R1), F2
+    FMOVQ 32(R1), F3
+    ADD  $48, R1
+    VTBL V16.B16, [V0.B16], V4.B16
+    VTBL V17.B16, [V1.B16], V5.B16
+    VTBL V16.B16, [V2.B16], V6.B16
+    VTBL V17.B16, [V3.B16], V7.B16
+    WORD $0x4F380484                 // SSHR V4.4S, V4.4S, #8
+    WORD $0x4F3804A5                 // SSHR V5.4S, V5.4S, #8
+    WORD $0x4F3804C6                 // SSHR V6.4S, V6.4S, #8
+    WORD $0x4F3804E7                 // SSHR V7.4S, V7.4S, #8
+    SUBS $16, R3
+    FSTPQ (F4, F5), (R0)
+    FSTPQ (F6, F7), 32(R0)
+    ADD  $64, R0
+    BGE  unpack24_neon_loop16
+
+unpack24_neon_tail:
+    ADDS $8, R3                      // n % 16 - 8
+    BLT  unpack24_neon_last8
+
+unpack24_neon_block8:
+    FMOVQ (R1), F0
+    FMOVQ 8(R1), F1                  // samples 4 to 7
+    ADD  $24, R1
+    VTBL V16.B16, [V0.B16], V4.B16
+    VTBL V17.B16, [V1.B16], V5.B16
+    WORD $0x4F380484                 // SSHR V4.4S, V4.4S, #8
+    WORD $0x4F3804A5                 // SSHR V5.4S, V5.4S, #8
+    FSTPQ.P (F4, F5), 32(R0)
+    SUB  $8, R3
+
+unpack24_neon_last8:
+    CMN  $8, R3                      // R3 = n % 8 - 8
+    BEQ  unpack24_neon_done
+    ADD  R3<<2, R0, R0               // step back to the last 8 samples
+    ADD  R3<<1, R1, R1
+    ADD  R3, R1, R1
+    MOVD ZR, R3
+    B    unpack24_neon_block8
+
+unpack24_neon_done:
+    RET
+
+// func deinterleave2Int16LENEON(a, b []int32, src []byte)
+// Sets a[i] and b[i] to the two int16 values at src[4*i:]. b is the upper half of each lane. The
+// lower halves are gathered in one register and widened as in unpackInt16LENEON.
+TEXT ·deinterleave2Int16LENEON(SB), NOSPLIT, $0-72
+    MOVD a_base+0(FP), R0
+    MOVD a_len+8(FP), R3
+    MOVD b_base+24(FP), R2
+    MOVD src_base+48(FP), R1
+    SUBS $8, R3
+    BLT  deint16_neon_done
+    VEOR V31.B16, V31.B16, V31.B16
+
+deint16_neon_loop8:
+    FLDPQ.P 32(R1), (F0, F1)
+    VUZP1 V1.H8, V0.H8, V2.H8
+    WORD $0x4F300406                 // SSHR V6.4S, V0.4S, #16
+    WORD $0x4F300427                 // SSHR V7.4S, V1.4S, #16
+    WORD $0x0E7F0044                 // SADDL V4.4S, V2.4H, V31.4H
+    WORD $0x4E7F0045                 // SADDL2 V5.4S, V2.8H, V31.8H
+    SUBS $8, R3
+    FSTPQ.P (F4, F5), 32(R0)
+    FSTPQ.P (F6, F7), 32(R2)
+    BGE  deint16_neon_loop8
+
+    CMN  $8, R3                      // R3 = n % 8 - 8
+    BEQ  deint16_neon_done
+    ADD  R3<<2, R0, R0               // step back to the last 8 frames
+    ADD  R3<<2, R1, R1
+    ADD  R3<<2, R2, R2
+    MOVD ZR, R3
+    B    deint16_neon_loop8
+
+deint16_neon_done:
+    RET
+
+// Byte indexes for deinterleave2Int24LENEON, for the shift in unpackInt24LENEON. The first two
+// take a and b of frames 0 to 3 from bytes 0 to 31 of a block, the other two those of frames 4
+// to 7 from bytes 16 to 47.
+DATA deint24_tbl<>+0(SB)/8, $0x0807068002010080
+DATA deint24_tbl<>+8(SB)/8, $0x141312800e0d0c80
+DATA deint24_tbl<>+16(SB)/8, $0x0b0a098005040380
+DATA deint24_tbl<>+24(SB)/8, $0x1716158011100f80
+DATA deint24_tbl<>+32(SB)/8, $0x100f0e800a090880
+DATA deint24_tbl<>+40(SB)/8, $0x1c1b1a8016151480
+DATA deint24_tbl<>+48(SB)/8, $0x131211800d0c0b80
+DATA deint24_tbl<>+56(SB)/8, $0x1f1e1d8019181780
+GLOBL deint24_tbl<>(SB), RODATA|NOPTR, $64
+
+// func deinterleave2Int24LENEON(a, b []int32, src []byte)
+// Sets a[i] and b[i] to the two 24-bit integers at src[6*i:].
+TEXT ·deinterleave2Int24LENEON(SB), NOSPLIT, $0-72
+    MOVD a_base+0(FP), R0
+    MOVD a_len+8(FP), R3
+    MOVD b_base+24(FP), R2
+    MOVD src_base+48(FP), R1
+    SUBS $8, R3
+    BLT  deint24_neon_done
+    MOVD $deint24_tbl<>(SB), R4
+    VLD1 (R4), [V16.B16, V17.B16, V18.B16, V19.B16]
+
+deint24_neon_loop8:
+    FLDPQ (R1), (F0, F1)
+    FMOVQ 32(R1), F2
+    ADD  $48, R1
+    VTBL V16.B16, [V0.B16, V1.B16], V4.B16
+    VTBL V17.B16, [V0.B16, V1.B16], V6.B16
+    VTBL V18.B16, [V1.B16, V2.B16], V5.B16
+    VTBL V19.B16, [V1.B16, V2.B16], V7.B16
+    WORD $0x4F380484                 // SSHR V4.4S, V4.4S, #8
+    WORD $0x4F3804C6                 // SSHR V6.4S, V6.4S, #8
+    WORD $0x4F3804A5                 // SSHR V5.4S, V5.4S, #8
+    WORD $0x4F3804E7                 // SSHR V7.4S, V7.4S, #8
+    SUBS $8, R3
+    FSTPQ.P (F4, F5), 32(R0)
+    FSTPQ.P (F6, F7), 32(R2)
+    BGE  deint24_neon_loop8
+
+    CMN  $8, R3                      // R3 = n % 8 - 8
+    BEQ  deint24_neon_done
+    ADD  R3<<2, R0, R0               // step back to the last 8 frames
+    ADD  R3<<2, R2, R2
+    ADD  R3<<2, R1, R1
+    ADD  R3<<1, R1, R1
+    MOVD ZR, R3
+    B    deint24_neon_loop8
+
+deint24_neon_done:
     RET

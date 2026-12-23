@@ -28,3 +28,10 @@ func firValidQ15I32(dst, x []int32, taps []int16) { firValidQ15Go(dst, x, taps) 
 func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {
 	firSymValidQ15Go(dst, x, center, pairs)
 }
+
+func packInt16LEI32(dst []byte, a []int32)             { packInt16LEGo(dst, a) }
+func packInt24LEI32(dst []byte, a []int32)             { packInt24LEGo(dst, a) }
+func unpackInt16LEI32(dst []int32, src []byte)         { unpackInt16LEGo(dst, src) }
+func unpackInt24LEI32(dst []int32, src []byte)         { unpackInt24LEGo(dst, src) }
+func deinterleave2Int16LEI32(a, b []int32, src []byte) { deinterleave2Int16LEGo(a, b, src) }
+func deinterleave2Int24LEI32(a, b []int32, src []byte) { deinterleave2Int24LEGo(a, b, src) }

@@ -1191,12 +1191,14 @@ shift_avx2_done:
     VZEROUPPER
     RET
 
-// Two int32 channels to interleaved little-endian bytes (AVX2).
+// int32 samples to and from little-endian PCM bytes, one channel or two (AVX2). This holds for
+// all eight kernels with Int16LE or Int24LE in their name.
 //
-// Both kernels work in blocks of 8 frames, a frame being one sample of each channel. The last
-// block ends at the last frame and overlaps the one before it when the length is not a
-// multiple of 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer
-// returns without a load or a store. dst has to hold all frames and b as many elements as a.
+// They work in blocks of 8 frames, a frame being one sample of each channel. The last block
+// ends at the last frame and overlaps the one before it when the length is not a multiple of
+// 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer returns
+// without a load or a store. The first []int32 argument gives the number of frames. b has to
+// hold as many samples, and dst or src the bytes of all frames.
 
 // func interleave2Int16LEAVX2(dst []byte, a, b []int32)
 // Writes the low 16 bits of a[i] and of b[i] to dst[4*i:]: b moves to the upper half of each
@@ -1323,4 +1325,407 @@ int24le_avx2_done:
     VZEROUPPER
 
 int24le_avx2_ret:
+    RET
+
+// func shiftLeftAVX2(dst, a []int32, shift int)
+// dst[i] = a[i] << shift for len(dst) elements; a must be at least as long.
+TEXT ·shiftLeftAVX2(SB), NOSPLIT, $0-56
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), DX
+    MOVQ a_base+24(FP), SI
+    MOVQ shift+48(FP), CX            // CL = shift for the scalar tail
+    VMOVQ CX, X2
+    SUBQ $16, DX
+    JLT  left_avx2_tail
+
+left_avx2_loop16:
+    VMOVDQU (SI), Y0
+    VMOVDQU 32(SI), Y1
+    VPSLLD X2, Y0, Y0
+    VPSLLD X2, Y1, Y1
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y1, 32(DI)
+    ADDQ $64, SI
+    ADDQ $64, DI
+    SUBQ $16, DX
+    JGE  left_avx2_loop16
+
+left_avx2_tail:
+    TESTQ $8, DX                     // DX = n % 16 - 16, whose low four bits are n % 16
+    JZ   left_avx2_tail8
+    VMOVDQU (SI), Y0
+    VPSLLD X2, Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $32, SI
+    ADDQ $32, DI
+
+left_avx2_tail8:
+    TESTQ $4, DX
+    JZ   left_avx2_tail4
+    VMOVDQU (SI), X0
+    VPSLLD X2, X0, X0
+    VMOVDQU X0, (DI)
+    ADDQ $16, SI
+    ADDQ $16, DI
+
+left_avx2_tail4:
+    ANDQ $3, DX
+    JZ   left_avx2_done
+
+left_avx2_scalar:
+    MOVL (SI), AX
+    SHLL CX, AX
+    MOVL AX, (DI)
+    ADDQ $4, SI
+    ADDQ $4, DI
+    DECQ DX
+    JNZ  left_avx2_scalar
+
+left_avx2_done:
+    VZEROUPPER
+    RET
+
+// func packInt16LEAVX2(dst []byte, a []int32)
+// Writes the low 16 bits of a[i] to dst[2*i:]. The mask leaves values of 0 to 65535, which
+// VPACKUSDW narrows without saturating.
+TEXT ·packInt16LEAVX2(SB), NOSPLIT, $0-48
+    MOVQ dst_base+0(FP), DI
+    MOVQ a_base+24(FP), SI
+    MOVQ a_len+32(FP), CX
+    CMPQ CX, $8
+    JLT  pack16_avx2_ret
+    VPCMPEQD Y7, Y7, Y7
+    VPSRLD $16, Y7, Y7               // 0x0000FFFF in every lane
+    SUBQ $16, CX
+    JLT  pack16_avx2_block8
+
+pack16_avx2_loop16:
+    VPAND (SI), Y7, Y0
+    VPAND 32(SI), Y7, Y1
+    VPACKUSDW Y1, Y0, Y0             // qwords: a[0:4] a[8:12] a[4:8] a[12:16]
+    VPERMQ $0xD8, Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $64, SI
+    ADDQ $32, DI
+    SUBQ $16, CX
+    JGE  pack16_avx2_loop16
+
+pack16_avx2_block8:
+    TESTQ $8, CX                     // CX = n % 16 - 16, whose low four bits are n % 16
+    JZ   pack16_avx2_last8
+    VPAND (SI), X7, X0
+    VPAND 16(SI), X7, X1
+    VPACKUSDW X1, X0, X0
+    VMOVDQU X0, (DI)
+    ADDQ $32, SI
+    ADDQ $16, DI
+
+pack16_avx2_last8:
+    ANDQ $7, CX
+    JZ   pack16_avx2_done
+    VPAND -32(SI)(CX*4), X7, X0
+    VPAND -16(SI)(CX*4), X7, X1
+    VPACKUSDW X1, X0, X0
+    VMOVDQU X0, -16(DI)(CX*2)
+
+pack16_avx2_done:
+    VZEROUPPER
+
+pack16_avx2_ret:
+    RET
+
+// The bytes of four packed samples, then 4 unused ones, then the first bytes again. A load at
+// offset 0, 4, 8 or 12 gives a shuffle that rotates the 12 bytes to where the first, second,
+// third or fourth group of four samples has them in 48 bytes of output.
+DATA pack24_shuf<>+0(SB)/8, $0x0908060504020100
+DATA pack24_shuf<>+8(SB)/8, $0x808080800e0d0c0a
+DATA pack24_shuf<>+16(SB)/8, $0x0908060504020100
+DATA pack24_shuf<>+24(SB)/8, $0x808080800e0d0c0a
+GLOBL pack24_shuf<>(SB), RODATA|NOPTR, $32
+
+// func packInt24LEAVX2(dst []byte, a []int32)
+// Writes the low 24 bits of a[i] to dst[3*i:]. The low lanes hold a[0:16] and the high lanes
+// a[16:32], so each lane builds 48 bytes from four shuffles, and nothing crosses a lane.
+TEXT ·packInt24LEAVX2(SB), NOSPLIT, $0-48
+    MOVQ dst_base+0(FP), DI
+    MOVQ a_base+24(FP), SI
+    MOVQ a_len+32(FP), CX
+    CMPQ CX, $8
+    JLT  pack24_avx2_ret
+    VBROADCASTI128 pack24_shuf<>+0(SB), Y4
+    VBROADCASTI128 pack24_shuf<>+4(SB), Y5
+    SUBQ $32, CX
+    JLT  pack24_avx2_tail
+    VBROADCASTI128 pack24_shuf<>+8(SB), Y6
+    VBROADCASTI128 pack24_shuf<>+12(SB), Y7
+
+pack24_avx2_loop32:
+    VMOVDQU (SI), X0
+    VMOVDQU 16(SI), X1
+    VMOVDQU 32(SI), X2
+    VMOVDQU 48(SI), X3
+    VINSERTI128 $1, 64(SI), Y0, Y0
+    VINSERTI128 $1, 80(SI), Y1, Y1
+    VINSERTI128 $1, 96(SI), Y2, Y2
+    VINSERTI128 $1, 112(SI), Y3, Y3
+    VPSHUFB Y4, Y0, Y0
+    VPSHUFB Y5, Y1, Y1
+    VPSHUFB Y6, Y2, Y2
+    VPSHUFB Y7, Y3, Y3
+    VPBLENDD $0x88, Y1, Y0, Y0       // 12 bytes of the first group, 4 of the second
+    VPBLENDD $0xCC, Y2, Y1, Y1       // 8 and 8
+    VPBLENDD $0xEE, Y3, Y2, Y2       // 4 and 12
+    VMOVDQU X0, (DI)
+    VMOVDQU X1, 16(DI)
+    VMOVDQU X2, 32(DI)
+    VEXTRACTI128 $1, Y0, 48(DI)
+    VEXTRACTI128 $1, Y1, 64(DI)
+    VEXTRACTI128 $1, Y2, 80(DI)
+    ADDQ $128, SI
+    ADDQ $96, DI
+    SUBQ $32, CX
+    JGE  pack24_avx2_loop32
+
+pack24_avx2_tail:
+    ADDQ $24, CX                     // n % 32 - 8
+    JLT  pack24_avx2_last8
+
+pack24_avx2_loop8:
+    VMOVDQU (SI), X0
+    VMOVDQU 16(SI), X1
+    VPSHUFB X4, X0, X0
+    VPSHUFB X5, X1, X1
+    VPBLENDD $0x8, X1, X0, X0
+    VMOVDQU X0, (DI)
+    VMOVQ X1, 16(DI)
+    ADDQ $32, SI
+    ADDQ $24, DI
+    SUBQ $8, CX
+    JGE  pack24_avx2_loop8
+
+pack24_avx2_last8:
+    CMPQ CX, $-8                     // CX = n % 8 - 8
+    JE   pack24_avx2_done
+    LEAQ (SI)(CX*4), SI              // step back to the last 8 samples
+    LEAQ (DI)(CX*2), DI
+    ADDQ CX, DI
+    XORL CX, CX
+    JMP  pack24_avx2_loop8
+
+pack24_avx2_done:
+    VZEROUPPER
+
+pack24_avx2_ret:
+    RET
+
+// func unpackInt16LEAVX2(dst []int32, src []byte)
+// Sets dst[i] to the int16 at src[2*i:].
+TEXT ·unpackInt16LEAVX2(SB), NOSPLIT, $0-48
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), CX
+    MOVQ src_base+24(FP), SI
+    CMPQ CX, $8
+    JLT  unpack16_avx2_ret
+    SUBQ $16, CX
+    JLT  unpack16_avx2_block8
+
+unpack16_avx2_loop16:
+    VPMOVSXWD (SI), Y0
+    VPMOVSXWD 16(SI), Y1
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y1, 32(DI)
+    ADDQ $32, SI
+    ADDQ $64, DI
+    SUBQ $16, CX
+    JGE  unpack16_avx2_loop16
+
+unpack16_avx2_block8:
+    TESTQ $8, CX                     // CX = n % 16 - 16, whose low four bits are n % 16
+    JZ   unpack16_avx2_last8
+    VPMOVSXWD (SI), Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $16, SI
+    ADDQ $32, DI
+
+unpack16_avx2_last8:
+    ANDQ $7, CX
+    JZ   unpack16_avx2_done
+    VPMOVSXWD -16(SI)(CX*2), Y0
+    VMOVDQU Y0, -32(DI)(CX*4)
+
+unpack16_avx2_done:
+    VZEROUPPER
+
+unpack16_avx2_ret:
+    RET
+
+// Each sample goes to the top three bytes of its lane, and an arithmetic shift by 8 brings it
+// down with its sign. The low lane has its four samples in the first 12 bytes. The high lane
+// is loaded from 4 bytes before its samples, which keeps the load inside the block.
+DATA unpack24_shuf<>+0(SB)/8, $0x0504038002010080
+DATA unpack24_shuf<>+8(SB)/8, $0x0b0a098008070680
+DATA unpack24_shuf<>+16(SB)/8, $0x0908078006050480
+DATA unpack24_shuf<>+24(SB)/8, $0x0f0e0d800c0b0a80
+GLOBL unpack24_shuf<>(SB), RODATA|NOPTR, $32
+
+// func unpackInt24LEAVX2(dst []int32, src []byte)
+// Sets dst[i] to the 24-bit integer at src[3*i:].
+TEXT ·unpackInt24LEAVX2(SB), NOSPLIT, $0-48
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), CX
+    MOVQ src_base+24(FP), SI
+    CMPQ CX, $8
+    JLT  unpack24_avx2_ret
+    VMOVDQU unpack24_shuf<>(SB), Y7
+    SUBQ $16, CX
+    JLT  unpack24_avx2_block8
+
+unpack24_avx2_loop16:
+    VMOVDQU (SI), X0
+    VMOVDQU 24(SI), X1
+    VINSERTI128 $1, 8(SI), Y0, Y0
+    VINSERTI128 $1, 32(SI), Y1, Y1
+    VPSHUFB Y7, Y0, Y0
+    VPSHUFB Y7, Y1, Y1
+    VPSRAD $8, Y0, Y0
+    VPSRAD $8, Y1, Y1
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y1, 32(DI)
+    ADDQ $48, SI
+    ADDQ $64, DI
+    SUBQ $16, CX
+    JGE  unpack24_avx2_loop16
+
+unpack24_avx2_block8:
+    TESTQ $8, CX                     // CX = n % 16 - 16, whose low four bits are n % 16
+    JZ   unpack24_avx2_last8
+    VMOVDQU (SI), X0
+    VINSERTI128 $1, 8(SI), Y0, Y0
+    VPSHUFB Y7, Y0, Y0
+    VPSRAD $8, Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $24, SI
+    ADDQ $32, DI
+
+unpack24_avx2_last8:
+    ANDQ $7, CX
+    JZ   unpack24_avx2_done
+    LEAQ (CX)(CX*2), DX              // 3 bytes per sample
+    VMOVDQU -24(SI)(DX*1), X0
+    VINSERTI128 $1, -16(SI)(DX*1), Y0, Y0
+    VPSHUFB Y7, Y0, Y0
+    VPSRAD $8, Y0, Y0
+    VMOVDQU Y0, -32(DI)(CX*4)
+
+unpack24_avx2_done:
+    VZEROUPPER
+
+unpack24_avx2_ret:
+    RET
+
+// func deinterleave2Int16LEAVX2(a, b []int32, src []byte)
+// Sets a[i] and b[i] to the two int16 values at src[4*i:], the halves of a dword.
+TEXT ·deinterleave2Int16LEAVX2(SB), NOSPLIT, $0-72
+    MOVQ a_base+0(FP), DI
+    MOVQ a_len+8(FP), CX
+    MOVQ b_base+24(FP), DX
+    MOVQ src_base+48(FP), SI
+    CMPQ CX, $8
+    JLT  deint16_avx2_ret
+    SUBQ $16, CX
+    JLT  deint16_avx2_block8
+
+deint16_avx2_loop16:
+    VMOVDQU (SI), Y0
+    VMOVDQU 32(SI), Y1
+    VPSRAD $16, Y0, Y2
+    VPSRAD $16, Y1, Y3
+    VPSLLD $16, Y0, Y0
+    VPSLLD $16, Y1, Y1
+    VPSRAD $16, Y0, Y0
+    VPSRAD $16, Y1, Y1
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y1, 32(DI)
+    VMOVDQU Y2, (DX)
+    VMOVDQU Y3, 32(DX)
+    ADDQ $64, SI
+    ADDQ $64, DI
+    ADDQ $64, DX
+    SUBQ $16, CX
+    JGE  deint16_avx2_loop16
+
+deint16_avx2_block8:
+    TESTQ $8, CX                     // CX = n % 16 - 16, whose low four bits are n % 16
+    JZ   deint16_avx2_last8
+    VMOVDQU (SI), Y0
+    VPSRAD $16, Y0, Y2
+    VPSLLD $16, Y0, Y0
+    VPSRAD $16, Y0, Y0
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y2, (DX)
+    ADDQ $32, SI
+    ADDQ $32, DI
+    ADDQ $32, DX
+
+deint16_avx2_last8:
+    ANDQ $7, CX
+    JZ   deint16_avx2_done
+    VMOVDQU -32(SI)(CX*4), Y0
+    VPSRAD $16, Y0, Y2
+    VPSLLD $16, Y0, Y0
+    VPSRAD $16, Y0, Y0
+    VMOVDQU Y0, -32(DI)(CX*4)
+    VMOVDQU Y2, -32(DX)(CX*4)
+
+deint16_avx2_done:
+    VZEROUPPER
+
+deint16_avx2_ret:
+    RET
+
+// func deinterleave2Int24LEAVX2(a, b []int32, src []byte)
+// Sets a[i] and b[i] to the two 24-bit integers at src[6*i:]. The samples are unpacked as in
+// unpackInt24LEAVX2, which gives a b a b in every lane, and then the two channels are split.
+TEXT ·deinterleave2Int24LEAVX2(SB), NOSPLIT, $0-72
+    MOVQ a_base+0(FP), DI
+    MOVQ a_len+8(FP), CX
+    MOVQ b_base+24(FP), DX
+    MOVQ src_base+48(FP), SI
+    SUBQ $8, CX
+    JLT  deint24_avx2_ret
+    VBROADCASTI128 unpack24_shuf<>+0(SB), Y6
+    VBROADCASTI128 unpack24_shuf<>+16(SB), Y7
+
+deint24_avx2_loop8:
+    VMOVDQU (SI), X0                 // frames 0 1 and 4 5
+    VMOVDQU 8(SI), X1                // frames 2 3 and 6 7, from 4 bytes before them
+    VINSERTI128 $1, 24(SI), Y0, Y0
+    VINSERTI128 $1, 32(SI), Y1, Y1
+    VPSHUFB Y6, Y0, Y0
+    VPSHUFB Y7, Y1, Y1
+    VPSRAD $8, Y0, Y0
+    VPSRAD $8, Y1, Y1
+    VSHUFPS $0x88, Y1, Y0, Y2        // all of a
+    VSHUFPS $0xDD, Y1, Y0, Y3        // all of b
+    VMOVDQU Y2, (DI)
+    VMOVDQU Y3, (DX)
+    ADDQ $48, SI
+    ADDQ $32, DI
+    ADDQ $32, DX
+    SUBQ $8, CX
+    JGE  deint24_avx2_loop8
+
+    CMPQ CX, $-8                     // CX = n % 8 - 8
+    JE   deint24_avx2_done
+    LEAQ (DI)(CX*4), DI              // step back to the last 8 frames
+    LEAQ (DX)(CX*4), DX
+    LEAQ (SI)(CX*4), SI
+    LEAQ (SI)(CX*2), SI
+    XORL CX, CX
+    JMP  deint24_avx2_loop8
+
+deint24_avx2_done:
+    VZEROUPPER
+
+deint24_avx2_ret:
     RET

@@ -39,3 +39,15 @@ func ShiftRightRound(dst, a []int32, shift int) {
 	bias := (int32(1) << shift) >> 1
 	shiftRightI32(dst[:n], a[:n], bias, shift)
 }
+
+// ShiftLeft writes dst[i] = a[i] << shift for i in [0, n), n = min(len(dst), len(a)). Bits
+// shifted out are lost: the result wraps, it does not saturate. A shift of 0 copies a to dst.
+//
+// shift must be in [0, 31]; ShiftLeft panics otherwise. The aliasing rule is that of
+// [ShiftRight].
+func ShiftLeft(dst, a []int32, shift int) {
+	if uint(shift) > gainShiftMax {
+		panic("i32.ShiftLeft: shift must be in [0, 31]")
+	}
+	shiftLeftI32(dst[:min(len(dst), len(a))], a, shift)
+}

@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"reflect"
 	"testing"
 
 	"golang.org/x/sys/cpu"
@@ -48,6 +49,29 @@ func TestDetectX86_GatesVEXFeatures(t *testing.T) {
 				t.Errorf("AVXVNNI = %v, want %v", f.AVXVNNI, tt.wantVNNI)
 			}
 		})
+	}
+}
+
+// TestDetectX86_MapsPlainFlags pins every flag that detectX86 copies to the x/sys bit of the same
+// name. A mix-up can be silent: a CPU without LZCNT runs the encoding as BSR instead of
+// faulting, and gets another result.
+//
+// It must not call t.Parallel(): it sets x/sys's package-level flags.
+func TestDetectX86_MapsPlainFlags(t *testing.T) {
+	saved := cpu.X86
+	t.Cleanup(func() { cpu.X86 = saved })
+	for _, name := range []string{
+		"SSE2", "SSE3", "SSSE3", "SSE41", "SSE42", "AVX", "AVX2", "AVX512F", "AVX512VL",
+		"BMI1", "BMI2", "LZCNT", "POPCNT", "PCLMULQDQ",
+	} {
+		bits := reflect.ValueOf(&cpu.X86).Elem()
+		bits.SetZero()
+		bits.FieldByName("Has" + name).SetBool(true)
+		want := Features{SSE: true}
+		reflect.ValueOf(&want).Elem().FieldByName(name).SetBool(true)
+		if got := detectX86(); got != want {
+			t.Errorf("only Has%s set: got %+v, want %+v", name, got, want)
+		}
 	}
 }
 

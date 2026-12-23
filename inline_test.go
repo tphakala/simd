@@ -36,24 +36,37 @@ func compilerNotes(t *testing.T, goarch string, pkgs ...string) []byte {
 // dispatcher or the ARMv6 kernel. Several of them cost 79 or 80 of the 80 the inliner allows:
 // one more statement adds the frame to every call, and no other test fails. A new Go release
 // that changes the costs can fail it too, for the same reason.
+//
+// The i32 functions for PCM bytes are checked on amd64 only. They have no kernel on 32-bit ARM,
+// where the compiler may inline the Go loop into the public function, and that one then costs
+// too much to inline itself.
 func TestPublicFunctionsInline(t *testing.T) {
 	want := map[string][]string{
 		"cint": {"MulByScalar"},
 		"i16":  {"Abs", "DotProduct", "DotProductUnsafe", "MaxAbs", "MinMax", "Sum", "XCorr"},
 		"i32": {
-			"Abs", "Butterfly", "DotProduct", "MaxAbs", "MinMax", "ScaleQ15", "ScaleQ31", "Sum",
+			"Abs", "Butterfly", "DotProduct", "MaxAbs", "MinMax", "ScaleQ15", "ScaleQ31", "ShiftLeft", "Sum",
 			"SumSqShiftedQ31",
 		},
 	}
 	// The functions cost the same on arm64 as on amd64.
 	for _, goarch := range []string{"amd64", "arm"} {
 		for pkg, funcs := range want {
-			notes := compilerNotes(t, goarch, "./"+pkg)
-			for _, fn := range funcs {
-				if !bytes.Contains(notes, []byte(": can inline "+fn+"\n")) {
-					t.Errorf("%s: %s.%s does not inline any more, see go build -gcflags=-m=2 ./%s", goarch, pkg, fn, pkg)
-				}
-			}
+			checkInlines(t, goarch, pkg, funcs...)
+		}
+	}
+	checkInlines(t, "amd64", "i32",
+		"Deinterleave2Int16LE", "Deinterleave2Int24LE", "Interleave2Int16LE", "Interleave2Int24LE",
+		"PackInt16LE", "PackInt24LE", "UnpackInt16LE", "UnpackInt24LE")
+}
+
+// checkInlines fails for each of funcs that the compiler does not inline.
+func checkInlines(t *testing.T, goarch, pkg string, funcs ...string) {
+	t.Helper()
+	notes := compilerNotes(t, goarch, "./"+pkg)
+	for _, fn := range funcs {
+		if !bytes.Contains(notes, []byte(": can inline "+fn+"\n")) {
+			t.Errorf("%s: %s.%s does not inline any more, see go build -gcflags=-m=2 ./%s", goarch, pkg, fn, pkg)
 		}
 	}
 }

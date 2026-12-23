@@ -315,13 +315,13 @@ func dotNEON(a, b []int32) int64
 //go:noescape
 func shiftRightNEON(dst, a []int32, bias int32, shift int)
 
-// minNEONInterleave2LE is the 8-frame block of both kernels. They write nothing for fewer frames.
-// A Cortex-A76 packs 8 frames in 10.9 ns at 16 bits and 12.7 ns at 24 bits, against 17.1 and
-// 23.6 ns with the kernels turned off.
-const minNEONInterleave2LE = 8
+// minNEONPCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
+// frames, so it cannot go below 8. They take 8.8 to 13.4 ns for 8 frames on a Cortex-A76, against
+// 14.6 to 26.1 ns with the kernels turned off.
+const minNEONPCM = 8
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {
-	if hasNEON && len(a) >= minNEONInterleave2LE {
+	if hasNEON && len(a) >= minNEONPCM {
 		interleave2Int16LENEON(dst, a, b)
 		return
 	}
@@ -329,7 +329,7 @@ func interleave2Int16LEI32(dst []byte, a, b []int32) {
 }
 
 func interleave2Int24LEI32(dst []byte, a, b []int32) {
-	if hasNEON && len(a) >= minNEONInterleave2LE {
+	if hasNEON && len(a) >= minNEONPCM {
 		interleave2Int24LENEON(dst, a, b)
 		return
 	}
@@ -341,3 +341,85 @@ func interleave2Int16LENEON(dst []byte, a, b []int32)
 
 //go:noescape
 func interleave2Int24LENEON(dst []byte, a, b []int32)
+
+// minNEONShiftLeft is the 4-wide step of the kernel. The kernel is correct at any length, so
+// this is a performance cut only. A Cortex-A76 shifts 4 elements in 7.8 ns, 8 in 8.4 and 24 in
+// 11.9, against 10.0, 13.4 and 26.7 ns with the kernels turned off.
+const minNEONShiftLeft = 4
+
+func shiftLeftI32(dst, a []int32, shift int) {
+	if hasNEON && len(dst) >= minNEONShiftLeft {
+		shiftLeftNEON(dst, a, shift)
+		return
+	}
+	shiftLeftGo(dst, a, shift)
+}
+
+//go:noescape
+func shiftLeftNEON(dst, a []int32, shift int)
+
+func packInt16LEI32(dst []byte, a []int32) {
+	if hasNEON && len(a) >= minNEONPCM {
+		packInt16LENEON(dst, a)
+		return
+	}
+	packInt16LEGo(dst, a)
+}
+
+func packInt24LEI32(dst []byte, a []int32) {
+	if hasNEON && len(a) >= minNEONPCM {
+		packInt24LENEON(dst, a)
+		return
+	}
+	packInt24LEGo(dst, a)
+}
+
+func unpackInt16LEI32(dst []int32, src []byte) {
+	if hasNEON && len(dst) >= minNEONPCM {
+		unpackInt16LENEON(dst, src)
+		return
+	}
+	unpackInt16LEGo(dst, src)
+}
+
+func unpackInt24LEI32(dst []int32, src []byte) {
+	if hasNEON && len(dst) >= minNEONPCM {
+		unpackInt24LENEON(dst, src)
+		return
+	}
+	unpackInt24LEGo(dst, src)
+}
+
+func deinterleave2Int16LEI32(a, b []int32, src []byte) {
+	if hasNEON && len(a) >= minNEONPCM {
+		deinterleave2Int16LENEON(a, b, src)
+		return
+	}
+	deinterleave2Int16LEGo(a, b, src)
+}
+
+func deinterleave2Int24LEI32(a, b []int32, src []byte) {
+	if hasNEON && len(a) >= minNEONPCM {
+		deinterleave2Int24LENEON(a, b, src)
+		return
+	}
+	deinterleave2Int24LEGo(a, b, src)
+}
+
+//go:noescape
+func packInt16LENEON(dst []byte, a []int32)
+
+//go:noescape
+func packInt24LENEON(dst []byte, a []int32)
+
+//go:noescape
+func unpackInt16LENEON(dst []int32, src []byte)
+
+//go:noescape
+func unpackInt24LENEON(dst []int32, src []byte)
+
+//go:noescape
+func deinterleave2Int16LENEON(a, b []int32, src []byte)
+
+//go:noescape
+func deinterleave2Int24LENEON(a, b []int32, src []byte)

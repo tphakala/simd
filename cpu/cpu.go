@@ -20,6 +20,7 @@ type Features struct {
 	FMA       bool
 	BMI1      bool
 	BMI2      bool
+	LZCNT     bool // without it the encoding runs as BSR and gives another result, so test it
 	POPCNT    bool
 	PCLMULQDQ bool // carry-less multiply (CLMUL) - used for CRC folding
 	F16C      bool // half<->single float conversion (VCVTPH2PS/VCVTPS2PH)

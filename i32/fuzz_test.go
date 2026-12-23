@@ -3,6 +3,7 @@ package i32
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -110,7 +111,7 @@ func FuzzI32SumAbs(f *testing.F) {
 }
 
 // FuzzI32DotShift differentially fuzzes DotProduct against its arbitrary-precision
-// oracle and both right shifts against theirs, with the shift taken from the first byte.
+// oracle and the three shifts against theirs, with the shift taken from the first byte.
 func FuzzI32DotShift(f *testing.F) {
 	addLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {
@@ -124,58 +125,80 @@ func FuzzI32DotShift(f *testing.F) {
 		}
 		shift := int(raw[0]) & gainShiftMax
 		got, want := make([]int32, len(v)), make([]int32, len(v))
-		for i, x := range v {
-			want[i] = shiftRightOracle(x, shift, false)
+		for _, op := range shiftOps {
+			for i, x := range v {
+				want[i] = op.oracle(x, shift)
+			}
+			op.fn(got, v, shift)
+			equalI32(t, op.name, got, want)
 		}
-		ShiftRight(got, v, shift)
-		equalI32(t, "ShiftRight", got, want)
-		for i, x := range v {
-			want[i] = shiftRightOracle(x, shift, true)
-		}
-		ShiftRightRound(got, v, shift)
-		equalI32(t, "ShiftRightRound", got, want)
 	})
 }
 
+// FuzzI32Interleave compares Interleave2 and Deinterleave2 with their references. The
+// interleaved slice has one more element than its pairs need, and each channel one more sample,
+// so that a pair count that is rounded up shows.
 func FuzzI32Interleave(f *testing.F) {
+	const sentinel = 0x5A5A5A5A
 	addLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		v := i32sFromBits(raw)
 		h := len(v) / 2
-		a, b := v[:h], v[h:2*h]
-		dst := make([]int32, 2*h)
-		dstRef := make([]int32, 2*h)
+		a, b := slices.Concat(v[:h], []int32{1}), slices.Concat(v[h:2*h], []int32{1})
+		dst, dstRef := make([]int32, 2*h+1), make([]int32, 2*h+1)
+		dst[2*h], dstRef[2*h] = sentinel, sentinel
 		Interleave2(dst, a, b)
-		interleave2Go(dstRef, a, b)
+		interleave2Go(dstRef, a[:h], b[:h])
 		equalI32(t, "Interleave2", dst, dstRef)
 
-		da := make([]int32, h)
-		db := make([]int32, h)
-		daRef := make([]int32, h)
-		dbRef := make([]int32, h)
+		da, db := make([]int32, h+1), make([]int32, h+1)
+		daRef, dbRef := make([]int32, h+1), make([]int32, h+1)
+		da[h], db[h], daRef[h], dbRef[h] = sentinel, sentinel, sentinel, sentinel
+		dst[2*h] = 1 // the odd element, if copied, must not look like the sentinel
 		Deinterleave2(da, db, dst)
-		deinterleave2Go(daRef, dbRef, dstRef)
+		deinterleave2Go(daRef[:h], dbRef[:h], dstRef[:2*h])
 		equalI32(t, "Deinterleave2.a", da, daRef)
 		equalI32(t, "Deinterleave2.b", db, dbRef)
 	})
 }
 
-// FuzzI32Interleave2LE compares both packed interleaves with the byte oracle. dst has one more
-// byte than the frames need, which has to keep its value.
-func FuzzI32Interleave2LE(f *testing.F) {
+// FuzzI32PackLE compares the functions that write PCM bytes with the byte oracle. dst has one
+// more byte than its frames need, which has to keep its value, and a and b one more sample.
+func FuzzI32PackLE(f *testing.F) {
 	addLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		v := i32sFromBits(raw)
 		h := len(v) / 2
-		a, b := v[:h], v[h:2*h]
-		for _, op := range interleave2LEOps {
-			want := append(interleave2LEOracle(op.frame, a, b), 0xA5)
+		a, b := slices.Concat(v[:h], []int32{1}), slices.Concat(v[h:2*h], []int32{1})
+		for _, op := range packLEOps {
+			want := append(packLEOracle(op.channels, op.width, a[:h], b[:h]), 0xA5)
 			got := make([]byte, len(want))
 			got[len(got)-1] = 0xA5
 			op.fn(got, a, b)
 			if !bytes.Equal(got, want) {
 				t.Fatalf("%s (len=%d):\n got %x\nwant %x", op.name, h, got, want)
 			}
+		}
+	})
+}
+
+// FuzzI32UnpackLE compares the functions that read PCM bytes with the byte oracle. raw can end
+// with a part of a frame, which they have to ignore: the slices have one more element than raw
+// has frames, and it has to keep its value.
+func FuzzI32UnpackLE(f *testing.F) {
+	const sentinel = 0x5A5A5A5A
+	addLenSeeds(f)
+	f.Add(make([]byte, 35)) // ends with a part of a frame for every function
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		for _, op := range unpackLEOps {
+			n := len(raw) / (op.channels * op.width)
+			gotA, gotB := make([]int32, n+1), make([]int32, n+1)
+			wantA, wantB := make([]int32, n+1), make([]int32, n+1)
+			gotA[n], gotB[n], wantA[n], wantB[n] = sentinel, sentinel, sentinel, sentinel
+			op.fn(gotA, gotB, raw)
+			unpackLEOracle(op.channels, op.width, wantA[:n], wantB[:n], raw)
+			equalI32(t, op.name+".a", gotA, wantA)
+			equalI32(t, op.name+".b", gotB, wantB)
 		}
 	})
 }

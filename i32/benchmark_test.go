@@ -461,25 +461,49 @@ func BenchmarkShiftRightRound_960(b *testing.B) { benchmarkAbs(b, 960, shiftRigh
 func BenchmarkShiftRightRoundGo_8(b *testing.B)   { benchmarkAbs(b, 8, shiftRightRound12Go) }
 func BenchmarkShiftRightRoundGo_960(b *testing.B) { benchmarkAbs(b, 960, shiftRightRound12Go) }
 
-// BenchmarkInterleave2LE runs one block of the kernels (8 frames), 11 frames, whose last block
-// overlaps the first, and audio block sizes. SetBytes counts the bytes written.
-func BenchmarkInterleave2LE(b *testing.B) {
+// BenchmarkShiftLeft covers short calls, which the dispatch cut decides, and audio block sizes.
+func BenchmarkShiftLeft(b *testing.B) {
+	for _, n := range []int{2, 4, 7, 8, 12, 16, 24, 40, 88, 480, 1000, 4096} {
+		b.Run(fmt.Sprintf("SIMD_%d", n), func(b *testing.B) {
+			benchmarkAbs(b, n, func(dst, a []int32) { ShiftLeft(dst, a, 4) })
+		})
+		b.Run(fmt.Sprintf("Go_%d", n), func(b *testing.B) {
+			benchmarkAbs(b, n, func(dst, a []int32) { shiftLeftGo(dst, a, 4) })
+		})
+	}
+}
+
+// BenchmarkPCM runs one block of the kernels (8 frames), 11 frames, whose last block overlaps
+// the first, and audio block sizes. SetBytes counts the packed bytes.
+func BenchmarkPCM(b *testing.B) {
 	for _, op := range []struct {
 		name  string
 		frame int
-		fn    func(dst []byte, x, y []int32)
+		fn    func(x, y []int32, buf []byte)
 	}{
-		{"Int16", 4, Interleave2Int16LE},
-		{"Int16Go", 4, interleave2Int16LEGo},
-		{"Int24", 6, Interleave2Int24LE},
-		{"Int24Go", 6, interleave2Int24LEGo},
+		{"PackInt16", 2, func(x, _ []int32, buf []byte) { PackInt16LE(buf, x) }},
+		{"PackInt16Go", 2, func(x, _ []int32, buf []byte) { packInt16LEGo(buf, x) }},
+		{"PackInt24", 3, func(x, _ []int32, buf []byte) { PackInt24LE(buf, x) }},
+		{"PackInt24Go", 3, func(x, _ []int32, buf []byte) { packInt24LEGo(buf, x) }},
+		{"Interleave2Int16", 4, func(x, y []int32, buf []byte) { Interleave2Int16LE(buf, x, y) }},
+		{"Interleave2Int16Go", 4, func(x, y []int32, buf []byte) { interleave2Int16LEGo(buf, x, y) }},
+		{"Interleave2Int24", 6, func(x, y []int32, buf []byte) { Interleave2Int24LE(buf, x, y) }},
+		{"Interleave2Int24Go", 6, func(x, y []int32, buf []byte) { interleave2Int24LEGo(buf, x, y) }},
+		{"UnpackInt16", 2, unpackMono(UnpackInt16LE)},
+		{"UnpackInt16Go", 2, unpackMono(unpackInt16LEGo)},
+		{"UnpackInt24", 3, unpackMono(UnpackInt24LE)},
+		{"UnpackInt24Go", 3, unpackMono(unpackInt24LEGo)},
+		{"Deinterleave2Int16", 4, Deinterleave2Int16LE},
+		{"Deinterleave2Int16Go", 4, deinterleave2Int16LEGo},
+		{"Deinterleave2Int24", 6, Deinterleave2Int24LE},
+		{"Deinterleave2Int24Go", 6, deinterleave2Int24LEGo},
 	} {
 		for _, n := range []int{8, 11, 64, 576, 1152, 4096} {
 			b.Run(fmt.Sprintf("%s_%d", op.name, n), func(b *testing.B) {
-				x, y, dst := genI32(n, 1), genI32(n, 2), make([]byte, op.frame*n)
-				b.SetBytes(int64(len(dst)))
+				x, y, buf := genI32(n, 1), genI32(n, 2), make([]byte, op.frame*n)
+				b.SetBytes(int64(len(buf)))
 				for b.Loop() {
-					op.fn(dst, x, y)
+					op.fn(x, y, buf)
 				}
 			})
 		}

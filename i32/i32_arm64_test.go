@@ -215,7 +215,7 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 }
 
 // TestTier3Dispatch_ReachesNEON pins the dispatch state Sum, Abs, DotProduct,
-// the right shifts and the packed interleaves depend on. It has to be a white-box
+// the shifts and the PCM byte functions depend on. It has to be a white-box
 // check: the kernels are bit-identical to the Go references by design, so a
 // dispatcher that silently routed every call to Go would pass every
 // parity test in this package. It must not call t.Parallel(): it reads
@@ -238,11 +238,12 @@ func TestTier3Dispatch_ReachesNEON(t *testing.T) {
 		t.Fatalf("tier-3 NEON thresholds exceed two vector blocks (Sum %d, Abs %d): the ops would not vectorize at the lengths they were written for",
 			minNEONSum, minNEONAbs)
 	}
-	if minNEONDot > 16 || minNEONShiftRight > 16 {
-		t.Fatalf("NEON thresholds exceed two kernel blocks (DotProduct %d, ShiftRight %d)", minNEONDot, minNEONShiftRight)
+	if minNEONDot > 16 || minNEONShiftRight > 16 || minNEONShiftLeft > 16 {
+		t.Fatalf("NEON thresholds exceed two kernel blocks (DotProduct %d, ShiftRight %d, ShiftLeft %d)",
+			minNEONDot, minNEONShiftRight, minNEONShiftLeft)
 	}
-	if minNEONInterleave2LE > 8 {
-		t.Fatalf("the NEON threshold of the packed interleaves is %d, above one 8-frame block", minNEONInterleave2LE)
+	if minNEONPCM > 8 {
+		t.Fatalf("the NEON threshold of the PCM byte functions is %d, above one 8-frame block", minNEONPCM)
 	}
 }
 
@@ -290,12 +291,20 @@ func TestShiftRightNEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	checkShiftRightKernel(t, shiftRightNEON)
+	checkShiftKernel(t, withBias(shiftRightNEON), withBias(shiftRightGo))
 }
 
-func TestInterleave2LENEON_ShortInput(t *testing.T) {
+func TestPCMNEON_ShortInput(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	checkInterleave2LEShort(t, interleave2Int16LENEON, interleave2Int24LENEON)
+	checkPackLEShort(t, interleave2Int16LENEON, interleave2Int24LENEON, packMono(packInt16LENEON), packMono(packInt24LENEON))
+	checkUnpackLEShort(t, deinterleave2Int16LENEON, deinterleave2Int24LENEON, unpackMono(unpackInt16LENEON), unpackMono(unpackInt24LENEON))
+}
+
+func TestShiftLeftNEON_ParityWithGo(t *testing.T) {
+	if !cpu.ARM64.NEON {
+		t.Skip("NEON not available")
+	}
+	checkShiftKernel(t, shiftLeftNEON, shiftLeftGo)
 }

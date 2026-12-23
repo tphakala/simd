@@ -53,6 +53,11 @@ func TestARMv6Kernels_ByteOffsets(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Fatalf("shiftRightI32 n=%d off=%v: got %v, want %v", n, off, got, want)
 			}
+			shiftLeftI32(got[:n], a[:n], pre)
+			shiftLeftGo(want[:n], a[:n], pre)
+			if !slices.Equal(got, want) {
+				t.Fatalf("shiftLeftI32 n=%d off=%v: got %v, want %v", n, off, got, want)
+			}
 		}
 	}
 }
