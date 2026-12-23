@@ -1373,9 +1373,9 @@ left_avx2_tail4:
     JZ   left_avx2_done
 
 left_avx2_scalar:
-    MOVL (SI), R8
-    SHLL CX, R8
-    MOVL R8, (DI)
+    MOVL (SI), AX
+    SHLL CX, AX
+    MOVL AX, (DI)
     ADDQ $4, SI
     ADDQ $4, DI
     DECQ DX
