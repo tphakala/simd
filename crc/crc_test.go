@@ -6,12 +6,11 @@ import (
 	"testing"
 )
 
-// refChecksum16 is an independent byte-at-a-time CRC-16 reference (FLAC poly
-// 0x8005, init 0, MSB-first, no reflection) used as the oracle for parity. It
-// is deliberately the simplest possible implementation.
-func refChecksum16(p []byte) uint16 {
+// refUpdate16 is an independent bit-at-a-time CRC-16 reference (FLAC poly
+// 0x8005, MSB-first, no reflection) that starts at c, used as the oracle for
+// parity. It is deliberately the simplest possible implementation.
+func refUpdate16(c uint16, p []byte) uint16 {
 	const poly = 0x8005
-	var c uint16
 	for _, b := range p {
 		c ^= uint16(b) << 8
 		for range 8 {
@@ -32,18 +31,34 @@ func TestChecksum16CheckVector(t *testing.T) {
 	}
 }
 
-// TestChecksum16ParityScalarReference checks Checksum16 against the independent
-// byte-at-a-time reference across lengths that straddle the 16-byte fold stride,
-// the fold threshold, and odd tails.
-func TestChecksum16ParityScalarReference(t *testing.T) {
+// TestUpdate16CheckVectors pins the standard check values of the CRC-16s that differ
+// from CRC-16/UMTS only in init.
+func TestUpdate16CheckVectors(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		init, want uint16
+	}{
+		{"CRC-16/CMS", 0xFFFF, 0xAEE7},
+		{"CRC-16/DDS-110", 0x800D, 0x9ECF},
+	} {
+		if got := Update16(c.init, []byte("123456789")); got != c.want {
+			t.Errorf("%s: Update16(%#04x, \"123456789\") = %#04x, want %#04x", c.name, c.init, got, c.want)
+		}
+	}
+}
+
+// TestUpdate16ParityScalarReference checks Update16, from 0 (which is Checksum16) and
+// from another value, against the independent bit-at-a-time reference across lengths
+// that straddle the 16-byte fold stride, the fold threshold, and odd tails.
+func TestUpdate16ParityScalarReference(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	for n := 0; n <= 600; n++ {
 		buf := make([]byte, n)
-		for i := range buf {
-			buf[i] = byte(r.Intn(256))
-		}
-		if got, want := Checksum16(buf), refChecksum16(buf); got != want {
-			t.Fatalf("n=%d: Checksum16=%#04x want %#04x", n, got, want)
+		r.Read(buf)
+		for _, start := range []uint16{0, uint16(r.Uint32())} {
+			if got, want := Update16(start, buf), refUpdate16(start, buf); got != want {
+				t.Fatalf("n=%d: Update16(%#04x)=%#04x want %#04x", n, start, got, want)
+			}
 		}
 	}
 }
@@ -57,7 +72,7 @@ func TestChecksum16ParityLargeBuffers(t *testing.T) {
 		for i := range buf {
 			buf[i] = byte(r.Intn(256))
 		}
-		if got, want := Checksum16(buf), refChecksum16(buf); got != want {
+		if got, want := Checksum16(buf), refUpdate16(0, buf); got != want {
 			t.Fatalf("n=%d: Checksum16=%#04x want %#04x", n, got, want)
 		}
 	}
@@ -71,7 +86,7 @@ func TestChecksum16AllByteValues(t *testing.T) {
 		buf[i] = byte(i)
 	}
 	for n := 0; n <= 256; n++ {
-		if got, want := Checksum16(buf[:n]), refChecksum16(buf[:n]); got != want {
+		if got, want := Checksum16(buf[:n]), refUpdate16(0, buf[:n]); got != want {
 			t.Fatalf("n=%d: Checksum16=%#04x want %#04x", n, got, want)
 		}
 	}
@@ -83,8 +98,8 @@ func TestChecksum16ZeroAlloc(t *testing.T) {
 	for i := range buf {
 		buf[i] = byte(i)
 	}
-	if n := testing.AllocsPerRun(100, func() { _ = Checksum16(buf) }); n != 0 {
-		t.Fatalf("Checksum16 allocated %v times per run, want 0", n)
+	if n := testing.AllocsPerRun(100, func() { _ = Update16(Checksum16(buf), buf) }); n != 0 {
+		t.Fatalf("Checksum16 and Update16 allocated %v times per run, want 0", n)
 	}
 }
 
@@ -108,7 +123,7 @@ func BenchmarkChecksum16Scalar(b *testing.B) {
 	}
 	b.SetBytes(int64(len(buf)))
 	for b.Loop() {
-		_ = checksum16Go(buf)
+		_ = update16Go(0, buf)
 	}
 }
 

@@ -149,11 +149,15 @@ import "github.com/tphakala/simd/crc"
 // 0x8005 parameterization FLAC uses; folded 16 bytes at a time with PCLMULQDQ
 // (amd64) / PMULL (arm64), scalar slice-by-16 fallback.
 sum := crc.Checksum16(p) // bit-identical to the scalar reference, zero-alloc
+
+// The same over data that comes in pieces, or with another init than 0.
+sum = crc.Update16(sum, next)
 ```
 
 | Function          | Description                              | Acceleration                       |
 | ----------------- | ---------------------------------------- | ---------------------------------- |
 | `Checksum16(p)`   | CRC-16 (poly 0x8005, MSB-first; used by FLAC) | PCLMULQDQ / PMULL carry-less fold |
+| `Update16(crc, p)` | The same, continued from `crc` over `p`      | PCLMULQDQ / PMULL carry-less fold |
 
 ### `f64` - float64 Operations
 
