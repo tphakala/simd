@@ -200,16 +200,23 @@ type Tier struct {
 // ForTiers runs run once for each tier the host can take. tiers lists every flag the
 // dispatchers test, best first. The first run has them as the host set them, each later one has
 // the best flag of the run before cleared, and the last one, named Go, has none left. The
-// flags are set again when t ends.
+// flags are set again when ForTiers returns. run must not call t.Parallel, because the tiers share
+// the flags of the package.
 func ForTiers(t *testing.T, tiers []Tier, run func(t *testing.T)) {
 	t.Helper()
+	var cleared []*bool
+	defer func() {
+		for _, flag := range cleared {
+			*flag = true
+		}
+	}()
 	for _, tier := range tiers {
 		if !*tier.Flag {
 			continue
 		}
 		t.Run(tier.Name, run)
 		*tier.Flag = false
-		t.Cleanup(func() { *tier.Flag = true })
+		cleared = append(cleared, tier.Flag)
 	}
 	t.Run("Go", run)
 }
