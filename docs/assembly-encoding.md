@@ -91,10 +91,9 @@ The `.S4` forms behave the same way. Spot-checked against `f32/f32_arm64.s`:
 emits `0x4E811802`, and `VFMLA V4.S4, V2.S4, V0.S4` emits `0x4E24CC40`, each
 identical to the `WORD` that file already carries for those operands.
 
-A grep for these mnemonics at the start of a line finds no use anywhere in the
-tree: every occurrence is a `WORD`. That is consistency with the neighbouring
-instructions in kernels that hand-encode anyway, not a toolchain constraint. A new
-kernel with no other `WORD` in it should use the mnemonics.
+Most kernels in the tree write a `WORD` for them. That is consistency with the
+neighbouring instructions in kernels that hand-encode anyway, not a toolchain
+constraint. A new kernel with no other `WORD` in it should use the mnemonics.
 
 One caveat if you do. `TestNoFMAContract` forbids a fused multiply-add in the
 kernels listed in `singleRoundingKernels`, and it sees a `WORD` through its decoded

@@ -8,9 +8,9 @@
 // move 32-bit lanes by bit pattern, so these kernels are the int32 counterparts
 // of interleave2NEON / deinterleave2NEON in ../f32/f32_arm64.s with identical
 // vector bodies; only the scalar tails differ (integer MOVW instead of FMOVS).
-// The ZIP/UZP instructions are hand-encoded as WORD because the Go assembler
-// lacks mnemonics for them; the trailing comment is the decoded form and is
-// cross-checked by asmcheck_test.go.
+// They write ZIP and UZP as WORD, as the f32 kernels do, although the Go assembler
+// has the mnemonics; the trailing comment is the decoded form and is cross-checked
+// by asmcheck_test.go.
 
 // func interleave2NEON(dst, a, b []int32)
 // Interleaves: dst[0]=a[0], dst[1]=b[0], dst[2]=a[1], dst[3]=b[1], ...

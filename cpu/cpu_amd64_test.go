@@ -53,8 +53,8 @@ func TestDetectX86_GatesVEXFeatures(t *testing.T) {
 }
 
 // TestDetectX86_MapsPlainFlags pins every flag that detectX86 copies to the x/sys bit of the same
-// name. LZCNT is the one where a mix-up would be silent: without it the encoding runs as BSR
-// instead of faulting, and gives another result.
+// name. A mix-up can be silent: a CPU without LZCNT runs the encoding as BSR instead of
+// faulting, and gets another result.
 //
 // It must not call t.Parallel(): it sets x/sys's package-level flags.
 func TestDetectX86_MapsPlainFlags(t *testing.T) {
