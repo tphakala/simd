@@ -156,27 +156,38 @@ func ungatedDispatches(kernel string, pf *pkgFuncs, idents map[string]bool) (ung
 	return ungated, refs
 }
 
-// bindLocals returns a view of pf in which the variables the named function assigns resolve to
-// the expressions they are assigned, as in
-// `useAVX := !useAVX512 && cpu.X86.AVX && cpu.X86.FMA`, which f32's indexed batch dot tests in an
-// early-out guard.
+// bindLocals returns a view of pf in which a local of the named function resolves to the
+// expression that defines it, as in `useAVX := !useAVX512 && cpu.X86.AVX && cpu.X86.FMA`, which
+// f32's indexed batch dot tests in an early-out guard.
 //
-// Locals are collected function-wide rather than only up to the reference. That
-// cannot manufacture a gate: an assignment only matters when the identifier also
-// appears in a condition that dominates the reference, and dominance is decided
-// separately. It does mean a reassigned or shadowed name resolves to whichever
-// binding is seen last, which no dispatch function in this repo does.
+// It does not look at positions or scopes, so an assignment could come after the test it seems to
+// explain, or belong to another variable of that name. A name therefore resolves to nothing, and
+// proves nothing, if it is a parameter or is assigned more than once.
 func bindLocals(pf *pkgFuncs, name string) *pkgFuncs {
 	bound := &pkgFuncs{funcs: pf.funcs, varInits: maps.Clone(pf.varInits)}
-	ast.Inspect(pf.funcs[name].Body, func(n ast.Node) bool {
+	fn, seen := pf.funcs[name], map[string]bool{}
+	for _, field := range fn.Type.Params.List {
+		for _, id := range field.Names {
+			seen[id.Name] = true
+			delete(bound.varInits, id.Name)
+		}
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		as, ok := n.(*ast.AssignStmt)
-		if !ok || len(as.Lhs) != len(as.Rhs) {
+		if !ok {
 			return true
 		}
 		for i, lhs := range as.Lhs {
-			if id, ok := lhs.(*ast.Ident); ok {
-				bound.varInits[id.Name] = as.Rhs[i]
+			id, ok := lhs.(*ast.Ident)
+			if !ok {
+				continue
 			}
+			if as.Tok == token.DEFINE && len(as.Lhs) == len(as.Rhs) && !seen[id.Name] {
+				bound.varInits[id.Name] = as.Rhs[i]
+			} else {
+				delete(bound.varInits, id.Name)
+			}
+			seen[id.Name] = true
 		}
 		return true
 	})

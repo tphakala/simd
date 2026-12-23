@@ -267,6 +267,38 @@ func d(n int) { ok := cpu.X86.AVX && n > 8; if ok { kernel() } }
 `,
 		},
 		{
+			name: "a parameter that is assigned a gate after the test is refused",
+			body: `
+func d(ok bool) { if ok { kernel() }; ok = cpu.X86.AVX; _ = ok }
+func e() { d(true) }
+`,
+			wantUngated: 1,
+		},
+		{
+			name: "a parameter with the name of a package gate is refused",
+			body: `
+var hasAVX = cpu.X86.AVX
+func d(hasAVX bool) { if hasAVX { kernel() } }
+func e() { d(true) }
+`,
+			wantUngated: 1,
+		},
+		{
+			name: "a local that hides a package gate with something else is refused",
+			body: `
+var hasAVX = cpu.X86.AVX
+func d(f func() (int, bool)) { if _, hasAVX := f(); hasAVX { kernel() } }
+`,
+			wantUngated: 1,
+		},
+		{
+			name: "a local that is assigned twice is refused",
+			body: `
+func d() { ok := true; if ok { kernel() }; ok = cpu.X86.AVX; _ = ok }
+`,
+			wantUngated: 1,
+		},
+		{
 			name: "a helper called only from gated code is accepted",
 			body: `
 func k() { kernel() }
