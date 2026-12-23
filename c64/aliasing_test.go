@@ -10,7 +10,7 @@ import (
 // Aliasing sweep for the c64 exact-overlay contract (issue #221). Each element-
 // wise op is run once into a separate destination and once with the destination
 // overlaid on an input, then bit-compared (real and imaginary parts) under every
-// bound kernel tier. It asserts nothing about how a shifted overlay (dst offset
+// kernel tier. It asserts nothing about how a shifted overlay (dst offset
 // from an input) corrupts: that pattern is undefined and varies with kernel
 // width and length.
 
@@ -43,7 +43,7 @@ func c64AliasCases() []aliastest.Case {
 	}
 }
 
-// TestAliasingSweep drives the exact-overlay sweep across every bound kernel.
+// TestAliasingSweep drives the exact-overlay sweep across every kernel tier.
 func TestAliasingSweep(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
@@ -52,7 +52,7 @@ func TestAliasingSweep(t *testing.T) {
 }
 
 // TestAliasingZeroAlloc asserts the in-place overlay path is allocation-free for
-// every swept op under each bound tier.
+// every swept op under each tier.
 func TestAliasingZeroAlloc(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()

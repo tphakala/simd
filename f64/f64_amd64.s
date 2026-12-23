@@ -430,7 +430,7 @@ addsc_avx_done:
 // func affineAVX(dst, a []float64, alpha, beta float64)
 // dst[i] = alpha*a[i] + beta. Split rounding (VMULPD then VADDPD, two roundings),
 // bit-identical to scaleAVX then addScalarAVX. Never fuse to VFMADD: this kernel is
-// assigned by the initAVXNoFMA tier (AVX without FMA3) so it must stay FMA-free, and
+// behind hasAVX, which CPUs without FMA3 have, so it must stay FMA-free, and
 // the two-rounding result is a numeric contract (mirrors the f32 #156 no-fuse guard).
 TEXT ·affineAVX(SB), NOSPLIT, $0-64
     MOVQ dst_base+0(FP), DX

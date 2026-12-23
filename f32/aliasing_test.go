@@ -13,9 +13,9 @@ import (
 // runs the operation twice at each length in aliastest.Sizes: once into a
 // separate destination, once with the destination physically overlaid on an
 // input, and asserts the two results are bit-identical. forTiers forces each
-// amd64 function-pointer dispatch tier and both the Go and NEON arm64 paths. A
-// few f32 ops (CopySign, AbsPow34, PairSumScaleAdd, and the transcendentals) dispatch through an
-// inline CPU-feature branch the harness cannot rebind; the size sweep still runs
+// amd64 tier and both the Go and NEON arm64 paths. Many f32 ops, such as CopySign,
+// ReLU, MulComplex, BiquadCascade and the transcendentals, test cpu.X86 directly,
+// which forTiers does not change; the size sweep still runs
 // their Go and native-SIMD kernels, and TestAliasingDirectKernels (amd64)
 // exercises the CopySign and AbsPow34 SSE and Go kernels that an AVX host would
 // otherwise never reach.
@@ -115,7 +115,7 @@ func f32AliasCases() []aliastest.Case {
 	}
 }
 
-// TestAliasingSweep drives the exact-overlay sweep across every bound kernel.
+// TestAliasingSweep drives the exact-overlay sweep across every kernel tier.
 func TestAliasingSweep(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
@@ -128,7 +128,7 @@ func TestAliasingSweep(t *testing.T) {
 }
 
 // TestAliasingZeroAlloc asserts the in-place overlay path is allocation-free for
-// every swept op under each bound tier, enforcing the package zero-allocation
+// every swept op under each tier, enforcing the package zero-allocation
 // contract on the aliasing path specifically (not only the separate-dst path the
 // existing primitive tests cover).
 func TestAliasingZeroAlloc(t *testing.T) {
@@ -172,8 +172,7 @@ func allocSplitComplex(t *testing.T, name string, op func(dstRe, dstIm, aRe, aIm
 // sweepAddScaled checks AddScaled's documented in-place overlay: s may equal dst
 // exactly (the self-scaling dst[i] += alpha*dst[i]). AddScaled does not fit the
 // generic Unary/Binary shapes because dst is a read-modify-write accumulator, so
-// it gets a bespoke check. AddScaled is function-pointer dispatched, so forTiers
-// forces its tiers.
+// it gets a bespoke check. forTiers forces its tiers.
 func sweepAddScaled(t *testing.T) {
 	t.Helper()
 	const alpha = 1.5
@@ -194,7 +193,7 @@ func sweepAddScaled(t *testing.T) {
 // equal a, b, or both (dst[i] += a[i]*b[i], a read-modify-write accumulator).
 // Like sweepAddScaled it seeds the reference and the overlay from identical
 // initial state, since dst is an accumulator and does not fit the generic
-// BinaryCase oracle. MulAdd dispatches through the FMA function pointer, so
+// BinaryCase oracle. MulAdd shares its dispatcher with FMA, so
 // forTiers forces its tiers.
 func sweepMulAdd(t *testing.T) {
 	t.Helper()

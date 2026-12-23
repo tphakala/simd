@@ -12,196 +12,162 @@ const (
 	minAVX512Elements = 4
 )
 
-// Function pointer types for SIMD operations
-type (
-	binaryOpFunc  func(dst, a, b []complex128)
-	reduceFunc    func(a, b []complex128) complex128
-	scaleFunc     func(dst, a []complex128, s complex128)
-	unaryAbsFunc  func(dst []float64, a []complex128)
-	unaryConjFunc func(dst, a []complex128)
-	fromRealFunc  func(dst []complex128, src []float64)
-)
-
-// Function pointers - assigned at init time based on CPU features
+// The CPU features the dispatchers test, best first. A new flag also goes into the list in
+// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags).
+//
+// The dispatchers call the kernels directly. A call through a function value defeats
+// //go:noescape, and the caller's stack buffers then move to the heap (#326).
+//
+// A case that names hasAVX512 and hasAVXFMA runs the AVX kernel on both tiers, because the
+// operation has no AVX-512 kernel (#75, #96). A kernel that needs no FMA sits behind hasAVX, so a
+// CPU with AVX and without FMA runs it.
 var (
-	mulImpl            binaryOpFunc
-	mulConjImpl        binaryOpFunc
-	dotProductImpl     reduceFunc
-	dotProductConjImpl reduceFunc
-	scaleImpl          scaleFunc
-	addImpl            binaryOpFunc
-	subImpl            binaryOpFunc
-	absImpl            unaryAbsFunc
-	absSqImpl          unaryAbsFunc
-	conjImpl           unaryConjFunc
-	fromRealImpl       fromRealFunc
+	hasAVX512 = cpu.X86.AVX512F && cpu.X86.AVX512VL
+	hasAVXFMA = cpu.X86.AVX && cpu.X86.FMA
+	hasAVX    = cpu.X86.AVX
+	hasSSE2   = cpu.X86.SSE2
 )
 
-func init() {
-	bindHostTier()
-}
-
-// bindHostTier assigns the dispatch tier the host's CPU features select. init
-// calls it, and a test that calls a tier function directly registers
-// t.Cleanup(bindHostTier) to put the host's tier back (aliastest.ForTiers
-// registers its own rebind). It reads cpu.X86 when called, so a test that also
-// changes a cpu flag must register t.Cleanup(bindHostTier) before the cleanup
-// that restores the flag: cleanups run last in, first out.
-func bindHostTier() {
-	selectImpl(
-		cpu.X86.AVX512F && cpu.X86.AVX512VL,
-		cpu.X86.AVX && cpu.X86.FMA,
-		cpu.X86.AVX,
-		cpu.X86.SSE2,
-	)
-}
-
-// selectImpl assigns the operation implementations from CPU feature predicates.
-// Priority: AVX-512 > AVX+FMA > AVX (no FMA) > SSE2 > Go.
-// It is split out from init so the dispatch priority can be unit-tested on any
-// host, including the AVX-without-FMA path that never runs on FMA-capable CI.
-func selectImpl(avx512, avxFMA, avx, sse2 bool) {
+func mul128(dst, a, b []complex128) {
 	switch {
-	case avx512:
-		initAVX512()
-	case avxFMA:
-		initAVX()
-	case avx:
-		initAVXNoFMA()
-	case sse2:
-		initSSE2()
+	case hasAVX512:
+		mulAVX512(dst, a, b)
+	case hasAVXFMA:
+		mulAVX(dst, a, b)
+	case hasSSE2:
+		mulSSE2(dst, a, b)
 	default:
-		initGo()
+		mulGo(dst, a, b)
 	}
 }
 
-func initAVX512() {
-	mulImpl = mulAVX512
-	mulConjImpl = mulConjAVX512
-	// No AVX-512 dot kernels yet (no AVX-512 hardware to verify; see #75/#96):
-	// reuse the AVX kernels so the tier still gets the speedup.
-	dotProductImpl = dotProductAVX
-	dotProductConjImpl = dotProductConjAVX
-	scaleImpl = scaleAVX512
-	addImpl = addAVX512
-	subImpl = subAVX512
-	absImpl = absAVX512
-	absSqImpl = absSqAVX512
-	conjImpl = conjAVX512
-	fromRealImpl = fromRealAVX512
-}
-
-func initAVX() {
-	mulImpl = mulAVX
-	mulConjImpl = mulConjAVX
-	dotProductImpl = dotProductAVX
-	dotProductConjImpl = dotProductConjAVX
-	scaleImpl = scaleAVX
-	addImpl = addAVX
-	subImpl = subAVX
-	absImpl = absAVX
-	absSqImpl = absSqAVX
-	conjImpl = conjAVX
-	fromRealImpl = fromRealAVX
-}
-
-// initAVXNoFMA runs on AVX-capable CPUs that lack FMA (rare but possible:
-// some early Sandy/Ivy Bridge generations, certain Atom/Pentium SKUs).
-// The mul/mulConj/scale AVX kernels depend on VFMADDSUB213PD, so they fall
-// back to SSE2; the FMA-free AVX kernels (add/sub/abs/absSq/conj) stay on AVX.
-func initAVXNoFMA() {
-	mulImpl = mulSSE2
-	mulConjImpl = mulConjSSE2
-	scaleImpl = scaleSSE2
-	// The dot kernels use VFMADDSUB213PD as well, so they follow mul/mulConj
-	// down to SSE2 on AVX-without-FMA parts.
-	dotProductImpl = dotProductSSE2
-	dotProductConjImpl = dotProductConjSSE2
-	addImpl = addAVX
-	subImpl = subAVX
-	absImpl = absAVX
-	absSqImpl = absSqAVX
-	conjImpl = conjAVX
-	// FromReal is pure interleaving (no FMA), so the AVX kernel is safe here.
-	fromRealImpl = fromRealAVX
-}
-
-func initSSE2() {
-	mulImpl = mulSSE2
-	mulConjImpl = mulConjSSE2
-	scaleImpl = scaleSSE2
-	dotProductImpl = dotProductSSE2
-	dotProductConjImpl = dotProductConjSSE2
-	addImpl = addSSE2
-	subImpl = subSSE2
-	absImpl = absSSE2
-	absSqImpl = absSqSSE2
-	conjImpl = conjSSE2
-	fromRealImpl = fromRealSSE2
-}
-
-func initGo() {
-	mulImpl = mulGo
-	mulConjImpl = mulConjGo
-	dotProductImpl = dotProductGo
-	dotProductConjImpl = dotProductConjGo
-	scaleImpl = scaleGo
-	addImpl = addGo
-	subImpl = subGo
-	absImpl = absGo
-	absSqImpl = absSqGo
-	conjImpl = conjGo
-	fromRealImpl = fromRealGo
-}
-
-// Dispatch functions - call function pointers (zero overhead after init)
-
-func mul128(dst, a, b []complex128) {
-	mulImpl(dst, a, b)
-}
-
 func mulConj128(dst, a, b []complex128) {
-	mulConjImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		mulConjAVX512(dst, a, b)
+	case hasAVXFMA:
+		mulConjAVX(dst, a, b)
+	case hasSSE2:
+		mulConjSSE2(dst, a, b)
+	default:
+		mulConjGo(dst, a, b)
+	}
 }
 
 func dotProduct128(a, b []complex128) complex128 {
-	return dotProductImpl(a, b)
+	switch {
+	case hasAVX512, hasAVXFMA:
+		return dotProductAVX(a, b)
+	case hasSSE2:
+		return dotProductSSE2(a, b)
+	default:
+		return dotProductGo(a, b)
+	}
 }
 
 func dotProductConj128(a, b []complex128) complex128 {
-	return dotProductConjImpl(a, b)
+	switch {
+	case hasAVX512, hasAVXFMA:
+		return dotProductConjAVX(a, b)
+	case hasSSE2:
+		return dotProductConjSSE2(a, b)
+	default:
+		return dotProductConjGo(a, b)
+	}
 }
 
 func scale128(dst, a []complex128, s complex128) {
-	scaleImpl(dst, a, s)
+	switch {
+	case hasAVX512:
+		scaleAVX512(dst, a, s)
+	case hasAVXFMA:
+		scaleAVX(dst, a, s)
+	case hasSSE2:
+		scaleSSE2(dst, a, s)
+	default:
+		scaleGo(dst, a, s)
+	}
 }
 
 func add128(dst, a, b []complex128) {
-	addImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		addAVX512(dst, a, b)
+	case hasAVX:
+		addAVX(dst, a, b)
+	case hasSSE2:
+		addSSE2(dst, a, b)
+	default:
+		addGo(dst, a, b)
+	}
 }
 
 func sub128(dst, a, b []complex128) {
-	subImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		subAVX512(dst, a, b)
+	case hasAVX:
+		subAVX(dst, a, b)
+	case hasSSE2:
+		subSSE2(dst, a, b)
+	default:
+		subGo(dst, a, b)
+	}
 }
 
 func abs128(dst []float64, a []complex128) {
-	absImpl(dst, a)
+	switch {
+	case hasAVX512:
+		absAVX512(dst, a)
+	case hasAVX:
+		absAVX(dst, a)
+	case hasSSE2:
+		absSSE2(dst, a)
+	default:
+		absGo(dst, a)
+	}
 }
 
 func absSq128(dst []float64, a []complex128) {
-	absSqImpl(dst, a)
+	switch {
+	case hasAVX512:
+		absSqAVX512(dst, a)
+	case hasAVX:
+		absSqAVX(dst, a)
+	case hasSSE2:
+		absSqSSE2(dst, a)
+	default:
+		absSqGo(dst, a)
+	}
 }
 
 func conj128(dst, a []complex128) {
-	conjImpl(dst, a)
+	switch {
+	case hasAVX512:
+		conjAVX512(dst, a)
+	case hasAVX:
+		conjAVX(dst, a)
+	case hasSSE2:
+		conjSSE2(dst, a)
+	default:
+		conjGo(dst, a)
+	}
 }
 
 func fromReal128(dst []complex128, src []float64) {
-	fromRealImpl(dst, src)
+	switch {
+	case hasAVX512:
+		fromRealAVX512(dst, src)
+	case hasAVX:
+		fromRealAVX(dst, src)
+	case hasSSE2:
+		fromRealSSE2(dst, src)
+	default:
+		fromRealGo(dst, src)
+	}
 }
 
-// mulReal128 has no SIMD kernel yet; wire a mulRealImpl function pointer here
-// when one lands (see issue #259).
+// mulReal128 has no SIMD kernel yet (see issue #259).
 func mulReal128(dst, a []complex128, s []float64) {
 	mulRealGo(dst, a, s)
 }

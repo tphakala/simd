@@ -206,14 +206,6 @@ func TestConvolveDecimate_Parity(t *testing.T) {
 // the per-window dot exactly. This holds on every backend (asm vs asm, Go vs Go)
 // and proves the fusion changes nothing numerically versus the code it replaces.
 func TestConvolveDecimate_MatchesDotProductUnsafe(t *testing.T) {
-	checkConvolveDecimateExact(t)
-}
-
-// checkConvolveDecimateExact runs the bit-exact oracle against the currently
-// selected backend. It is shared with the amd64 per-backend test, which swaps
-// the dispatch pointers to exercise SSE / Go / AVX-512 on one machine.
-func checkConvolveDecimateExact(t *testing.T) {
-	t.Helper()
 	rng := rand.New(rand.NewSource(0xC0FFEE))
 	randSlice := func(n int) []float32 {
 		s := make([]float32, n)

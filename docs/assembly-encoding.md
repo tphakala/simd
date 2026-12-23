@@ -144,12 +144,11 @@ assembly guide and follows the reference for the full rationale:
   `asmcheck_amd64_gate_test.go`, #200). The Go guard selecting an AVX2 kernel must
   actually require AVX2, checked by dominance over the dispatch rather than by the
   word appearing somewhere in the function.
-- **Dispatch versus body, FMA3** (`TestAmd64InitTierFMA` and
-  `TestAmd64KernelDispatchRequiresFMA`, `asmcheck_amd64_fma_test.go`, #201).
+- **Dispatch versus body, FMA3** (`TestAmd64KernelDispatchRequiresFMA`,
+  `asmcheck_amd64_fma_test.go`, #201).
   `cpu.X86.FMA` is a CPUID bit separate from AVX, so a `VFMADD`-family instruction
-  needs its own conjunct in the guard. A kernel using one may not be assigned by
-  `initAVXNoFMA`, `initSSE`, `initSSE2` or `initGo`, nor dispatched from a branch
-  testing only `cpu.X86.AVX`.
+  needs its own conjunct in the guard. A kernel using one may not be
+  dispatched from a branch testing only `cpu.X86.AVX`.
 - **Dispatch versus body, AVX** (`TestAmd64KernelDispatchRequiresAVX`,
   `asmcheck_amd64_avx_test.go`). A kernel with any VEX or EVEX encoding, including
   a 128-bit one such as `VMOVD`, must be dispatched only behind `cpu.X86.AVX` or a

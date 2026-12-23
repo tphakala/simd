@@ -471,3 +471,27 @@ func TestVectorPathConvert32(t *testing.T) {
 		}
 	}
 }
+
+// TestVectorPathEveryTier repeats the parity tests of the operations with more than one kernel
+// on every tier the host can take. A dispatcher that calls another operation's kernel on one of the
+// lower tiers then fails on this host too.
+func TestVectorPathEveryTier(t *testing.T) {
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		t.Run("Binary", TestVectorPathBinary32)
+		t.Run("Unary", TestVectorPathUnary32)
+		t.Run("Round", TestVectorPathRound32)
+		t.Run("Scalar", TestVectorPathScalar32)
+		t.Run("Clamp", TestVectorPathClamp32)
+		t.Run("AddScaled", TestVectorPathAddScaled32)
+		t.Run("AccumulateAdd", TestVectorPathAccumulateAdd32)
+		t.Run("FMA", TestVectorPathFMA32)
+		t.Run("Reductions", TestVectorPathReductions32)
+		t.Run("Dot", TestVectorPathDot32)
+		t.Run("Variance", TestVectorPathVariance32)
+		t.Run("Interleave2", TestVectorPathInterleave2_32)
+		t.Run("MaxAbs", TestMaxAbsParity)
+		t.Run("ConvolveDecimate", TestConvolveDecimate_MatchesDotProductUnsafe)
+		t.Run("ConvolveValidMaxAbs", TestConvolveValidMaxAbs)
+	})
+}

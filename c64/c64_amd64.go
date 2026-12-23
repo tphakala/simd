@@ -4,153 +4,161 @@ package c64
 
 import "github.com/tphakala/simd/cpu"
 
-// Function pointer types for SIMD operations
-type (
-	binaryOpFunc  func(dst, a, b []complex64)
-	reduceFunc    func(a, b []complex64) complex64
-	scaleFunc     func(dst, a []complex64, s complex64)
-	unaryAbsFunc  func(dst []float32, a []complex64)
-	unaryConjFunc func(dst, a []complex64)
-	fromRealFunc  func(dst []complex64, src []float32)
-)
-
-// Function pointers - assigned at init time based on CPU features
+// The CPU features the dispatchers test, best first. A new flag also goes into the list in
+// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags).
+//
+// The dispatchers call the kernels directly. A call through a function value defeats
+// //go:noescape, and the caller's stack buffers then move to the heap (#326).
+//
+// A case that names hasAVX512 and hasAVXFMA runs the AVX kernel on both tiers, because the
+// operation has no AVX-512 kernel (#75, #96). The kernels named ...SSE2 use BLENDPS, which is
+// SSE4.1.
 var (
-	mulImpl            binaryOpFunc
-	mulConjImpl        binaryOpFunc
-	dotProductImpl     reduceFunc
-	dotProductConjImpl reduceFunc
-	scaleImpl          scaleFunc
-	addImpl            binaryOpFunc
-	subImpl            binaryOpFunc
-	absImpl            unaryAbsFunc
-	absSqImpl          unaryAbsFunc
-	conjImpl           unaryConjFunc
-	fromRealImpl       fromRealFunc
+	hasAVX512 = cpu.X86.AVX512F && cpu.X86.AVX512VL
+	hasAVXFMA = cpu.X86.AVX && cpu.X86.FMA
+	hasSSE41  = cpu.X86.SSE41
 )
 
-func init() {
-	// Select optimal implementation based on CPU features
-	// Priority: AVX-512 > AVX+FMA > SSE4.1 > Go
-	// Note: "SSE2" routines use BLENDPS which requires SSE4.1
+func mul64(dst, a, b []complex64) {
 	switch {
-	case cpu.X86.AVX512F && cpu.X86.AVX512VL:
-		initAVX512()
-	case cpu.X86.AVX && cpu.X86.FMA:
-		initAVX()
-	case cpu.X86.SSE41:
-		initSSE2() // Misnamed - actually uses SSE4.1 (BLENDPS)
+	case hasAVX512:
+		mulAVX512(dst, a, b)
+	case hasAVXFMA:
+		mulAVX(dst, a, b)
+	case hasSSE41:
+		mulSSE2(dst, a, b)
 	default:
-		initGo()
+		mulGo(dst, a, b)
 	}
 }
 
-func initAVX512() {
-	mulImpl = mulAVX512
-	mulConjImpl = mulConjAVX512
-	// No AVX-512 dot kernels yet (no AVX-512 hardware to verify; see #75/#96):
-	// reuse the AVX kernels so the tier still gets the speedup.
-	dotProductImpl = dotProductAVX
-	dotProductConjImpl = dotProductConjAVX
-	scaleImpl = scaleAVX512
-	addImpl = addAVX512
-	subImpl = subAVX512
-	absImpl = absAVX512
-	absSqImpl = absSqAVX512
-	conjImpl = conjAVX512
-	fromRealImpl = fromRealAVX512
-}
-
-func initAVX() {
-	mulImpl = mulAVX
-	mulConjImpl = mulConjAVX
-	dotProductImpl = dotProductAVX
-	dotProductConjImpl = dotProductConjAVX
-	scaleImpl = scaleAVX
-	addImpl = addAVX
-	subImpl = subAVX
-	absImpl = absAVX
-	absSqImpl = absSqAVX
-	conjImpl = conjAVX
-	fromRealImpl = fromRealAVX
-}
-
-func initSSE2() {
-	mulImpl = mulSSE2
-	mulConjImpl = mulConjSSE2
-	dotProductImpl = dotProductSSE2
-	dotProductConjImpl = dotProductConjSSE2
-	scaleImpl = scaleSSE2
-	addImpl = addSSE2
-	subImpl = subSSE2
-	absImpl = absSSE2
-	absSqImpl = absSqSSE2
-	conjImpl = conjSSE2
-	fromRealImpl = fromRealSSE2
-}
-
-func initGo() {
-	mulImpl = mulGo
-	mulConjImpl = mulConjGo
-	dotProductImpl = dotProductGo
-	dotProductConjImpl = dotProductConjGo
-	scaleImpl = scaleGo
-	addImpl = addGo
-	subImpl = subGo
-	absImpl = absGo
-	absSqImpl = absSqGo
-	conjImpl = conjGo
-	fromRealImpl = fromRealGo
-}
-
-// Dispatch functions - call function pointers (zero overhead after init)
-
-func mul64(dst, a, b []complex64) {
-	mulImpl(dst, a, b)
-}
-
 func mulConj64(dst, a, b []complex64) {
-	mulConjImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		mulConjAVX512(dst, a, b)
+	case hasAVXFMA:
+		mulConjAVX(dst, a, b)
+	case hasSSE41:
+		mulConjSSE2(dst, a, b)
+	default:
+		mulConjGo(dst, a, b)
+	}
 }
 
 func dotProduct64(a, b []complex64) complex64 {
-	return dotProductImpl(a, b)
+	switch {
+	case hasAVX512, hasAVXFMA:
+		return dotProductAVX(a, b)
+	case hasSSE41:
+		return dotProductSSE2(a, b)
+	default:
+		return dotProductGo(a, b)
+	}
 }
 
 func dotProductConj64(a, b []complex64) complex64 {
-	return dotProductConjImpl(a, b)
+	switch {
+	case hasAVX512, hasAVXFMA:
+		return dotProductConjAVX(a, b)
+	case hasSSE41:
+		return dotProductConjSSE2(a, b)
+	default:
+		return dotProductConjGo(a, b)
+	}
 }
 
 func scale64(dst, a []complex64, s complex64) {
-	scaleImpl(dst, a, s)
+	switch {
+	case hasAVX512:
+		scaleAVX512(dst, a, s)
+	case hasAVXFMA:
+		scaleAVX(dst, a, s)
+	case hasSSE41:
+		scaleSSE2(dst, a, s)
+	default:
+		scaleGo(dst, a, s)
+	}
 }
 
 func add64(dst, a, b []complex64) {
-	addImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		addAVX512(dst, a, b)
+	case hasAVXFMA:
+		addAVX(dst, a, b)
+	case hasSSE41:
+		addSSE2(dst, a, b)
+	default:
+		addGo(dst, a, b)
+	}
 }
 
 func sub64(dst, a, b []complex64) {
-	subImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		subAVX512(dst, a, b)
+	case hasAVXFMA:
+		subAVX(dst, a, b)
+	case hasSSE41:
+		subSSE2(dst, a, b)
+	default:
+		subGo(dst, a, b)
+	}
 }
 
 func abs64(dst []float32, a []complex64) {
-	absImpl(dst, a)
+	switch {
+	case hasAVX512:
+		absAVX512(dst, a)
+	case hasAVXFMA:
+		absAVX(dst, a)
+	case hasSSE41:
+		absSSE2(dst, a)
+	default:
+		absGo(dst, a)
+	}
 }
 
 func absSq64(dst []float32, a []complex64) {
-	absSqImpl(dst, a)
+	switch {
+	case hasAVX512:
+		absSqAVX512(dst, a)
+	case hasAVXFMA:
+		absSqAVX(dst, a)
+	case hasSSE41:
+		absSqSSE2(dst, a)
+	default:
+		absSqGo(dst, a)
+	}
 }
 
 func conj64(dst, a []complex64) {
-	conjImpl(dst, a)
+	switch {
+	case hasAVX512:
+		conjAVX512(dst, a)
+	case hasAVXFMA:
+		conjAVX(dst, a)
+	case hasSSE41:
+		conjSSE2(dst, a)
+	default:
+		conjGo(dst, a)
+	}
 }
 
 func fromReal64(dst []complex64, src []float32) {
-	fromRealImpl(dst, src)
+	switch {
+	case hasAVX512:
+		fromRealAVX512(dst, src)
+	case hasAVXFMA:
+		fromRealAVX(dst, src)
+	case hasSSE41:
+		fromRealSSE2(dst, src)
+	default:
+		fromRealGo(dst, src)
+	}
 }
 
-// mulReal64 has no SIMD kernel yet; wire a mulRealImpl function pointer here
-// when one lands (see issue #259).
+// mulReal64 has no SIMD kernel yet (see issue #259).
 func mulReal64(dst, a []complex64, s []float32) {
 	mulRealGo(dst, a, s)
 }

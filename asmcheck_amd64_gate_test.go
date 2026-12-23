@@ -25,6 +25,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,8 +54,8 @@ var avx2GateIdents = map[string]bool{
 // AVX-512 extension also implements FMA3, which is what lets an AVX-512 tier
 // carry FMA kernels without naming FMA. AVX2 is deliberately NOT here: it is a
 // separate CPUID bit, and although no shipping part has AVX2 without FMA3, the
-// architecture does not require the pairing and this repo's whole reason for an
-// initAVXNoFMA tier is that the two axes are independent.
+// architecture does not require the pairing, and f64 and c128 test hasAVX next to
+// hasAVXFMA because the two axes are independent.
 var fmaGateIdents = map[string]bool{
 	"FMA": true, "AVX512F": true, "AVX512VL": true,
 }
@@ -95,9 +96,9 @@ func TestAmd64KernelDispatchRequiresAVX2(t *testing.T) {
 		pkgDir := filepath.Dir(file)
 
 		for _, k := range asmcheck.ScanX86Source(string(src)) {
-			// AVX-512 kernels are selected by whole init tiers rather than by a
-			// per-call branch, which this dominance check does not model. They
-			// are covered by the ISA test's name-versus-body assertion.
+			// AVX-512 kernels have no axis of their own: one behind the wrong flag
+			// faults in the tests of the first host without AVX-512. The ISA test
+			// compares their names with their bodies.
 			if k.Level != asmcheck.X86LevelAVX2 {
 				continue
 			}
@@ -141,17 +142,12 @@ func ungatedDispatches(kernel string, pf *pkgFuncs, idents map[string]bool) (ung
 		}
 		for _, path := range referencePaths(fn, kernel) {
 			refs++
-			if dominatedByGate(path, bindParams(pf, name), idents) {
+			if dominatedByGate(path, bindLocals(pf, name), idents) {
 				continue
 			}
-			// The guard may sit one frame up. Three shapes in this repo put it
-			// there: the initXxx tier assigners, whose selecting case lives in
-			// the tier switch; helpers such as dotProductBatchKernel that take
-			// the tier decision as a bool parameter and are only ever called
-			// from an already-gated branch; and a bool-parameter helper that is
-			// also called with a literal false from the non-SIMD tiers, which
-			// interleave2Kernels is in f32.
-			if callSitesGated(name, pf, idents, 0) || deadArgSitesGated(fn, path, pf, idents) {
+			// The guard may sit further up, as in a helper such as
+			// dotProductBatchKernel that is only called from a gated branch.
+			if callSitesGated(name, pf, idents, 0) {
 				continue
 			}
 			ungated = append(ungated, name)
@@ -160,162 +156,48 @@ func ungatedDispatches(kernel string, pf *pkgFuncs, idents map[string]bool) (ung
 	return ungated, refs
 }
 
-// guardParams returns the indices of fn's bool parameters that are a bare
-// identifier among the top-level && conjuncts of an `if` condition on path whose
-// then-branch holds the reference. When such a parameter is false the reference
-// is unreachable. A parameter the body assigns, redefines, shadows or takes the
-// address of is dropped, because then its value at the `if` is not the argument.
-func guardParams(fn *ast.FuncDecl, path []ast.Node) []int {
-	idx := map[string]int{}
-	n := 0
-	if fn.Type.Params != nil {
-		for _, field := range fn.Type.Params.List {
-			isBool := false
-			if id, ok := field.Type.(*ast.Ident); ok {
-				isBool = id.Name == "bool"
-			}
-			for _, id := range field.Names {
-				if isBool && id.Name != "_" {
-					idx[id.Name] = n
-				}
-				n++
-			}
-		}
-	}
-	for name := range rebound(fn) {
-		delete(idx, name)
-	}
-
-	var out []int
-	var conjuncts func(e ast.Expr)
-	conjuncts = func(e ast.Expr) {
-		switch x := e.(type) {
-		case *ast.ParenExpr:
-			conjuncts(x.X)
-		case *ast.BinaryExpr:
-			if x.Op == token.LAND {
-				conjuncts(x.X)
-				conjuncts(x.Y)
-			}
-		case *ast.Ident:
-			if i, ok := idx[x.Name]; ok {
-				out = append(out, i)
-			}
-		}
-	}
-	// Only an IfStmt counts. In a tagged switch the case expressions are values
-	// compared against the tag, not conditions.
-	for i, nd := range path {
-		if ifs, ok := nd.(*ast.IfStmt); ok && i+1 < len(path) && path[i+1] == ast.Node(ifs.Body) {
-			conjuncts(ifs.Cond)
-		}
-	}
-	return out
-}
-
-// rebound returns every name fn's body assigns, declares, ranges over, binds as
-// a closure parameter, or takes the address of.
-func rebound(fn *ast.FuncDecl) map[string]bool {
-	out := map[string]bool{}
-	mark := func(e ast.Expr) {
-		if id, ok := e.(*ast.Ident); ok {
-			out[id.Name] = true
+// bindLocals returns a view of pf in which a local of the named function resolves to the
+// expression that defines it, as in `useAVX := !useAVX512 && cpu.X86.AVX && cpu.X86.FMA`, which
+// f32's indexed batch dot tests in an early-out guard.
+//
+// It does not look at positions or scopes, so an assignment could come after the test it seems to
+// explain, or belong to another variable of that name. A name therefore resolves to nothing, and
+// proves nothing, if it is a parameter or is assigned more than once.
+func bindLocals(pf *pkgFuncs, name string) *pkgFuncs {
+	bound := &pkgFuncs{funcs: pf.funcs, varInits: maps.Clone(pf.varInits)}
+	fn, seen := pf.funcs[name], map[string]bool{}
+	for _, field := range fn.Type.Params.List {
+		for _, id := range field.Names {
+			seen[id.Name] = true
+			delete(bound.varInits, id.Name)
 		}
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.AssignStmt:
-			for _, l := range x.Lhs {
-				mark(l)
+		as, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, lhs := range as.Lhs {
+			id, ok := lhs.(*ast.Ident)
+			if !ok {
+				continue
 			}
-		case *ast.ValueSpec:
-			for _, id := range x.Names {
-				out[id.Name] = true
+			if as.Tok == token.DEFINE && len(as.Lhs) == len(as.Rhs) && !seen[id.Name] {
+				bound.varInits[id.Name] = as.Rhs[i]
+			} else {
+				delete(bound.varInits, id.Name)
 			}
-		case *ast.RangeStmt:
-			if x.Key != nil {
-				mark(x.Key)
-			}
-			if x.Value != nil {
-				mark(x.Value)
-			}
-		case *ast.FuncLit:
-			for _, field := range x.Type.Params.List {
-				for _, id := range field.Names {
-					out[id.Name] = true
-				}
-			}
-		case *ast.UnaryExpr:
-			if x.Op == token.AND {
-				mark(x.X)
-			}
+			seen[id.Name] = true
 		}
 		return true
 	})
-	return out
-}
-
-// deadArgSitesGated reports whether the reference at the end of path, inside fn,
-// is unreachable at every call site that is not itself gated: each call site of
-// fn either passes the literal false for a parameter guardParams found, or is
-// gated as callSitesGated understands it. At least one call site must exist, and
-// a use of fn as a value is never excused.
-func deadArgSitesGated(fn *ast.FuncDecl, path []ast.Node, pf *pkgFuncs, idents map[string]bool) bool {
-	guard := guardParams(fn, path)
-	if len(guard) == 0 {
-		return false
-	}
-	name := fn.Name.Name
-	sites := 0
-	for _, caller := range sortedFuncNames(pf.funcs) {
-		cf := pf.funcs[caller]
-		if cf.Body == nil || caller == name {
-			continue
-		}
-		for _, p := range referencePaths(cf, name) {
-			sites++
-			if call := enclosingCall(p); call != nil && passesLiteralFalse(call, guard) {
-				continue
-			}
-			if dominatedByGate(p, bindParams(pf, caller), idents) ||
-				callSitesGated(caller, pf, idents, 1) {
-				continue
-			}
-			return false
-		}
-	}
-	return sites > 0
-}
-
-// enclosingCall returns the call whose function expression is the identifier at
-// the end of path, or nil when that identifier is used as a value.
-func enclosingCall(path []ast.Node) *ast.CallExpr {
-	if len(path) < 2 {
-		return nil
-	}
-	call, ok := path[len(path)-2].(*ast.CallExpr)
-	if !ok || call.Fun != path[len(path)-1] {
-		return nil
-	}
-	return call
-}
-
-// passesLiteralFalse reports whether call passes the literal false at any of the
-// given argument indices.
-func passesLiteralFalse(call *ast.CallExpr, indices []int) bool {
-	for _, i := range indices {
-		if i < len(call.Args) {
-			if id, ok := call.Args[i].(*ast.Ident); ok && id.Name == "false" {
-				return true
-			}
-		}
-	}
-	return false
+	return bound
 }
 
 // callSiteDepth bounds the walk up the call graph. This repo's deepest gated
-// chain is two hops (bindHostTier -> selectImpl -> initAVX in c128), so three
-// leaves slack; the bound is what stops a recursive pair from spinning.
+// chain is two hops (autocorrelate64 -> autocorrelateAVX -> autocorrPass16AVX in
+// f64), so three leaves slack; the bound is what stops a recursive pair from
+// spinning.
 const callSiteDepth = 3
 
 // callSitesGated reports whether EVERY call site of the named function is itself
@@ -334,7 +216,7 @@ func callSitesGated(name string, pf *pkgFuncs, idents map[string]bool, depth int
 		}
 		for _, path := range referencePaths(cf, name) {
 			sites++
-			if dominatedByGate(path, bindParams(pf, caller), idents) {
+			if dominatedByGate(path, bindLocals(pf, caller), idents) {
 				continue
 			}
 			if callSitesGated(caller, pf, idents, depth+1) {
@@ -389,8 +271,7 @@ func parseAmd64Package(t *testing.T, dir string) *pkgFuncs {
 
 // parseFiles parses the given files of one package into a pkgFuncs. A package
 // may declare init more than once; each one after the first is kept under the
-// key "(init <n>)", so no body is dropped. The key does not start with "init",
-// which isInitTier would take for an init tier.
+// key "(init <n>)", so no body is dropped.
 func parseFiles(t *testing.T, paths []string) *pkgFuncs {
 	t.Helper()
 	pf := &pkgFuncs{funcs: map[string]*ast.FuncDecl{}, varInits: map[string]ast.Expr{}}

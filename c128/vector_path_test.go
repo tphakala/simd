@@ -161,3 +161,18 @@ func TestVectorPathFromRealC128(t *testing.T) {
 		}
 	}
 }
+
+// TestVectorPathEveryTier repeats the parity tests of the operations with more than one kernel
+// on every tier the host can take. A dispatcher that calls another operation's kernel on one of the
+// lower tiers then fails on this host too.
+func TestVectorPathEveryTier(t *testing.T) {
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		t.Run("Binary", TestVectorPathBinaryC128)
+		t.Run("Scale", TestVectorPathScaleC128)
+		t.Run("Conj", TestVectorPathConjC128)
+		t.Run("ToReal", TestVectorPathToRealC128)
+		t.Run("FromReal", TestVectorPathFromRealC128)
+		t.Run("DotProduct", TestDotProductParity)
+	})
+}

@@ -120,6 +120,8 @@ func operationName64(dst, a []float64) {
 func operationNameAVX(dst, a []float64)
 ```
 
+Call the kernel directly, never through a function value: an indirect call makes the slices escape to the heap.
+
 **For ARM64 (`f64_arm64.go`):**
 
 ```go

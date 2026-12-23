@@ -2,7 +2,10 @@
 
 package f32
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestDotProductRowMajorAMD64ThresholdPredicates(t *testing.T) {
 	// The SIMD-vs-fallback gate is monotone in (rows, dims): small shapes use
@@ -72,51 +75,30 @@ func TestDotProductRowMajorAMD64ThresholdPredicates(t *testing.T) {
 	}
 }
 
+// TestDotProductRowMajorAMD64FallbackUsesDotProductForValidRows asserts that a shape below the
+// batch threshold gets the result of the dispatched dot product for each row in range,
+// bit for bit, and zero for the others.
 func TestDotProductRowMajorAMD64FallbackUsesDotProductForValidRows(t *testing.T) {
 	const dims = 64
 	base := deterministicF32Vector(701, 3*dims)
 	query := deterministicF32Vector(702, dims)
-	savedDotProductImpl := dotProductImpl
-	defer func() { dotProductImpl = savedDotProductImpl }()
+	row := func(i int) float32 { return dotProduct(base[i*dims:(i+1)*dims], query) }
+	if hasSSE2 && row(0) == dotProductGo(base[:dims], query) {
+		t.Fatal("the kernel and the Go loop agree on row 0, so this test cannot tell them apart")
+	}
 
-	t.Run("indexed", func(t *testing.T) {
-		calls := 0
-		dotProductImpl = func(a, b []float32) float32 {
-			calls++
-			if len(a) != dims || len(b) != dims {
-				t.Fatalf("dotProduct len(a)=%d len(b)=%d, want %d", len(a), len(b), dims)
-			}
-			return float32(100 + calls)
-		}
+	got := make([]float32, 3)
+	if DotProductIndexed(got, base, query, []uint32{0, 99, 2}, dims) {
+		t.Error("indexed rows<4 unexpectedly reported optimized")
+	}
+	if want := []float32{row(0), 0, row(2)}; !slices.Equal(got, want) {
+		t.Errorf("indexed = %v, want %v", got, want)
+	}
 
-		rowIDs := []uint32{0, 99, 2}
-		got := make([]float32, len(rowIDs))
-		if DotProductIndexed(got, base, query, rowIDs, dims) {
-			t.Fatalf("indexed rows<4 unexpectedly reported optimized")
-		}
-		if calls != 2 {
-			t.Fatalf("indexed fallback dotProduct calls=%d, want 2", calls)
-		}
-		assertCloseSlice(t, got, []float32{101, 0, 102})
-	})
-
-	t.Run("strided", func(t *testing.T) {
-		calls := 0
-		dotProductImpl = func(a, b []float32) float32 {
-			calls++
-			if len(a) != dims || len(b) != dims {
-				t.Fatalf("dotProduct len(a)=%d len(b)=%d, want %d", len(a), len(b), dims)
-			}
-			return float32(200 + calls)
-		}
-
-		got := make([]float32, 3)
-		if DotProductStrided(got, base[:2*dims], query, 3, dims, dims) {
-			t.Fatalf("strided rows<4 unexpectedly reported optimized")
-		}
-		if calls != 2 {
-			t.Fatalf("strided fallback dotProduct calls=%d, want 2", calls)
-		}
-		assertCloseSlice(t, got, []float32{201, 202, 0})
-	})
+	if DotProductStrided(got, base[:2*dims], query, 3, dims, dims) {
+		t.Error("strided rows<4 unexpectedly reported optimized")
+	}
+	if want := []float32{row(0), row(1), 0}; !slices.Equal(got, want) {
+		t.Errorf("strided = %v, want %v", got, want)
+	}
 }

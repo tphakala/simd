@@ -59,8 +59,8 @@ type X86Feature string
 
 // X86FeatureFMA is FMA3, CPUID.01H:ECX.FMA[bit 12], reported by Go as
 // cpu.X86.HasFMA. It is a separate bit from AVX: Sandy Bridge and Ivy Bridge
-// have AVX and no FMA3, and this repo keeps an initAVXNoFMA dispatch tier for
-// exactly those parts. A VFMADD-family instruction reaching such a CPU faults
+// have AVX and no FMA3, and f64 and c128 have a dispatch case for exactly
+// those parts. A VFMADD-family instruction reaching such a CPU faults
 // with #UD (SIGILL), the same failure #196 and #197 were about on the AVX2 axis.
 const X86FeatureFMA X86Feature = "FMA"
 

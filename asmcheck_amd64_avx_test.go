@@ -8,14 +8,13 @@ package simd
 // condition that implies cpu.X86.AVX. On a CPU without AVX, or under an OS that
 // has not enabled YMM state, the first such instruction faults with SIGILL.
 // It has shipped before: birdnet-go #3353 reported interleave2AVX dispatched on
-// length alone and faulting on a Celeron 887, fixed in #87
-// (f32/interleave2_gate_amd64_test.go).
+// length alone and faulting on a Celeron 887, fixed in #87.
 //
 // A kernel counts as needing AVX when asmcheck.X86Kernel.NeedsAVX says so: a
 // V-prefixed mnemonic (so a 128-bit VMOVD counts), a YMM or ZMM operand, or
 // anything the level ladder puts above AVX1. AVX-512 kernels are included. The
 // AVX2 axis skips them (see TestAmd64KernelDispatchRequiresAVX2); here they are
-// checked because the init tier that selects them names AVX512F.
+// checked because hasAVX512, the flag they are dispatched on, names AVX512F.
 //
 // This check does not cover VEX-encoded general-purpose instructions (BMI1 and
 // BMI2), which need their own CPUID bits and not AVX, and like the other axes it

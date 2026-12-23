@@ -4,163 +4,10 @@ package c128
 
 import (
 	"math"
-	"reflect"
-	"runtime"
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
 )
-
-// implName returns the symbol name of a dispatch function pointer, for use in
-// assertion failure messages.
-func implName(f any) string {
-	return runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name()
-}
-
-// sameImpl reports whether two dispatch function pointers refer to the same
-// function. Go does not allow func == func, so compare program counters.
-func sameImpl(a, b any) bool {
-	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
-}
-
-// Tests for init functions to ensure they properly configure function pointers
-// These tests are AMD64-specific because they test x86 SIMD initialization paths.
-
-func TestInitGo(t *testing.T) {
-	t.Cleanup(bindHostTier)
-
-	initGo()
-
-	a := []complex128{1 + 2i}
-	b := []complex128{3 + 4i}
-	dst := make([]complex128, 1)
-
-	mulImpl(dst, a, b)
-	want := a[0] * b[0]
-	if !complexClose(dst[0], want) {
-		t.Errorf("After initGo, mul = %v, want %v", dst[0], want)
-	}
-}
-
-func TestInitSSE2(t *testing.T) {
-	t.Cleanup(bindHostTier)
-
-	initSSE2()
-
-	a := []complex128{1 + 2i}
-	b := []complex128{3 + 4i}
-	dst := make([]complex128, 1)
-
-	mulImpl(dst, a, b)
-	want := a[0] * b[0]
-	if !complexClose(dst[0], want) {
-		t.Errorf("After initSSE2, mul = %v, want %v", dst[0], want)
-	}
-}
-
-func TestInitAVX512(t *testing.T) {
-	if !cpu.X86.AVX512F || !cpu.X86.AVX512VL {
-		t.Skip("AVX-512 not supported on this CPU")
-	}
-
-	t.Cleanup(bindHostTier)
-
-	initAVX512()
-
-	a := []complex128{1 + 2i}
-	b := []complex128{3 + 4i}
-	dst := make([]complex128, 1)
-
-	mulImpl(dst, a, b)
-	want := a[0] * b[0]
-	if !complexClose(dst[0], want) {
-		t.Errorf("After initAVX512, mul = %v, want %v", dst[0], want)
-	}
-}
-
-// TestSelectImpl exercises every dispatch arm of selectImpl on any host,
-// including the AVX-without-FMA arm that never runs through init() on
-// FMA-capable CI hardware. It only assigns function pointers (no kernel is
-// executed), so it is safe regardless of the host's actual CPU features.
-func TestSelectImpl(t *testing.T) {
-	t.Cleanup(bindHostTier)
-
-	cases := []struct {
-		name                      string
-		avx512, avxFMA, avx, sse2 bool
-	}{
-		{"avx512", true, false, false, false},
-		{"avxFMA", false, true, false, false},
-		{"avxNoFMA", false, false, true, false},
-		{"sse2", false, false, false, true},
-		{"go", false, false, false, false},
-	}
-	for _, c := range cases {
-		selectImpl(c.avx512, c.avxFMA, c.avx, c.sse2)
-		if mulImpl == nil || mulConjImpl == nil || scaleImpl == nil || addImpl == nil ||
-			subImpl == nil || absImpl == nil || absSqImpl == nil || conjImpl == nil {
-			t.Fatalf("%s: selectImpl left a nil implementation pointer", c.name)
-		}
-	}
-}
-
-// TestInitAVXNoFMA verifies the AVX-without-FMA dispatch path: FMA-dependent
-// kernels (mul/mulConj/scale) fall back to SSE2, while FMA-free AVX kernels
-// (add/sub/abs/absSq/conj) stay on AVX. Runs on any AVX-capable CPU by calling
-// initAVXNoFMA directly, even when the CPU also has FMA.
-func TestInitAVXNoFMA(t *testing.T) {
-	if !cpu.X86.AVX {
-		t.Skip("AVX not supported on this CPU")
-	}
-
-	t.Cleanup(bindHostTier)
-
-	initAVXNoFMA()
-
-	// Assert the dispatch targets, not just numeric results: a wrong impl
-	// (e.g. mulAVX or absSqSSE2) could still produce correct numbers and hide a
-	// regression. FMA-dependent kernels must fall back to SSE2; FMA-free kernels
-	// must stay on AVX.
-	targets := []struct {
-		name      string
-		got, want any
-	}{
-		{"mulImpl", mulImpl, mulSSE2},
-		{"mulConjImpl", mulConjImpl, mulConjSSE2},
-		{"scaleImpl", scaleImpl, scaleSSE2},
-		{"addImpl", addImpl, addAVX},
-		{"subImpl", subImpl, subAVX},
-		{"absImpl", absImpl, absAVX},
-		{"absSqImpl", absSqImpl, absSqAVX},
-		{"conjImpl", conjImpl, conjAVX},
-	}
-	for _, tt := range targets {
-		if !sameImpl(tt.got, tt.want) {
-			t.Errorf("%s dispatch = %s, want %s", tt.name, implName(tt.got), implName(tt.want))
-		}
-	}
-
-	// SSE2-routed kernel (FMA-dependent): mul.
-	a := []complex128{1 + 2i, 5 + 6i}
-	b := []complex128{3 + 4i, 7 + 8i}
-	mdst := make([]complex128, 2)
-	mulImpl(mdst, a, b)
-	for i := range mdst {
-		if want := a[i] * b[i]; !complexClose(mdst[i], want) {
-			t.Errorf("After initAVXNoFMA, mul[%d] = %v, want %v", i, mdst[i], want)
-		}
-	}
-
-	// AVX-routed kernel (FMA-free): absSq.
-	sdst := make([]float64, len(a))
-	absSqImpl(sdst, a)
-	for i := range sdst {
-		r, im := real(a[i]), imag(a[i])
-		if want := r*r + im*im; math.Abs(sdst[i]-want) > epsilon {
-			t.Errorf("After initAVXNoFMA, absSq[%d] = %v, want %v", i, sdst[i], want)
-		}
-	}
-}
 
 // TestAbsSqKernels compares each available AbsSq assembly kernel against the Go
 // reference across sizes that exercise the wide loop, narrow loop, and scalar
@@ -170,7 +17,7 @@ func TestAbsSqKernels(t *testing.T) {
 
 	kernels := []struct {
 		name string
-		fn   unaryAbsFunc
+		fn   func(dst []float64, a []complex128)
 		skip bool
 	}{
 		{"SSE2", absSqSSE2, !cpu.X86.SSE2},
@@ -212,7 +59,7 @@ func TestFromRealKernels(t *testing.T) {
 
 	kernels := []struct {
 		name string
-		fn   fromRealFunc
+		fn   func(dst []complex128, src []float64)
 		skip bool
 	}{
 		{"SSE2", fromRealSSE2, !cpu.X86.SSE2},

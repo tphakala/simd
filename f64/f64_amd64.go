@@ -17,286 +17,133 @@ const (
 	minAVX512Elements = 8
 )
 
-// minSIMDElements is set at init time based on which SIMD implementation is selected.
-// Used by min64/max64 to determine when to fall back to scalar code.
-var minSIMDElements = minAVXElements
-
-// hasAVX2 gates the real-FFT unpack and power kernels, which need VPERMPD (AVX2). They
-// use a direct dispatch rather than the init-time function pointers below.
-var hasAVX2 = cpu.X86.AVX2
-
-// Function pointer types for SIMD operations
-type (
-	dotProductFunc          func(a, b []float64) float64
-	binaryOpFunc            func(dst, a, b []float64)
-	scaleFunc               func(dst, a []float64, s float64)
-	unaryOpFunc             func(dst, a []float64)
-	reduceFunc              func(a []float64) float64
-	fmaFunc                 func(dst, a, b, c []float64)
-	clampFunc               func(dst, a []float64, minVal, maxVal float64)
-	affineFunc              func(dst, a []float64, alpha, beta float64)
-	varianceFunc            func(a []float64, mean float64) float64
-	euclideanDistanceFunc   func(a, b []float64) float64
-	interleave2Func         func(dst, a, b []float64)
-	deinterleave2Func       func(a, b, src []float64)
-	addScaledFunc           func(dst []float64, alpha float64, s []float64)
-	convolveDecimateFunc    func(dst, signal, kernel []float64, factor, phase int)
-	convolveValidMaxAbsFunc func(signal, kernel []float64) float64
-)
-
-// Function pointers - assigned at init time based on CPU features
+// The CPU features the dispatchers test, best first. A new flag also goes into the list in
+// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags). Some
+// dispatchers test cpu.X86 directly, and forTiers does not reach those.
+//
+// The dispatchers call the kernels directly. A call through a function value defeats
+// //go:noescape, and the caller's stack buffers then move to the heap (#326).
+//
+// A kernel that needs no FMA sits behind hasAVX, so a CPU with AVX and without FMA runs it. An
+// AVX-512 CPU runs it too if the operation has no AVX-512 kernel.
 var (
-	dotProductImpl          dotProductFunc
-	addImpl                 binaryOpFunc
-	subImpl                 binaryOpFunc
-	mulImpl                 binaryOpFunc
-	divImpl                 binaryOpFunc
-	scaleImpl               scaleFunc
-	addScalarImpl           scaleFunc
-	sumImpl                 reduceFunc
-	minImpl                 reduceFunc
-	maxImpl                 reduceFunc
-	maxAbsImpl              reduceFunc
-	absImpl                 unaryOpFunc
-	negImpl                 unaryOpFunc
-	sqrtImpl                unaryOpFunc
-	reciprocalImpl          unaryOpFunc
-	roundImpl               unaryOpFunc
-	fmaImpl                 fmaFunc
-	clampImpl               clampFunc
-	affineImpl              affineFunc
-	varianceImpl            varianceFunc
-	euclideanDistanceImpl   euclideanDistanceFunc
-	interleave2Impl         interleave2Func
-	deinterleave2Impl       deinterleave2Func
-	addScaledImpl           addScaledFunc
-	convolveDecimateImpl    convolveDecimateFunc
-	convolveValidMaxAbsImpl convolveValidMaxAbsFunc
+	hasAVX512 = cpu.X86.AVX512F && cpu.X86.AVX512VL
+	hasAVXFMA = cpu.X86.AVX && cpu.X86.FMA
+	hasAVX    = cpu.X86.AVX
+	hasSSE2   = cpu.X86.SSE2
 )
 
-func init() {
-	bindHostTier()
+// minSIMDElements returns the length below which Min, Max and MaxAbs run the Go loop: the kernels
+// load a full vector first.
+func minSIMDElements() int {
+	if hasAVX512 {
+		return minAVX512Elements
+	}
+	return minAVXElements
 }
 
-// bindHostTier assigns the dispatch tier the host's CPU features select. init
-// calls it, and a test that calls a tier function directly registers
-// t.Cleanup(bindHostTier) to put the host's tier back (aliastest.ForTiers
-// registers its own rebind). It reads cpu.X86 when called, so a test that also
-// changes a cpu flag must register t.Cleanup(bindHostTier) before the cleanup
-// that restores the flag: cleanups run last in, first out.
-func bindHostTier() {
-	// Select optimal implementation based on CPU features.
-	// Priority: AVX-512 > AVX+FMA > AVX (no FMA) > SSE2 > Go
+func dotProduct(a, b []float64) float64 {
 	switch {
-	case cpu.X86.AVX512F && cpu.X86.AVX512VL:
-		initAVX512()
-	case cpu.X86.AVX && cpu.X86.FMA:
-		initAVX()
-	case cpu.X86.AVX:
-		initAVXNoFMA()
-	case cpu.X86.SSE2:
-		initSSE2()
+	case hasAVX512:
+		return dotProductAVX512(a, b)
+	case hasAVXFMA:
+		return dotProductAVX(a, b)
+	case hasSSE2:
+		return dotProductSSE2(a, b)
 	default:
-		initGo()
+		return dotProductGo(a, b)
 	}
 }
 
-func initAVX512() {
-	butterflyStageTier = stageTierAVX
-	minSIMDElements = minAVX512Elements
-	dotProductImpl = dotProductAVX512
-	addImpl = addAVX512
-	subImpl = subAVX512
-	mulImpl = mulAVX512
-	divImpl = divAVX512
-	scaleImpl = scaleAVX512
-	addScalarImpl = addScalarAVX512
-	sumImpl = sumAVX512
-	minImpl = minAVX512
-	maxImpl = maxAVX512
-	maxAbsImpl = maxAbsAVX
-	absImpl = absAVX512
-	negImpl = negAVX512
-	sqrtImpl = sqrtAVX512
-	reciprocalImpl = reciprocalAVX512
-	roundImpl = roundAVX
-	fmaImpl = fmaAVX512
-	clampImpl = clampAVX512
-	affineImpl = affineAVX512
-	varianceImpl = varianceAVX512
-	euclideanDistanceImpl = euclideanDistanceAVX512
-	interleave2Impl = interleave2AVX
-	deinterleave2Impl = deinterleave2AVX
-	addScaledImpl = addScaledAVX512
-	convolveDecimateImpl = convolveDecimateAVX512
-	// AVX-512 keeps the Go-level fusion over the 8-wide dotProductAVX512: the fused
-	// kernel is 4-wide (AVX2) and its dot summation order would diverge from
-	// ConvolveValid here. A dedicated 8-wide fused kernel needs AVX-512 hardware to
-	// validate (none available; see #138), so the AVX-512 tier forgoes the fused
-	// speedup but stays bit-identical to ConvolveValid.
-	convolveValidMaxAbsImpl = convolveValidMaxAbsGo
-}
-
-func initAVX() {
-	butterflyStageTier = stageTierAVX
-	minSIMDElements = minAVXElements
-	dotProductImpl = dotProductAVX
-	addImpl = addAVX
-	subImpl = subAVX
-	mulImpl = mulAVX
-	divImpl = divAVX
-	scaleImpl = scaleAVX
-	addScalarImpl = addScalarAVX
-	sumImpl = sumAVX
-	minImpl = minAVX
-	maxImpl = maxAVX
-	maxAbsImpl = maxAbsAVX
-	absImpl = absAVX
-	negImpl = negAVX
-	sqrtImpl = sqrtAVX
-	reciprocalImpl = reciprocalAVX
-	roundImpl = roundAVX
-	fmaImpl = fmaAVX
-	clampImpl = clampAVX
-	affineImpl = affineAVX
-	varianceImpl = varianceAVX
-	euclideanDistanceImpl = euclideanDistanceAVX
-	interleave2Impl = interleave2AVX
-	deinterleave2Impl = deinterleave2AVX
-	addScaledImpl = addScaledAVX
-	convolveDecimateImpl = convolveDecimateAVX
-	convolveValidMaxAbsImpl = convolveValidMaxAbsAVX
-}
-
-// initAVXNoFMA runs on AVX-capable CPUs that lack FMA (rare but possible:
-// some early Sandy/Ivy Bridge generations, certain Atom/Pentium SKUs).
-// AVX kernels that don't depend on FMA stay on AVX paths; FMA-dependent kernels
-// fall back to SSE2 variants which use scalar/SSE multiply-add sequences.
-func initAVXNoFMA() {
-	butterflyStageTier = stageTierAVX
-	minSIMDElements = minAVXElements
-	dotProductImpl = dotProductSSE2
-	addImpl = addAVX
-	subImpl = subAVX
-	mulImpl = mulAVX
-	divImpl = divAVX
-	scaleImpl = scaleAVX
-	addScalarImpl = addScalarAVX
-	sumImpl = sumAVX
-	minImpl = minAVX
-	maxImpl = maxAVX
-	maxAbsImpl = maxAbsAVX
-	absImpl = absAVX
-	negImpl = negAVX
-	sqrtImpl = sqrtAVX
-	reciprocalImpl = reciprocalAVX
-	roundImpl = roundAVX
-	fmaImpl = fmaSSE2
-	clampImpl = clampAVX
-	affineImpl = affineAVX
-	varianceImpl = varianceSSE2
-	euclideanDistanceImpl = euclideanDistanceSSE2
-	interleave2Impl = interleave2AVX
-	deinterleave2Impl = deinterleave2AVX
-	addScaledImpl = addScaledSSE2
-	convolveDecimateImpl = convolveDecimateSSE2
-	convolveValidMaxAbsImpl = convolveValidMaxAbsSSE2
-}
-
-func initSSE2() {
-	butterflyStageTier = stageTierSSE2
-	minSIMDElements = minAVXElements
-	dotProductImpl = dotProductSSE2
-	addImpl = addSSE2
-	subImpl = subSSE2
-	mulImpl = mulSSE2
-	divImpl = divSSE2
-	scaleImpl = scaleSSE2
-	addScalarImpl = addScalarSSE2
-	sumImpl = sumSSE2
-	minImpl = minSSE2
-	maxImpl = maxSSE2
-	maxAbsImpl = maxAbsSSE2
-	absImpl = absSSE2
-	negImpl = negSSE2
-	sqrtImpl = sqrtSSE2
-	reciprocalImpl = reciprocalSSE2
-	roundImpl = round64Go
-	fmaImpl = fmaSSE2
-	clampImpl = clampSSE2
-	affineImpl = affineSSE2
-	varianceImpl = varianceSSE2
-	euclideanDistanceImpl = euclideanDistanceSSE2
-	interleave2Impl = interleave2SSE2
-	deinterleave2Impl = deinterleave2SSE2
-	addScaledImpl = addScaledSSE2
-	convolveDecimateImpl = convolveDecimateSSE2
-	convolveValidMaxAbsImpl = convolveValidMaxAbsSSE2
-}
-
-func initGo() {
-	butterflyStageTier = stageTierGo
-	minSIMDElements = minAVXElements
-	dotProductImpl = dotProductGo
-	addImpl = addGo
-	subImpl = subGo
-	mulImpl = mulGo
-	divImpl = divGo
-	scaleImpl = scaleGo
-	addScalarImpl = addScalarGo
-	sumImpl = sumGo
-	minImpl = minGo
-	maxImpl = maxGo
-	maxAbsImpl = maxAbsGo
-	absImpl = absGo
-	negImpl = negGo
-	sqrtImpl = sqrt64Go
-	reciprocalImpl = reciprocal64Go
-	roundImpl = round64Go
-	fmaImpl = fmaGo
-	clampImpl = clampGo
-	affineImpl = affineGo
-	varianceImpl = variance64Go
-	euclideanDistanceImpl = euclideanDistance64Go
-	interleave2Impl = interleave2Go
-	deinterleave2Impl = deinterleave2Go
-	addScaledImpl = addScaledGo64
-	convolveDecimateImpl = convolveDecimate64Go
-	convolveValidMaxAbsImpl = convolveValidMaxAbsGo
-}
-
-// Dispatch functions - call function pointers (zero overhead after init)
-
-func dotProduct(a, b []float64) float64 {
-	return dotProductImpl(a, b)
-}
-
 func add(dst, a, b []float64) {
-	addImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		addAVX512(dst, a, b)
+	case hasAVX:
+		addAVX(dst, a, b)
+	case hasSSE2:
+		addSSE2(dst, a, b)
+	default:
+		addGo(dst, a, b)
+	}
 }
 
 func sub(dst, a, b []float64) {
-	subImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		subAVX512(dst, a, b)
+	case hasAVX:
+		subAVX(dst, a, b)
+	case hasSSE2:
+		subSSE2(dst, a, b)
+	default:
+		subGo(dst, a, b)
+	}
 }
 
 func mul(dst, a, b []float64) {
-	mulImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		mulAVX512(dst, a, b)
+	case hasAVX:
+		mulAVX(dst, a, b)
+	case hasSSE2:
+		mulSSE2(dst, a, b)
+	default:
+		mulGo(dst, a, b)
+	}
 }
 
 func div(dst, a, b []float64) {
-	divImpl(dst, a, b)
+	switch {
+	case hasAVX512:
+		divAVX512(dst, a, b)
+	case hasAVX:
+		divAVX(dst, a, b)
+	case hasSSE2:
+		divSSE2(dst, a, b)
+	default:
+		divGo(dst, a, b)
+	}
 }
 
 func scale(dst, a []float64, s float64) {
-	scaleImpl(dst, a, s)
+	switch {
+	case hasAVX512:
+		scaleAVX512(dst, a, s)
+	case hasAVX:
+		scaleAVX(dst, a, s)
+	case hasSSE2:
+		scaleSSE2(dst, a, s)
+	default:
+		scaleGo(dst, a, s)
+	}
 }
 
 func addScalar(dst, a []float64, s float64) {
-	addScalarImpl(dst, a, s)
+	switch {
+	case hasAVX512:
+		addScalarAVX512(dst, a, s)
+	case hasAVX:
+		addScalarAVX(dst, a, s)
+	case hasSSE2:
+		addScalarSSE2(dst, a, s)
+	default:
+		addScalarGo(dst, a, s)
+	}
 }
 
 func affine64(dst, a []float64, alpha, beta float64) {
-	affineImpl(dst, a, alpha, beta)
+	switch {
+	case hasAVX512:
+		affineAVX512(dst, a, alpha, beta)
+	case hasAVX:
+		affineAVX(dst, a, alpha, beta)
+	case hasSSE2:
+		affineSSE2(dst, a, alpha, beta)
+	default:
+		affineGo(dst, a, alpha, beta)
+	}
 }
 
 //go:noescape
@@ -310,77 +157,179 @@ func affineSSE2(dst, a []float64, alpha, beta float64)
 
 func subFromScalar64(dst, a []float64, s float64) {
 	// Compose using already-dispatched primitives: (s - a) == (-a) + s.
-	// Each step is internally vectorized or falls back to Go via the global impl
-	// pointers, so this works on every supported CPU without an extra guard.
+	// Each step is internally vectorized or falls back to Go, so this works on
+	// every supported CPU without an extra guard.
 	neg64(dst, a)
 	addScalar(dst, dst, s)
 }
 
 func sum(a []float64) float64 {
-	return sumImpl(a)
+	switch {
+	case hasAVX512:
+		return sumAVX512(a)
+	case hasAVX:
+		return sumAVX(a)
+	case hasSSE2:
+		return sumSSE2(a)
+	default:
+		return sumGo(a)
+	}
 }
 
 func min64(a []float64) float64 {
-	// AVX/AVX-512 requires at least 4/8 elements for initial vector load
-	// Fall back to Go for small slices to avoid reading beyond bounds
-	if len(a) < minSIMDElements {
+	switch {
+	case len(a) < minSIMDElements():
+		return minGo(a)
+	case hasAVX512:
+		return minAVX512(a)
+	case hasAVX:
+		return minAVX(a)
+	case hasSSE2:
+		return minSSE2(a)
+	default:
 		return minGo(a)
 	}
-	return minImpl(a)
 }
 
 func max64(a []float64) float64 {
-	// AVX/AVX-512 requires at least 4/8 elements for initial vector load
-	// Fall back to Go for small slices to avoid reading beyond bounds
-	if len(a) < minSIMDElements {
+	switch {
+	case len(a) < minSIMDElements():
+		return maxGo(a)
+	case hasAVX512:
+		return maxAVX512(a)
+	case hasAVX:
+		return maxAVX(a)
+	case hasSSE2:
+		return maxSSE2(a)
+	default:
 		return maxGo(a)
 	}
-	return maxImpl(a)
 }
 
 func maxAbs64(a []float64) float64 {
-	// The SIMD kernels do a full-width initial vector load; fall back to Go for
-	// small slices to avoid reading beyond bounds (mirrors min64/max64).
-	if len(a) < minSIMDElements {
+	switch {
+	case len(a) < minSIMDElements():
+		return maxAbsGo(a)
+	case hasAVX:
+		return maxAbsAVX(a)
+	case hasSSE2:
+		return maxAbsSSE2(a)
+	default:
 		return maxAbsGo(a)
 	}
-	return maxAbsImpl(a)
 }
 
 func abs64(dst, a []float64) {
-	absImpl(dst, a)
+	switch {
+	case hasAVX512:
+		absAVX512(dst, a)
+	case hasAVX:
+		absAVX(dst, a)
+	case hasSSE2:
+		absSSE2(dst, a)
+	default:
+		absGo(dst, a)
+	}
 }
 
 func neg64(dst, a []float64) {
-	negImpl(dst, a)
+	switch {
+	case hasAVX512:
+		negAVX512(dst, a)
+	case hasAVX:
+		negAVX(dst, a)
+	case hasSSE2:
+		negSSE2(dst, a)
+	default:
+		negGo(dst, a)
+	}
 }
 
 func fma64(dst, a, b, c []float64) {
-	fmaImpl(dst, a, b, c)
+	switch {
+	case hasAVX512:
+		fmaAVX512(dst, a, b, c)
+	case hasAVXFMA:
+		fmaAVX(dst, a, b, c)
+	case hasSSE2:
+		fmaSSE2(dst, a, b, c)
+	default:
+		fmaGo(dst, a, b, c)
+	}
 }
 
 func clamp64(dst, a []float64, minVal, maxVal float64) {
-	clampImpl(dst, a, minVal, maxVal)
+	switch {
+	case hasAVX512:
+		clampAVX512(dst, a, minVal, maxVal)
+	case hasAVX:
+		clampAVX(dst, a, minVal, maxVal)
+	case hasSSE2:
+		clampSSE2(dst, a, minVal, maxVal)
+	default:
+		clampGo(dst, a, minVal, maxVal)
+	}
 }
 
 func round64(dst, src []float64) {
-	roundImpl(dst, src)
+	switch {
+	case hasAVX:
+		roundAVX(dst, src)
+	default:
+		round64Go(dst, src)
+	}
 }
 
 func sqrt64(dst, a []float64) {
-	sqrtImpl(dst, a)
+	switch {
+	case hasAVX512:
+		sqrtAVX512(dst, a)
+	case hasAVX:
+		sqrtAVX(dst, a)
+	case hasSSE2:
+		sqrtSSE2(dst, a)
+	default:
+		sqrt64Go(dst, a)
+	}
 }
 
 func reciprocal64(dst, a []float64) {
-	reciprocalImpl(dst, a)
+	switch {
+	case hasAVX512:
+		reciprocalAVX512(dst, a)
+	case hasAVX:
+		reciprocalAVX(dst, a)
+	case hasSSE2:
+		reciprocalSSE2(dst, a)
+	default:
+		reciprocal64Go(dst, a)
+	}
 }
 
 func variance64(a []float64, mean float64) float64 {
-	return varianceImpl(a, mean)
+	switch {
+	case hasAVX512:
+		return varianceAVX512(a, mean)
+	case hasAVXFMA:
+		return varianceAVX(a, mean)
+	case hasSSE2:
+		return varianceSSE2(a, mean)
+	default:
+		return variance64Go(a, mean)
+	}
 }
 
 func euclideanDistance64(a, b []float64) float64 {
-	return euclideanDistanceImpl(a, b)
+	switch {
+	case hasAVX512:
+		return euclideanDistanceAVX512(a, b)
+	case hasAVXFMA:
+		return euclideanDistanceAVX(a, b)
+	case hasSSE2:
+		return euclideanDistanceSSE2(a, b)
+	default:
+		return euclideanDistance64Go(a, b)
+	}
 }
 
 func cumulativeSum64(dst, a []float64) {
@@ -532,40 +481,71 @@ func autocorrPass16AVX(out, x, y []float64) {
 
 func convolveValid64(dst, signal, kernel []float64) {
 	kLen := len(kernel)
+	// The garbage collector can stop a long call at the stack check in dotProduct,
+	// so dotProduct must not be inlined here or marked //go:nosplit.
 	for i := range dst {
 		dst[i] = dotProduct(signal[i:i+kLen], kernel)
 	}
 }
 
 func convolveDecimate64(dst, signal, kernel []float64, factor, phase int) {
-	convolveDecimateImpl(dst, signal, kernel, factor, phase)
+	switch {
+	case hasAVX512:
+		convolveDecimateAVX512(dst, signal, kernel, factor, phase)
+	case hasAVXFMA:
+		convolveDecimateAVX(dst, signal, kernel, factor, phase)
+	case hasSSE2:
+		convolveDecimateSSE2(dst, signal, kernel, factor, phase)
+	default:
+		convolveDecimate64Go(dst, signal, kernel, factor, phase)
+	}
 }
 
+// convolveValidMaxAbs64 runs the Go loop on the AVX-512 tier. The result must equal
+// that of ConvolveValid, whose sums come from the 8-wide dotProductAVX512 there,
+// and the fused kernel adds in another order because it is 4-wide (#138).
 func convolveValidMaxAbs64(signal, kernel []float64) float64 {
-	return convolveValidMaxAbsImpl(signal, kernel)
+	switch {
+	case hasAVX512:
+		return convolveValidMaxAbsGo(signal, kernel)
+	case hasAVXFMA:
+		return convolveValidMaxAbsAVX(signal, kernel)
+	case hasSSE2:
+		return convolveValidMaxAbsSSE2(signal, kernel)
+	default:
+		return convolveValidMaxAbsGo(signal, kernel)
+	}
 }
 
 func accumulateAdd64(dst, src []float64) {
 	// AccumulateAdd is dst += src, which is the same as add(dst, dst, src)
-	addImpl(dst, dst, src)
+	add(dst, dst, src)
 }
 
 func interleave2_64(dst, a, b []float64) {
-	// Need at least 2 pairs for SIMD to be worthwhile (AVX processes 4 at a time)
-	if len(a) >= minAVXElements {
-		interleave2Impl(dst, a, b)
-		return
+	switch {
+	case len(a) < minAVXElements:
+		interleave2Go(dst, a, b)
+	case hasAVX:
+		interleave2AVX(dst, a, b)
+	case hasSSE2:
+		interleave2SSE2(dst, a, b)
+	default:
+		interleave2Go(dst, a, b)
 	}
-	interleave2Go(dst, a, b)
 }
 
 func deinterleave2_64(a, b, src []float64) {
-	// Need at least 2 pairs for SIMD to be worthwhile
-	if len(a) >= minAVXElements {
-		deinterleave2Impl(a, b, src)
-		return
+	switch {
+	case len(a) < minAVXElements:
+		deinterleave2Go(a, b, src)
+	case hasAVX:
+		deinterleave2AVX(a, b, src)
+	case hasSSE2:
+		deinterleave2SSE2(a, b, src)
+	default:
+		deinterleave2Go(a, b, src)
 	}
-	deinterleave2Go(a, b, src)
 }
 
 // interleaveN64 interleaves nc = len(srcs) planar streams into dst. N == 2
@@ -711,7 +691,16 @@ func maxIdx64(a []float64) int {
 }
 
 func addScaled64(dst []float64, alpha float64, s []float64) {
-	addScaledImpl(dst, alpha, s)
+	switch {
+	case hasAVX512:
+		addScaledAVX512(dst, alpha, s)
+	case hasAVXFMA:
+		addScaledAVX(dst, alpha, s)
+	case hasSSE2:
+		addScaledSSE2(dst, alpha, s)
+	default:
+		addScaledGo64(dst, alpha, s)
+	}
 }
 
 func cubicInterpDot64(hist, a, b, c, d []float64, x float64) float64 {
@@ -731,20 +720,6 @@ func butterflyComplex64(upperRe, upperIm, lowerRe, lowerIm, twRe, twIm []float64
 	butterflyComplex64Go(upperRe, upperIm, lowerRe, lowerIm, twRe, twIm)
 }
 
-// Stage kernel tiers, selected by the init* tier functions through
-// butterflyStageTier.
-const (
-	stageTierGo = iota
-	stageTierSSE2
-	stageTierAVX
-)
-
-// butterflyStageTier selects the radix-2 stage kernel. The init* tier functions
-// set it, so forTiers can force a tier without a function pointer: a func value
-// defeats //go:noescape, and every caller's local arrays would then escape to the
-// heap (measured: 2 allocs per call with a caller-local [64]float64 pair).
-var butterflyStageTier int
-
 func butterflyComplexStage64(re, im []float64, span, blocks int, twRe, twIm []float64) {
 	// Every path computes the same bits (see ButterflyComplexStage), so the
 	// threshold below is about call overhead only, never about which result a
@@ -762,18 +737,12 @@ func butterflyComplexStage64(re, im []float64, span, blocks int, twRe, twIm []fl
 	// The register-source VBROADCASTSD would be AVX2, which is the trap #196/#197
 	// swept for; see the realFFTUnpack64 comment below. CPUs without AVX take the
 	// SSE2 kernel.
-	//
-	// These are direct calls on purpose, not a function pointer: a func value
-	// defeats //go:noescape and makes callers' local arrays escape. The AVX case
-	// tests cpu.X86.AVX itself, besides the tier, because the asmcheck AVX guard
-	// analysis reads the dispatch condition and cannot see that only AVX tiers
-	// set the tier variable.
 	switch {
 	case blocks*span < minAVXElements:
 		butterflyComplexStage64Go(re, im, span, blocks, twRe, twIm)
-	case cpu.X86.AVX && butterflyStageTier == stageTierAVX:
+	case hasAVX:
 		butterflyComplexStageAVX(re, im, span, blocks, twRe, twIm)
-	case butterflyStageTier >= stageTierSSE2:
+	case hasSSE2:
 		butterflyComplexStageSSE2(re, im, span, blocks, twRe, twIm)
 	default:
 		butterflyComplexStage64Go(re, im, span, blocks, twRe, twIm)
@@ -807,7 +776,7 @@ func realFFTUnpack64(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 	// YMM, all AVX2-only. Gating on plain AVX would let an AVX1+FMA part (e.g. AMD
 	// Piledriver) reach it and SIGILL.
 	// n > minAVXElements means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
-	if hasAVX2 && cpu.X86.FMA && n > minAVXElements {
+	if cpu.X86.AVX2 && cpu.X86.FMA && n > minAVXElements {
 		realFFTUnpackAVX(outRe, outIm, zRe, zIm, twRe, twIm, n)
 		return
 	}
@@ -820,7 +789,7 @@ func realFFTPower64(dst, zRe, zIm, twRe, twIm []float64, n int) {
 	// reason; see the realFFTUnpack64 comment above. It also uses VFMADD for both
 	// the odd term and the fused magnitude-squared, so cpu.X86.FMA is required.
 	// n > minAVXElements means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
-	if hasAVX2 && cpu.X86.FMA && n > minAVXElements {
+	if cpu.X86.AVX2 && cpu.X86.FMA && n > minAVXElements {
 		realFFTPowerAVX(dst, zRe, zIm, twRe, twIm, n)
 		return
 	}
@@ -1293,9 +1262,7 @@ const (
 )
 
 // vecMat takes the AVX kernels on every AVX tier (AVX-512, AVX+FMA, AVX without
-// FMA): they use separate multiply and add, so one family serves them all. It
-// dispatches directly instead of through an xxxImpl pointer so the callers'
-// local arrays do not escape to the heap.
+// FMA): they use separate multiply and add, so one family serves them all.
 func vecMat(dst, x, m []float64, stride int) {
 	if cpu.X86.AVX && len(dst) >= vecMatBlock4 {
 		vecMatAVX(dst, x, m, stride)
@@ -1349,10 +1316,8 @@ func vecMatBlock16AVX(dst, x, m []float64, stride int)
 //go:noescape
 func vecMatBlock4AVX(dst, x, m []float64, stride int)
 
-// quantizePow34Bands calls the SSE2 kernel directly, as a //go:noescape call
-// rather than through a function pointer (TestQuantizePow34Bands_AllocFree pins
-// the zero allocations). SSE2 is the amd64 baseline, but the flag is still
-// tested so SIMD_DISABLE=all reaches the Go path. There is no AVX tier: it
+// quantizePow34Bands tests cpu.X86.SSE2, although SSE2 is the amd64 baseline, so
+// that SIMD_DISABLE=all reaches the Go path. There is no AVX tier: it
 // measured slower than this kernel on sparse input (BenchmarkQuantizePow34Bands).
 // The kernel derives every address from the band widths, so the wrapper
 // guarantees sum(widths) <= min(len(dst), len(src)) before calling.

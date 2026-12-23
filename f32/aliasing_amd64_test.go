@@ -9,16 +9,13 @@ import (
 	"github.com/tphakala/simd/internal/aliastest"
 )
 
-// forTiers runs the aliasing sweep under every forceable amd64 tier. The list is
-// in descending priority so aliastest.ForTiers re-binds the host default on
-// cleanup. AVX-512 is exercised only where the host has it.
+// forTiers runs run on every amd64 tier of the package that the host can take.
 func forTiers(t *testing.T, run func(t *testing.T)) {
 	t.Helper()
 	aliastest.ForTiers(t, []aliastest.Tier{
-		{Name: "AVX512", Bind: initAVX512, Supported: cpu.X86.AVX512F && cpu.X86.AVX512VL},
-		{Name: "AVX", Bind: initAVX, Supported: cpu.X86.AVX && cpu.X86.FMA},
-		{Name: "SSE", Bind: initSSE, Supported: cpu.X86.SSE2},
-		{Name: "Go", Bind: initGo, Supported: true},
+		{Name: "AVX512", Flag: &hasAVX512},
+		{Name: "AVXFMA", Flag: &hasAVXFMA},
+		{Name: "SSE2", Flag: &hasSSE2},
 	}, run)
 }
 
