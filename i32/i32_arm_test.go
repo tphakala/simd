@@ -21,7 +21,8 @@ func offsetI32(n, off int) []int32 {
 // TestARMv6Kernels_ByteOffsets runs the kernels on slices that are word aligned and on
 // slices that are not, where a MOVM would fault. The offset pairs tell a check of both addresses from
 // one that looks at a single address, their difference or their sum. The MaxInt32 after
-// each slice shows a read or a store past n.
+// each slice shows an element past n that is stored or used in a result, but not a load
+// whose value is dropped.
 func TestARMv6Kernels_ByteOffsets(t *testing.T) {
 	const pre, post = 9, 12
 	for _, off := range []struct{ a, dst int }{{0, 0}, {1, 0}, {0, 2}, {3, 3}, {1, 3}} {

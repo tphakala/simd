@@ -4,8 +4,8 @@
 
 // ARM64 NEON implementation for float64 operations
 // NEON processes 2 x float64 per vector register (128-bit)
-// All vector instructions use WORD opcodes since Go's ARM64 assembler
-// doesn't support NEON mnemonics directly.
+// Most vector arithmetic is written as WORD opcodes. docs/assembly-encoding.md
+// lists instructions for which the Go assembler has a mnemonic.
 
 // Opcode formulas for float64 (2D arrangement):
 // FADD Vd.2D, Vn.2D, Vm.2D: 0x4E60D400 | (Vm << 16) | (Vn << 5) | Vd
@@ -3303,9 +3303,9 @@ bfstage_neon_done:
 // even).
 //
 // The .2D FMUL/FADD/FSUB/FMLA/FMLS and the UZP1/UZP2/ZIP1/ZIP2 permutes are
-// hand-encoded WORDs (Go's assembler has no mnemonics for them); the trailing
-// comment on each is cross-checked against arm64asm by asmcheck_test.go. VLD1/VST1,
-// VDUP and the scalar F-register tail use native mnemonics.
+// hand-encoded WORDs; the trailing comment on each is cross-checked against arm64asm
+// by asmcheck_test.go. VLD1/VST1, VDUP and the scalar F-register tail use native
+// mnemonics.
 //
 // Registers: R0/R1 re+im block bases, R2 span, R3 block count, R4 span*8, R5 inner
 // counter, R6..R9 x0..x3 re cursors, R10..R13 x0..x3 im cursors, R19..R24 the six

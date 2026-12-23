@@ -67,8 +67,9 @@ switched to `BX`.
 | `R16`, `R17` | Linker/trampoline scratch | No |
 | `R19`-`R25` | Permanent scratch | Yes |
 
-NEON instructions in this repo are hand-encoded as `WORD $0x...` with a decoded
-mnemonic in the trailing comment. The comment must match the encoding: the test
+Most NEON instructions in this repo are hand-encoded as `WORD $0x...` with a decoded
+mnemonic in the trailing comment; `docs/assembly-encoding.md` lists some that have a
+mnemonic in Go 1.26, such as `VZIP1`. The comment must match the encoding: the test
 suite cross-checks every `WORD` against `golang.org/x/arch/arm64asm` (see
 `asmcheck_test.go` / the public `asmcheck` package). When you add or change a `WORD`,
 verify the encoding with `aarch64-linux-gnu-as` + objdump or `arm64asm`.

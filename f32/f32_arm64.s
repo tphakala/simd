@@ -3,8 +3,8 @@
 #include "textflag.h"
 
 // ARM64 NEON for float32: 4 elements per 128-bit register
-// All vector instructions use WORD opcodes since Go's ARM64 assembler
-// doesn't support NEON mnemonics directly.
+// Most vector arithmetic is written as WORD opcodes. docs/assembly-encoding.md
+// lists instructions for which the Go assembler has a mnemonic.
 
 // Opcode formulas for float32 (4S arrangement):
 // FADD Vd.4S, Vn.4S, Vm.4S: 0x4E20D400 | (Vm << 16) | (Vn << 5) | Vd
@@ -1118,9 +1118,8 @@ sqrt32_done:
 // exact, both sqrts are IEEE-754 correctly-rounded (FSQRT) and the middle product
 // is a single correctly-rounded FMUL, so this is bit-identical to the amd64 and
 // Go paths. The middle product stays in float32, overflowing/underflowing exactly
-// as C's sqrtf(a*sqrtf(a)). The vector float ops are WORD-encoded (Go's arm64
-// assembler has no NEON mnemonics); each WORD's comment is cross-checked against
-// arm64asm by TestArm64WordEncodings.
+// as C's sqrtf(a*sqrtf(a)). The vector float ops are WORD-encoded; each WORD's
+// comment is cross-checked against arm64asm by TestArm64WordEncodings.
 //
 // func absPow34NEON(dst, src []float32)
 TEXT ·absPow34NEON(SB), NOSPLIT, $0-48
@@ -2161,7 +2160,7 @@ i32tof32_neon_done:
 // Int32ToFloat32Scale + Add composition. Keeping the multiply and add separate is
 // the #156 single-rounding contract (asserted by TestNoFMAContract). See #248.
 //
-// NEON opcodes (hand-encoded; the Go assembler lacks these vector forms):
+// NEON opcodes (hand-encoded as WORDs):
 // SCVTF Vd.4S, Vn.4S:       signed int32 to float32
 // FMUL  Vd.4S, Vn.4S, Vm.4S: multiply
 // FADD  Vd.4S, Vn.4S, Vm.4S: add
@@ -2221,7 +2220,7 @@ i32tof32add_neon_done:
 // The tail is scalar, never an overlapping final vector block: dst = acc + p is
 // not idempotent, so re-running lanes over an aliased acc would add p twice.
 //
-// NEON opcodes (hand-encoded; the Go assembler lacks these vector forms):
+// NEON opcodes (hand-encoded as WORDs):
 // FADD  Vd.4S, Vn.4S, Vm.4S: add
 // FMUL  Vd.4S, Vn.4S, Vm.4S: multiply
 // DUP   Vd.4S, Vn.S[0]:      broadcast lane 0
@@ -2300,7 +2299,7 @@ pairsumscaleadd_neon_done:
 // dst[i] = float32(src[i]) * scale
 // Optimized for 16-bit PCM audio (e.g., scale = 1.0/32768 to normalize to [-1, 1)).
 //
-// NEON opcodes (hand-encoded; the Go assembler lacks these vector forms):
+// NEON opcodes (hand-encoded as WORDs):
 // SXTL Vd.4S, Vn.4H:        widen 4 signed int16 to 4 int32
 // SCVTF Vd.4S, Vn.4S:       signed int32 to float32
 // FMUL Vd.4S, Vn.4S, Vm.4S: multiply
@@ -2353,7 +2352,7 @@ i16tof32_neon_done:
 // saturates to int32 (NaN -> 0, +-Inf -> int32 min/max); SQXTN then saturates
 // int32 to int16, yielding +Inf -> 32767, -Inf -> -32768.
 //
-// NEON opcodes (hand-encoded; the Go assembler lacks these vector forms):
+// NEON opcodes (hand-encoded as WORDs):
 // FMUL Vd.4S, Vn.4S, Vm.4S: multiply
 // FCVTNS Vd.4S, Vn.4S:      float32 to signed int32, round to nearest-even, saturating
 // SQXTN Vd.4H, Vn.4S:       signed saturating narrow int32 to int16
@@ -3324,9 +3323,9 @@ bfstage_neon_done:
 // splatted (VDUP), and ZIP1/ZIP2 (.4S then .2D) re-interleave the results.
 //
 // The .4S FMUL/FADD/FSUB/FMLA/FMLS and the UZP1/UZP2/ZIP1/ZIP2 permutes are
-// hand-encoded WORDs (Go's assembler has no mnemonics for them); the trailing
-// comment on each is cross-checked against arm64asm by asmcheck_test.go. VLD1/VST1,
-// VDUP and the scalar F-register tail use native mnemonics.
+// hand-encoded WORDs; the trailing comment on each is cross-checked against arm64asm
+// by asmcheck_test.go. VLD1/VST1, VDUP and the scalar F-register tail use native
+// mnemonics.
 //
 // Registers: R0/R1 re+im block bases, R2 span, R3 block count, R4 span*4, R5 inner
 // counter, R6..R9 x0..x3 re cursors, R10..R13 x0..x3 im cursors, R19..R24 the six
@@ -5754,7 +5753,7 @@ expe1neon_done:
 // rounding); on a dead lane it is computed and discarded by the select, so a NaN
 // there cannot leak. len(node) == 0 skips the epilogue and stores the raw results.
 //
-// Epilogue opcodes (hand-encoded; the Go assembler lacks these vector forms):
+// Epilogue opcodes (hand-encoded as WORDs):
 // FCMGT V19.4S, V17.4S, V0.4S:  mask = limit > bestVal
 // FADD  V16.4S, V16.4S, V0.4S:  node + bestVal
 // BIT   V18.16B, V16.16B, V19.16B: sentinel <- sum where mask
