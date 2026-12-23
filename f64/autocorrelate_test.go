@@ -13,10 +13,11 @@ type autocorrPath struct {
 	fn   func(autoc, x []float64)
 }
 
-// autocorrAllPaths returns the public function, the reference and the kernel path.
+// autocorrAllPaths returns the public function, the reference and the kernel path. The
+// public function gets autoc with its full capacity, so only maxLag limits what it writes.
 func autocorrAllPaths() []autocorrPath {
 	return append([]autocorrPath{
-		{"Autocorrelate", func(autoc, x []float64) { Autocorrelate(autoc, x, len(autoc)-1) }},
+		{"Autocorrelate", func(autoc, x []float64) { Autocorrelate(autoc[:cap(autoc)], x, len(autoc)-1) }},
 		{"Go", autocorrelateGo},
 	}, autocorrPaths()...)
 }
