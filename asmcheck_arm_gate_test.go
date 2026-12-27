@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -127,7 +128,7 @@ func armGateProblems(src string, kernels []armKernel, pf *pkgFuncs, jumps []stri
 		report("hasARMv6 does not come from cpu.ARM.ARMv6")
 	}
 
-	exported := slices.DeleteFunc(sortedFuncNames(pf.funcs), func(name string) bool { return !ast.IsExported(name) })
+	exported := slices.DeleteFunc(slices.Sorted(maps.Keys(pf.funcs)), func(name string) bool { return !ast.IsExported(name) })
 	reached := reachableFrom(pf, exported...)
 	for _, k := range kernels {
 		if !reached[k.name] {

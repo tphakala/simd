@@ -124,7 +124,7 @@ way in.
 
 Beyond spelling, an amd64 kernel is machine-checked against the CPU features its
 name claims and its dispatch actually guards, and against mixing legacy SSE with a
-dirty YMM/ZMM upper state. All five checks below are pure source analysis, so they
+dirty YMM/ZMM upper state. All three checks below are pure source analysis, so they
 run on any host and fail the suite with an actionable message rather than letting a
 mis-gated kernel SIGILL, or a slow one ship, on hardware CI does not own.
 The authoritative write-ups are the `AGENTS.md` sections "The dispatch guard is
@@ -140,19 +140,12 @@ rationale:
   since AVX1's YMM support is float-only. A kernel that genuinely needs AVX2 under
   an `...AVX` name goes in `avx2GatedAVXKernels` alongside the gate that protects
   it; renaming it to `...AVX2` is the better fix.
-- **Dispatch versus body** (`TestKernelDispatch`, `asmcheck.CheckDispatch`, #200). The Go
-  guard selecting a kernel must actually require the features in its body, checked by
-  dominance over the dispatch rather than by the word appearing somewhere in the function.
-  On arm64 that is NEON for every kernel. A kernel that never runs fails as well.
-- **Dispatch versus body, FMA3** (#201). `cpu.X86.FMA` is a CPUID bit separate from AVX,
-  so a `VFMADD`-family instruction needs its own conjunct in the guard. A kernel using one
-  may not be dispatched from a branch testing only `cpu.X86.AVX`.
-- **Dispatch versus body, AVX**. A kernel with any VEX or EVEX encoding, including
-  a 128-bit one such as `VMOVD`, must be dispatched only behind `cpu.X86.AVX` or a
-  flag implying it (`AVX2`, `AVX512F`, `AVX512VL`, `AVXVNNI`, `F16C`). `cpu.X86.FMA`
-  is not accepted, although the cpu package sets it only with AVX (#350): every
-  FMA guard names AVX or AVX2 as well, and the rule keeps asking for that
-  conjunct.
+- **Dispatch versus body** (`TestKernelDispatch`, `asmcheck.CheckDispatch`, #200, #201).
+  The Go guard selecting a kernel must actually require every feature in its body, checked
+  by dominance over the dispatch rather than by the word appearing somewhere in the
+  function. On amd64 those are AVX, AVX2, AVX-512, FMA3 and BMI2, and on arm64 it is NEON
+  for every kernel. FMA3 needs its own conjunct, and it does not stand in for AVX (#350).
+  A kernel that never runs fails as well.
 - **Upper state** (`TestAmd64KernelUpperState`, `asmcheck_amd64_upper_test.go`,
   #327). No legacy-encoded XMM instruction (`MOVQ X0, AX`, `PXOR X1, X1`) may run
   while the YMM/ZMM uppers may be dirty, and every path from a Y/Z use to a `RET`

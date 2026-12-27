@@ -40,7 +40,18 @@ func missing(t *testing.T, goarch, asm, src string) string {
 const (
 	avxKernel = "TEXT ·kernel(SB), 4, $0\n\tVADDPS Y0, Y1, Y2\n\tRET\n"
 
-	dispatchPrelude = "package p\n\nimport \"github.com/tphakala/simd/cpu\"\n\nfunc kernel() bool\n\n"
+	dispatchPrelude = `package p
+
+import (
+	"example.com/foo"
+	"github.com/tphakala/simd/cpu"
+	simdcpu "github.com/tphakala/simd/cpu"
+	syscpu "golang.org/x/sys/cpu"
+)
+
+func kernel() bool
+
+`
 )
 
 // TestCheckDispatchFeatures runs a kernel with one instruction behind one condition and pins which
@@ -269,16 +280,16 @@ func d() { if cpu.X86.AVX { kernel() } }`, "[]"},
 		{"no use", "", "[]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			const imports = "import simdcpu \"github.com/tphakala/simd/cpu\"\nimport syscpu \"golang.org/x/sys/cpu\"\nimport \"example.com/foo\"\n"
-			src := strings.Replace(dispatchPrelude, "\nfunc", imports+"\nfunc", 1) + tt.src + "\n"
-			if got := missing(t, "amd64", avxKernel, src); got != tt.want {
+			if got := missing(t, "amd64", avxKernel, dispatchPrelude+tt.src+"\n"); got != tt.want {
 				t.Errorf("missing %q, want %q", got, tt.want)
 			}
 		})
 	}
-	exported := strings.NewReplacer("kernel", "Kernel")
-	issues, err := checkFiles(t, "amd64", map[string]string{"p.s": exported.Replace(avxKernel), "p.go": exported.Replace(dispatchPrelude)})
-	if err != nil || len(issues) != 1 || issues[0].Feature != ungated[1:4] {
+	issues, err := checkFiles(t, "amd64", map[string]string{
+		"p.s":  strings.ReplaceAll(avxKernel, "kernel", "Kernel"),
+		"p.go": strings.ReplaceAll(dispatchPrelude, "kernel", "Kernel"),
+	})
+	if err != nil || len(issues) != 1 || issues[0].Feature != featureAVX {
 		t.Errorf("exported kernel: got %v, %v, want one finding about AVX", issues, err)
 	}
 }
@@ -299,8 +310,8 @@ func TestCheckDispatchReadsTheBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 9 {
-		t.Errorf("got %v, want one finding in line 9 of dispatch.go", issues)
+	if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 14 {
+		t.Errorf("got %v, want one finding in line 14 of dispatch.go", issues)
 	}
 }
 

@@ -10,9 +10,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -32,26 +30,13 @@ func parseBuildPackage(t *testing.T, dir, goos, goarch string, toolTags ...strin
 	ctx.GOOS, ctx.GOARCH = goos, goarch
 	ctx.BuildTags, ctx.ToolTags = nil, toolTags
 	ctx.CgoEnabled = false
-	entries, err := os.ReadDir(dir)
+	pkg, err := ctx.ImportDir(dir, 0)
 	if err != nil {
-		t.Fatalf("read %s: %v", dir, err)
+		t.Fatalf("%s for %s/%s: %v", dir, goos, goarch, err)
 	}
-	var paths []string
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		ok, merr := ctx.MatchFile(dir, name)
-		if merr != nil {
-			t.Fatalf("match %s: %v", filepath.Join(dir, name), merr)
-		}
-		if ok {
-			paths = append(paths, filepath.Join(dir, name))
-		}
-	}
-	if len(paths) == 0 {
-		t.Fatalf("no Go file in %s builds for %s/%s, so no dispatch could be checked", dir, goos, goarch)
+	paths := make([]string, len(pkg.GoFiles))
+	for i, name := range pkg.GoFiles {
+		paths[i] = filepath.Join(dir, name)
 	}
 	return parseFiles(t, paths)
 }
@@ -113,31 +98,9 @@ func collectVarInits(decl *ast.GenDecl, out map[string]ast.Expr) {
 // parseDispatchSource parses one Go source.
 func parseDispatchSource(t *testing.T, src string) *pkgFuncs {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "src.go", src, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatalf("parse: %v\n%s", err, src)
+	path := filepath.Join(t.TempDir(), "src.go")
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	pf := &pkgFuncs{funcs: map[string]*ast.FuncDecl{}, varInits: map[string]ast.Expr{}}
-	for _, d := range f.Decls {
-		switch decl := d.(type) {
-		case *ast.FuncDecl:
-			if decl.Recv == nil {
-				pf.funcs[decl.Name.Name] = decl
-			}
-		case *ast.GenDecl:
-			collectVarInits(decl, pf.varInits)
-		}
-	}
-	return pf
-}
-
-// sortedFuncNames returns the map's keys in a stable order so that a failure
-// reports the same way on every run.
-func sortedFuncNames(m map[string]*ast.FuncDecl) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
+	return parseFiles(t, []string{path})
 }

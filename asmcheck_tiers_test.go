@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +48,7 @@ func TestTierFlags(t *testing.T) {
 		dir := target.dir + " on " + target.goarch
 		pf := parseBuildPackage(t, target.dir, target.goos, target.goarch, "arm.5", "arm.6")
 		flags := cpuFlags(pf)
-		for _, name := range sortedFuncNames(pf.funcs) {
+		for _, name := range slices.Sorted(maps.Keys(pf.funcs)) {
 			if fn := pf.funcs[name]; fn.Body != nil && slices.Contains(identNames([]ast.Node{fn.Body}), "cpu") {
 				t.Errorf("%s: %s reads package cpu. Test a package flag instead, which forTiers can clear", dir, name)
 			}
@@ -64,7 +65,7 @@ func TestTierFlags(t *testing.T) {
 		if listed := addressedVars(forTiers); !slices.Equal(listed, flags) {
 			t.Errorf("%s: forTiers lists the flags %v, but the package declares %v", dir, listed, flags)
 		}
-		for _, name := range sortedFuncNames(pf.funcs) {
+		for _, name := range slices.Sorted(maps.Keys(pf.funcs)) {
 			if fn := pf.funcs[name]; fn.Body != nil && !testsInOrder(fn, flags) {
 				t.Errorf("%s: a switch in %s tests the CPU flags in another order than %v, so the case "+
 					"of a higher tier does not run", dir, name, flags)
@@ -73,7 +74,7 @@ func TestTierFlags(t *testing.T) {
 		if slices.Contains(flags, "hasAVX") && target.dir != "f32" {
 			// dotProductBatchKernel is a Go function that calls kernels with an FMA instruction.
 			fma := append(fmaKernelNames(t, target.dir), "dotProductBatchKernel")
-			for _, name := range sortedFuncNames(pf.funcs) {
+			for _, name := range slices.Sorted(maps.Keys(pf.funcs)) {
 				if fn := pf.funcs[name]; fn.Body != nil && needlessFMACase(fn, fma) {
 					t.Errorf("%s: the hasAVXFMA case in %s calls no kernel with an FMA instruction. Test "+
 						"hasAVX, so that a CPU with AVX and without FMA runs the kernel too", dir, name)

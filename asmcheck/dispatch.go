@@ -436,7 +436,7 @@ func (p *dispatchPackage) dominated(path codePath, flags []string) bool {
 		next := path[i+1]
 		switch node := n.(type) {
 		case *ast.IfStmt:
-			if next == ast.Node(node.Body) && p.implies(node.Cond, true, flags, 0) {
+			if next == node.Body && p.implies(node.Cond, true, flags, 0) {
 				return true
 			}
 		case *ast.CaseClause:
@@ -454,7 +454,7 @@ func (p *dispatchPackage) dominated(path codePath, flags []string) bool {
 			}
 		case *ast.BinaryExpr:
 			// The right operand of && runs only if the left one is true, that of || only if it is false.
-			if next == ast.Node(node.Y) &&
+			if next == node.Y &&
 				(node.Op == token.LAND && p.implies(node.X, true, flags, 0) ||
 					node.Op == token.LOR && p.implies(node.X, false, flags, 0)) {
 				return true
@@ -469,7 +469,7 @@ func (p *dispatchPackage) dominated(path codePath, flags []string) bool {
 // block that contains one has none.
 func (p *dispatchPackage) earlyOutGuardBefore(block *ast.BlockStmt, stmt ast.Node, flags []string) bool {
 	for _, s := range block.List {
-		if ast.Node(s) == stmt {
+		if s == stmt {
 			return false
 		}
 		ifStmt, ok := s.(*ast.IfStmt)
