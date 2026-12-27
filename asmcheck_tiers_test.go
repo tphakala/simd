@@ -14,28 +14,53 @@ import (
 	"github.com/tphakala/simd/asmcheck"
 )
 
-// TestAmd64TierFlags asserts, for each package whose tests force its amd64 tiers with
-// aliastest.ForTiers, that forTiers lists every CPU flag of the package in the order of
-// declaration, and that every switch over these flags tests them in that order. No other test sees
-// either mistake, because every kernel gives the same results: a flag that is not listed stays set,
-// so the runs named after the lower tiers and after Go still use its kernels, and a case behind
-// that of a lower tier never runs its kernel.
+// noTiers names the packages without forTiers, with the reason. It holds as long as such a package
+// has one flag per target.
+var noTiers = map[string]string{
+	"cint": "the parity tests compare the kernel, the Go loop and an oracle at every length",
+	"crc":  "the Go loop also runs behind the kernel, for the bytes that are left over",
+}
+
+// TestTierFlags asserts, for each package on each target, that forTiers lists every CPU flag of the
+// package in the order of declaration, and that every switch over these flags tests them in that
+// order. No other test sees either mistake, because every kernel gives the same results: a flag that
+// is not listed stays set, so the runs named after the lower tiers and after Go still use its
+// kernels, and a case behind that of a lower tier never runs its kernel. A function that reads
+// package cpu itself has the first problem too, because forTiers clears the flags only.
 //
 // In a package that declares hasAVX, a case for hasAVXFMA has to call a kernel with an FMA
 // instruction. A kernel without one belongs behind hasAVX, or CPUs with AVX and without FMA run a
-// slower one with the same results.
-func TestAmd64TierFlags(t *testing.T) {
-	files, _ := filepath.Glob("*/aliasing_amd64_test.go")
-	checked := 0
-	for _, file := range files {
-		forTiers := parseFiles(t, []string{file}).funcs["forTiers"]
-		if forTiers == nil || len(referencePaths(forTiers, "ForTiers")) == 0 {
+// slower one with the same results. f32 is left out: 19 of its operations do that on purpose.
+func TestTierFlags(t *testing.T) {
+	type target struct{ dir, goos, goarch string }
+	var targets []target
+	for _, platform := range []string{"linux/amd64", "linux/arm64", "linux/arm"} {
+		goos, goarch, _ := strings.Cut(platform, "/")
+		files, _ := filepath.Glob("*/*_" + goarch + ".go")
+		for _, file := range files {
+			if dir := filepath.Dir(file); dir != "cpu" {
+				targets = append(targets, target{dir, goos, goarch})
+			}
+		}
+	}
+	for _, target := range slices.Compact(targets) {
+		dir := target.dir + " on " + target.goarch
+		pf := parseBuildPackage(t, target.dir, target.goos, target.goarch, "arm.5", "arm.6")
+		flags := cpuFlags(pf)
+		for _, name := range sortedFuncNames(pf.funcs) {
+			if fn := pf.funcs[name]; fn.Body != nil && len(referencePaths(fn, "cpu")) > 0 {
+				t.Errorf("%s: %s reads package cpu. Test a package flag instead, which forTiers can clear", dir, name)
+			}
+		}
+		if noTiers[target.dir] != "" && len(flags) == 1 {
 			continue
 		}
-		checked++
-		dir := filepath.Dir(file)
-		pf := parseAmd64Package(t, dir)
-		flags := cpuFlags(pf)
+		files, _ := filepath.Glob(target.dir + "/aliasing_" + target.goarch + "_test.go")
+		forTiers := parseFiles(t, files).funcs["forTiers"]
+		if forTiers == nil {
+			t.Errorf("%s: no forTiers in aliasing_%s_test.go clears the flags %v", dir, target.goarch, flags)
+			continue
+		}
 		if listed := addressedVars(forTiers); !slices.Equal(listed, flags) {
 			t.Errorf("%s: forTiers lists the flags %v, but the package declares %v", dir, listed, flags)
 		}
@@ -45,8 +70,9 @@ func TestAmd64TierFlags(t *testing.T) {
 					"of a higher tier does not run", dir, name, flags)
 			}
 		}
-		if slices.Contains(flags, "hasAVX") {
-			fma := fmaKernelNames(t, dir)
+		if slices.Contains(flags, "hasAVX") && target.dir != "f32" {
+			// dotProductBatchKernel is a Go function that calls kernels with an FMA instruction.
+			fma := append(fmaKernelNames(t, target.dir), "dotProductBatchKernel")
 			for _, name := range sortedFuncNames(pf.funcs) {
 				if fn := pf.funcs[name]; fn.Body != nil && needlessFMACase(fn, fma) {
 					t.Errorf("%s: the hasAVXFMA case in %s calls no kernel with an FMA instruction. Test "+
@@ -55,17 +81,17 @@ func TestAmd64TierFlags(t *testing.T) {
 			}
 		}
 	}
-	if checked == 0 {
-		t.Error("no package forces its tiers with aliastest.ForTiers, so this test checked nothing")
+	if len(targets) == 0 {
+		t.Error("no package has a file for a target, so this test checked nothing")
 	}
 }
 
-// cpuFlags returns the package variables that are initialized from cpu.X86, in the order of
+// cpuFlags returns the package variables that are initialized from package cpu, in the order of
 // declaration.
 func cpuFlags(pf *pkgFuncs) []string {
 	var flags []string
 	for name, init := range pf.varInits {
-		if strings.Contains(types.ExprString(init), "cpu.X86.") {
+		if strings.Contains(types.ExprString(init), "cpu.") {
 			flags = append(flags, name)
 		}
 	}

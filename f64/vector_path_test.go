@@ -405,9 +405,8 @@ func TestVectorPathCubicInterpDot64(t *testing.T) {
 	}
 }
 
-// TestVectorPathEveryTier repeats the parity tests of the operations with more than one kernel
-// on every tier the host can take. A dispatcher that calls another operation's kernel on one of the
-// lower tiers then fails on this host too.
+// TestVectorPathEveryTier repeats the parity tests below on every tier the host can take. A dispatcher
+// that calls another operation's kernel on one of the lower tiers then fails on this host too.
 func TestVectorPathEveryTier(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
@@ -426,5 +425,20 @@ func TestVectorPathEveryTier(t *testing.T) {
 		t.Run("MaxAbs", TestMaxAbsParity)
 		t.Run("ConvolveDecimate", TestConvolveDecimate_MatchesDotProductUnsafe)
 		t.Run("ConvolveValidMaxAbs", TestConvolveValidMaxAbs)
+		t.Run("Activations", TestVectorPathActivations64)
+		t.Run("ClampScale", TestVectorPathClampScale64)
+		t.Run("CubicInterpDot", TestVectorPathCubicInterpDot64)
+		t.Run("InterleaveN", TestInterleaveN_Parity)
+		t.Run("DeinterleaveN", TestDeinterleaveN_Parity)
+		t.Run("DotProductBatch", TestDotProductBatchMatchesDotProductWideShapes)
+		t.Run("Autocorrelate", TestAutocorrelateMatchesReference)
+		t.Run("LogPow", TestLogPowDispatchParity)
+		t.Run("ButterflyComplex", TestButterflyComplex_SIMDvsGo)
+		t.Run("ButterflyComplexStage4", TestButterflyComplexStage4_SIMDvsGo)
+		t.Run("RealFFTUnpack", TestRealFFTUnpack_GoVsSIMD)
+		t.Run("RealFFTPower", TestRealFFTPower_GoVsSIMD)
+		t.Run("Int32ToFloat64Mul", TestInt32ToFloat64MulMatchesFormula)
+		t.Run("VecMat", TestVecMatMatchesOracle)
+		t.Run("QuantizePow34Bands", TestQuantizePow34Bands_Edges)
 	})
 }

@@ -10,11 +10,11 @@ const (
 	minNEON8  = 8
 )
 
-var hasNEON = cpu.ARM64.NEON
-
 // hasDotProd selects the SDOT DotProduct kernel. FEAT_DotProd is a NEON
 // extension, so it implies NEON, but require both explicitly to be safe.
 var hasDotProd = cpu.ARM64.NEON && cpu.ARM64.DOTPROD
+
+var hasNEON = cpu.ARM64.NEON
 
 func addSatI8(dst, a, b []int8) {
 	if hasNEON && len(dst) >= minNEON16 {

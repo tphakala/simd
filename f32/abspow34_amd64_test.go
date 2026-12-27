@@ -53,8 +53,8 @@ func TestAbsPow34Kernels_AllocFree(t *testing.T) {
 // dispatched path returns correct bits but cannot by itself prove WHICH kernel ran
 // (a silent Go fallback would produce the same bits); that the SIMD branch is
 // actually taken is confirmed by coverage instrumentation on a host that has the
-// feature. It is white-box (reads the cpu flags the dispatcher reads) and must not
-// call t.Parallel().
+// feature. It is white-box (reads the CPU features behind the flags the dispatcher
+// tests) and must not call t.Parallel().
 func TestAbsPow34Dispatch_amd64(t *testing.T) {
 	in := tiledAbsPow34Inputs(64)
 

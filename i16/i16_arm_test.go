@@ -8,7 +8,6 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/tphakala/simd/internal/aliastest"
 	"github.com/tphakala/simd/internal/memtest"
 )
 
@@ -68,7 +67,7 @@ func atDepth(depth int, f func()) {
 func TestXCorr_StackMovesInReference(t *testing.T) {
 	x, y := [24]int16(genI16(24, 145)), [30]int16(genI16(30, 146))
 	want := [7]int32(xcorrOracle(make([]int32, 7), x[:], y[:]))
-	aliastest.ForGate(t, &hasARMv6, "ARMv6", func(t *testing.T) {
+	forTiers(t, func(t *testing.T) {
 		t.Helper()
 		moves := 0
 		for depth := range 120 {

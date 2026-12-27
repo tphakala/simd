@@ -28,7 +28,7 @@ var fmaAxis = gateAxis{
 	idents: fmaGateIdents,
 	remedy: "An AVX1-only CPU without FMA3 (Intel Sandy/Ivy Bridge) " +
 		"reaching this kernel faults with SIGILL, the same way #196/#197 did on the " +
-		"AVX2 axis. Test hasAVXFMA, or add the cpu.X86.FMA conjunct to this " +
+		"AVX2 axis. Test hasAVXFMA in this " +
 		"branch, or move the kernel behind one.",
 	firstLine: firstFMAUseLine,
 	firstText: firstFMAUseText,

@@ -8,11 +8,11 @@ import (
 	"github.com/tphakala/simd/internal/aliastest"
 )
 
-// forTiers runs the aliasing sweep on both the Go and NEON arm64 paths by
-// flipping the package hasNEON gate, so the sweep sees both int8 kernels: the
-// NEON path and the pure-Go fallback can absorb their tail differently, so an
-// in-place overlay must hold on each.
+// forTiers runs run on every arm64 tier of the package that the host can take.
 func forTiers(t *testing.T, run func(t *testing.T)) {
 	t.Helper()
-	aliastest.ForGate(t, &hasNEON, "NEON", run)
+	aliastest.ForTiers(t, []aliastest.Tier{
+		{Name: "DotProd", Flag: &hasDotProd},
+		{Name: "NEON", Flag: &hasNEON},
+	}, run)
 }

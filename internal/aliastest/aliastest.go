@@ -6,11 +6,7 @@
 // physically overlaid on one of the inputs, and asserts the two results are
 // bit-identical. ForTiers repeats the sweep with the CPU feature flags of a package
 // cleared from the best one down, so every kernel behind such a flag is measured.
-// An op whose dispatcher tests cpu.X86 instead (some in f32 and f64) is still swept across
-// sizes, which runs both its Go and its native-SIMD kernel, and its overlay
-// safety is verified by source audit; where such an op has a distinct SSE kernel
-// the sweep cannot reach on an AVX host, the per-package suite exercises that
-// kernel directly. A bit-exact match is the correct bar because both runs use the
+// A bit-exact match is the correct bar because both runs use the
 // same kernel at the same length; a mismatch means the in-place overlay clobbered
 // an input lane the kernel had not finished reading, which is exactly the
 // corruption an "exact overlay supported" contract forbids.
@@ -221,7 +217,7 @@ func ForTiers(t *testing.T, tiers []Tier, run func(t *testing.T)) {
 	t.Run("Go", run)
 }
 
-// ForGate is ForTiers for a package whose swept operations test one flag.
+// ForGate is ForTiers for a package that declares one flag.
 func ForGate(t *testing.T, gate *bool, onName string, run func(t *testing.T)) {
 	t.Helper()
 	ForTiers(t, []Tier{{onName, gate}}, run)

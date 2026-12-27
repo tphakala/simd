@@ -105,7 +105,7 @@ func TestCopySignKernels_AllocFree(t *testing.T) {
 // dispatched path returns correct bits but cannot by itself prove WHICH kernel ran
 // (a silent Go fallback produces the same bits); that the SIMD branch is actually
 // taken is confirmed by coverage instrumentation on a host that has the feature.
-// It is white-box (reads the cpu flags the dispatcher reads) and must not call
+// It is white-box (reads the CPU features behind the flags the dispatcher tests) and must not call
 // t.Parallel().
 func TestCopySignDispatch_amd64(t *testing.T) {
 	mag, sign := tiledCopySignInputs(64)

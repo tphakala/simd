@@ -8,9 +8,11 @@ import (
 	"github.com/tphakala/simd/internal/aliastest"
 )
 
-// forTiers runs run with the AVX2 kernels, if the host has AVX2, and with the Go code, which then
-// runs at every length and not just for the tail.
+// forTiers runs run on every amd64 tier of the package that the host can take.
 func forTiers(t *testing.T, run func(t *testing.T)) {
 	t.Helper()
-	aliastest.ForGate(t, &hasAVX2, "AVX2", run)
+	aliastest.ForTiers(t, []aliastest.Tier{
+		{Name: "AVXVNNI", Flag: &hasAVXVNNI},
+		{Name: "AVX2", Flag: &hasAVX2},
+	}, run)
 }

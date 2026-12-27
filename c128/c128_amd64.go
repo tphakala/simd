@@ -4,16 +4,8 @@ package c128
 
 import "github.com/tphakala/simd/cpu"
 
-// Minimum number of complex128 elements required for SIMD operations.
-// AVX processes 2 complex128 values per 256-bit register (4 float64).
-// AVX-512 processes 4 complex128 values per 512-bit register (8 float64).
-const (
-	minAVXElements    = 2
-	minAVX512Elements = 4
-)
-
 // The CPU features the dispatchers test, best first. A new flag also goes into the list in
-// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags).
+// forTiers, which clears them in this order to run the lower tiers (TestTierFlags).
 //
 // The dispatchers call the kernels directly. A call through a function value defeats
 // //go:noescape, and the caller's stack buffers then move to the heap (#326).

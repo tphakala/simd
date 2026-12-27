@@ -17,7 +17,7 @@ func TestUpdate16_StaysInBounds(t *testing.T) {
 	buf := memtest.BeforeGuard[byte](t, maxN)
 	rand.New(rand.NewSource(3)).Read(buf)
 	for n := range maxN + 1 {
-		p := buf[maxN-n:]
+		p := memtest.Touching(buf, memtest.Before, n)
 		if got, want := Update16(start, p), refUpdate16(start, p); got != want {
 			t.Fatalf("n=%d: Update16(%#04x) = %#04x, want %#04x", n, start, got, want)
 		}

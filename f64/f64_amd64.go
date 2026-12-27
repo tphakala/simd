@@ -18,8 +18,8 @@ const (
 )
 
 // The CPU features the dispatchers test, best first. A new flag also goes into the list in
-// forTiers, which clears them in this order to run the lower tiers (TestAmd64TierFlags). Some
-// dispatchers test cpu.X86 directly, and forTiers does not reach those.
+// forTiers, which clears them in this order to run the lower tiers (TestTierFlags). hasAVX2 comes
+// before hasAVXFMA, because there are CPUs with AVX and FMA and without AVX2 (AMD Piledriver).
 //
 // The dispatchers call the kernels directly. A call through a function value defeats
 // //go:noescape, and the caller's stack buffers then move to the heap (#326).
@@ -28,6 +28,7 @@ const (
 // AVX-512 CPU runs it too if the operation has no AVX-512 kernel.
 var (
 	hasAVX512 = cpu.X86.AVX512F && cpu.X86.AVX512VL
+	hasAVX2   = cpu.X86.AVX2
 	hasAVXFMA = cpu.X86.AVX && cpu.X86.FMA
 	hasAVX    = cpu.X86.AVX
 	hasSSE2   = cpu.X86.SSE2
@@ -346,9 +347,9 @@ func dotProductBatch64(results []float64, rows [][]float64, vec []float64) {
 		return
 	}
 	switch {
-	case cpu.X86.AVX512F && cpu.X86.AVX512VL && len(rows) >= 4 && vecLen >= minAVX512Elements:
+	case hasAVX512 && len(rows) >= 4 && vecLen >= minAVX512Elements:
 		dotProductBatchKernel(true, results, rows, vec, vecLen)
-	case cpu.X86.AVX && cpu.X86.FMA && len(rows) >= 4 && vecLen >= minAVXElements:
+	case hasAVXFMA && len(rows) >= 4 && vecLen >= minAVXElements:
 		dotProductBatchKernel(false, results, rows, vec, vecLen)
 	default:
 		for i, row := range rows {
@@ -418,7 +419,7 @@ const (
 )
 
 func autocorrelate64(autoc, x []float64) {
-	if cpu.X86.AVX && len(x) >= minAutocorrAVX {
+	if hasAVX && len(x) >= minAutocorrAVX {
 		autocorrelateAVX(autoc, x)
 		return
 	}
@@ -571,7 +572,7 @@ func interleaveN64(dst []float64, srcs [][]float64, n int) {
 	case interleave2Channels:
 		interleave2_64(dst[:n*interleave2Channels], srcs[0][:n], srcs[1][:n])
 	case interleave3Streams:
-		if cpu.X86.AVX2 && n >= interleaveBlockFrames {
+		if hasAVX2 && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			interleave3AVX(dst, srcs[0], srcs[1], srcs[2], blk)
 			interleaveNTailGo(dst, srcs, blk, n)
@@ -579,7 +580,7 @@ func interleaveN64(dst []float64, srcs [][]float64, n int) {
 		}
 		interleaveNGo(dst, srcs, n)
 	case interleave4Streams:
-		if cpu.X86.AVX && n >= interleaveBlockFrames {
+		if hasAVX && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			interleave4AVX(dst, srcs[0], srcs[1], srcs[2], srcs[3], blk)
 			interleaveNTailGo(dst, srcs, blk, n)
@@ -587,7 +588,7 @@ func interleaveN64(dst []float64, srcs [][]float64, n int) {
 		}
 		interleaveNGo(dst, srcs, n)
 	case interleave6Streams:
-		if cpu.X86.AVX2 && n >= interleaveBlockFrames {
+		if hasAVX2 && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			interleave6AVX(dst, srcs[0], srcs[1], srcs[2], srcs[3], srcs[4], srcs[5], blk)
 			interleaveNTailGo(dst, srcs, blk, n)
@@ -595,7 +596,7 @@ func interleaveN64(dst []float64, srcs [][]float64, n int) {
 		}
 		interleaveNGo(dst, srcs, n)
 	case interleave8Streams:
-		if cpu.X86.AVX && n >= interleaveBlockFrames {
+		if hasAVX && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			interleave8AVX(dst, srcs, blk)
 			interleaveNTailGo(dst, srcs, blk, n)
@@ -639,7 +640,7 @@ func deinterleaveN64(dsts [][]float64, src []float64, n int) {
 	case interleave2Channels:
 		deinterleave2_64(dsts[0][:n], dsts[1][:n], src[:n*interleave2Channels])
 	case interleave3Streams:
-		if cpu.X86.AVX2 && n >= interleaveBlockFrames {
+		if hasAVX2 && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			deinterleave3AVX(dsts[0], dsts[1], dsts[2], src, blk)
 			deinterleaveNTailGo(dsts, src, blk, n)
@@ -647,7 +648,7 @@ func deinterleaveN64(dsts [][]float64, src []float64, n int) {
 		}
 		deinterleaveNGo(dsts, src, n)
 	case interleave4Streams:
-		if cpu.X86.AVX && n >= interleaveBlockFrames {
+		if hasAVX && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			deinterleave4AVX(dsts[0], dsts[1], dsts[2], dsts[3], src, blk)
 			deinterleaveNTailGo(dsts, src, blk, n)
@@ -655,7 +656,7 @@ func deinterleaveN64(dsts [][]float64, src []float64, n int) {
 		}
 		deinterleaveNGo(dsts, src, n)
 	case interleave6Streams:
-		if cpu.X86.AVX2 && n >= interleaveBlockFrames {
+		if hasAVX2 && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			deinterleave6AVX(dsts[0], dsts[1], dsts[2], dsts[3], dsts[4], dsts[5], src, blk)
 			deinterleaveNTailGo(dsts, src, blk, n)
@@ -663,7 +664,7 @@ func deinterleaveN64(dsts [][]float64, src []float64, n int) {
 		}
 		deinterleaveNGo(dsts, src, n)
 	case interleave8Streams:
-		if cpu.X86.AVX && n >= interleaveBlockFrames {
+		if hasAVX && n >= interleaveBlockFrames {
 			blk := n &^ interleaveBlockMask
 			deinterleave8AVX(dsts, src, blk)
 			deinterleaveNTailGo(dsts, src, blk, n)
@@ -705,7 +706,7 @@ func addScaled64(dst []float64, alpha float64, s []float64) {
 
 func cubicInterpDot64(hist, a, b, c, d []float64, x float64) float64 {
 	// Use AVX+FMA if available and have enough elements
-	if cpu.X86.AVX && cpu.X86.FMA && len(hist) >= minAVXElements {
+	if hasAVXFMA && len(hist) >= minAVXElements {
 		return cubicInterpDotAVX(hist, a, b, c, d, x)
 	}
 	return cubicInterpDotGo(hist, a, b, c, d, x)
@@ -713,7 +714,7 @@ func cubicInterpDot64(hist, a, b, c, d []float64, x float64) float64 {
 
 func butterflyComplex64(upperRe, upperIm, lowerRe, lowerIm, twRe, twIm []float64) {
 	// Use AVX+FMA if available and have at least one full 4-wide vector.
-	if cpu.X86.AVX && cpu.X86.FMA && len(upperRe) >= minAVXElements {
+	if hasAVXFMA && len(upperRe) >= minAVXElements {
 		butterflyComplexAVX(upperRe, upperIm, lowerRe, lowerIm, twRe, twIm)
 		return
 	}
@@ -763,7 +764,7 @@ func butterflyComplexStage4x64(re, im []float64, span, blocks int,
 	// The guard is about total work, not span: a stage carrying fewer than
 	// minAVXElements radix-4 groups goes to Go regardless of its span, matching the
 	// radix-2 stage above.
-	if cpu.X86.AVX && cpu.X86.FMA && blocks*span >= minAVXElements {
+	if hasAVXFMA && blocks*span >= minAVXElements {
 		butterflyComplexStage4AVX(re, im, span, blocks, tw1Re, tw1Im, tw2Re, tw2Im, tw3Re, tw3Im)
 		return
 	}
@@ -776,7 +777,7 @@ func realFFTUnpack64(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 	// YMM, all AVX2-only. Gating on plain AVX would let an AVX1+FMA part (e.g. AMD
 	// Piledriver) reach it and SIGILL.
 	// n > minAVXElements means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
-	if cpu.X86.AVX2 && cpu.X86.FMA && n > minAVXElements {
+	if hasAVX2 && hasAVXFMA && n > minAVXElements {
 		realFFTUnpackAVX(outRe, outIm, zRe, zIm, twRe, twIm, n)
 		return
 	}
@@ -787,9 +788,9 @@ func realFFTPower64(dst, zRe, zIm, twRe, twIm []float64, n int) {
 	// realFFTPowerAVX shares realFFTUnpackAVX's reversed mirror load (VPERMPD plus
 	// register-source constants), so it needs AVX2, not just AVX+FMA, for the same
 	// reason; see the realFFTUnpack64 comment above. It also uses VFMADD for both
-	// the odd term and the fused magnitude-squared, so cpu.X86.FMA is required.
+	// the odd term and the fused magnitude-squared, so hasAVXFMA is required.
 	// n > minAVXElements means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
-	if cpu.X86.AVX2 && cpu.X86.FMA && n > minAVXElements {
+	if hasAVX2 && hasAVXFMA && n > minAVXElements {
 		realFFTPowerAVX(dst, zRe, zIm, twRe, twIm, n)
 		return
 	}
@@ -803,7 +804,7 @@ func sigmoid64(dst, src []float64) {
 	// fault with SIGILL (same fix class as the f32 sigmoid32/tanh32 gating).
 	// FMA is not used here, so AVX2 alone is the correct guard; AVX1-only CPUs
 	// fall back to the accurate Go path.
-	if cpu.X86.AVX2 && len(dst) >= minAVXElements {
+	if hasAVX2 && len(dst) >= minAVXElements {
 		sigmoidAVX(dst, src)
 		return
 	}
@@ -811,7 +812,7 @@ func sigmoid64(dst, src []float64) {
 }
 
 func relu64(dst, src []float64) {
-	if cpu.X86.AVX && len(dst) >= minAVXElements {
+	if hasAVX && len(dst) >= minAVXElements {
 		reluAVX(dst, src)
 		return
 	}
@@ -822,7 +823,7 @@ func relu64(dst, src []float64) {
 func reluAVX(dst, src []float64)
 
 func clampScale64(dst, src []float64, minVal, maxVal, scale float64) {
-	if cpu.X86.AVX && len(dst) >= minAVXElements && len(src) >= minAVXElements {
+	if hasAVX && len(dst) >= minAVXElements && len(src) >= minAVXElements {
 		clampScaleAVX(dst, src, minVal, maxVal, scale)
 		return
 	}
@@ -834,7 +835,7 @@ func tanh64(dst, src []float64) {
 	// (VCVTTPD2DQ/VPMOVSXDQ/VPSLLQ/VPADDQ) that do not exist on AVX1-only CPUs.
 	// FMA is not used here, so AVX2 alone is the correct guard; AVX1-only CPUs
 	// fall back to the accurate Go path.
-	if cpu.X86.AVX2 && len(dst) >= minAVXElements {
+	if hasAVX2 && len(dst) >= minAVXElements {
 		tanhAVX(dst, src)
 		return
 	}
@@ -849,7 +850,7 @@ func exp64(dst, src []float64) {
 	// (VCVTTPD2DQ/VPMOVSXDQ/VPSLLQ/VPADDQ) that do not exist on AVX1-only CPUs.
 	// FMA is not used here, so AVX2 alone is the correct guard; AVX1-only CPUs
 	// fall back to the accurate Go path.
-	if cpu.X86.AVX2 && len(dst) >= minAVXElements {
+	if hasAVX2 && len(dst) >= minAVXElements {
 		expAVX(dst, src)
 		return
 	}
@@ -860,7 +861,7 @@ func exp64(dst, src []float64) {
 // (YMM integer ops for the exponent extraction) and FMA (polynomial
 // evaluation). AVX1-only or FMA-less CPUs use the accurate Go path.
 func logSIMDOK(n int) bool {
-	return cpu.X86.AVX2 && cpu.X86.FMA && n >= minAVXElements
+	return hasAVX2 && hasAVXFMA && n >= minAVXElements
 }
 
 func log64(dst, src []float64) {
@@ -1237,11 +1238,11 @@ const minInt32Mul = 6
 
 // int32ToFloat64Mul has no AVX2 tier: VCVTDQ2PD to a YMM register is AVX1.
 func int32ToFloat64Mul(dst []float64, src []int32, b []float64) {
-	if cpu.X86.AVX && len(dst) >= minInt32Mul {
+	if hasAVX && len(dst) >= minInt32Mul {
 		int32ToFloat64MulAVX(dst, src, b)
 		return
 	}
-	if cpu.X86.SSE2 && len(dst) >= minInt32Mul {
+	if hasSSE2 && len(dst) >= minInt32Mul {
 		int32ToFloat64MulSSE2(dst, src, b)
 		return
 	}
@@ -1264,7 +1265,7 @@ const (
 // vecMat takes the AVX kernels on every AVX tier (AVX-512, AVX+FMA, AVX without
 // FMA): they use separate multiply and add, so one family serves them all.
 func vecMat(dst, x, m []float64, stride int) {
-	if cpu.X86.AVX && len(dst) >= vecMatBlock4 {
+	if hasAVX && len(dst) >= vecMatBlock4 {
 		vecMatAVX(dst, x, m, stride)
 		return
 	}
@@ -1316,13 +1317,13 @@ func vecMatBlock16AVX(dst, x, m []float64, stride int)
 //go:noescape
 func vecMatBlock4AVX(dst, x, m []float64, stride int)
 
-// quantizePow34Bands tests cpu.X86.SSE2, although SSE2 is the amd64 baseline, so
+// quantizePow34Bands tests hasSSE2, although SSE2 is the amd64 baseline, so
 // that SIMD_DISABLE=all reaches the Go path. There is no AVX tier: it
 // measured slower than this kernel on sparse input (BenchmarkQuantizePow34Bands).
 // The kernel derives every address from the band widths, so the wrapper
 // guarantees sum(widths) <= min(len(dst), len(src)) before calling.
 func quantizePow34Bands(dst []int32, src []float64, widths []int, scales []float64, rounding, limit, z float64) {
-	if cpu.X86.SSE2 {
+	if hasSSE2 {
 		quantizePow34BandsSSE2(dst, src, widths, scales, rounding, limit, z)
 		return
 	}
