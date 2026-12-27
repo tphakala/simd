@@ -120,19 +120,19 @@ way in.
   v+0(FP); int32 is 4-byte value`), because it takes the `D` for eight bytes.
   `VBROADCASTSS` loads the same 32 bits.
 
-## AMD64: ISA-level and dispatch checks on kernels
+## ISA-level and dispatch checks on kernels
 
 Beyond spelling, an amd64 kernel is machine-checked against the CPU features its
 name claims and its dispatch actually guards, and against mixing legacy SSE with a
 dirty YMM/ZMM upper state. All five checks below are pure source analysis, so they
 run on any host and fail the suite with an actionable message rather than letting a
 mis-gated kernel SIGILL, or a slow one ship, on hardware CI does not own.
-The authoritative write-ups are the `AGENTS.md` sections "AMD64: the dispatch guard
-is machine-checked, on three axes" and "AMD64: no legacy SSE while the upper state is
-dirty", and the enforcing tests named below are the source
-of truth for the exact encodings and tiers each one covers. This is the short
-pointer version, so a contributor adding a kernel meets the constraints here in the
-assembly guide and follows the reference for the full rationale:
+The authoritative write-ups are the `AGENTS.md` sections "The dispatch guard is
+machine-checked" and "AMD64: no legacy SSE while the upper state is dirty", and the
+enforcing tests named below are the source of truth for the exact encodings and tiers
+each one covers. This is the short pointer version, so a contributor adding a kernel
+meets the constraints here in the assembly guide and follows the reference for the full
+rationale:
 
 - **Name versus body** (`TestAmd64KernelISALevel`, `asmcheck_amd64_isa_test.go`,
   #200). A kernel named `...AVX` may not contain an AVX2-only encoding. The traps
@@ -140,17 +140,14 @@ assembly guide and follows the reference for the full rationale:
   since AVX1's YMM support is float-only. A kernel that genuinely needs AVX2 under
   an `...AVX` name goes in `avx2GatedAVXKernels` alongside the gate that protects
   it; renaming it to `...AVX2` is the better fix.
-- **Dispatch versus body, AVX2** (`TestAmd64KernelDispatchRequiresAVX2`,
-  `asmcheck_amd64_gate_test.go`, #200). The Go guard selecting an AVX2 kernel must
-  actually require AVX2, checked by dominance over the dispatch rather than by the
-  word appearing somewhere in the function.
-- **Dispatch versus body, FMA3** (`TestAmd64KernelDispatchRequiresFMA`,
-  `asmcheck_amd64_fma_test.go`, #201).
-  `cpu.X86.FMA` is a CPUID bit separate from AVX, so a `VFMADD`-family instruction
-  needs its own conjunct in the guard. A kernel using one may not be
-  dispatched from a branch testing only `cpu.X86.AVX`.
-- **Dispatch versus body, AVX** (`TestAmd64KernelDispatchRequiresAVX`,
-  `asmcheck_amd64_avx_test.go`). A kernel with any VEX or EVEX encoding, including
+- **Dispatch versus body** (`TestKernelDispatch`, `asmcheck.CheckDispatch`, #200). The Go
+  guard selecting a kernel must actually require the features in its body, checked by
+  dominance over the dispatch rather than by the word appearing somewhere in the function.
+  On arm64 that is NEON for every kernel. A kernel that never runs fails as well.
+- **Dispatch versus body, FMA3** (#201). `cpu.X86.FMA` is a CPUID bit separate from AVX,
+  so a `VFMADD`-family instruction needs its own conjunct in the guard. A kernel using one
+  may not be dispatched from a branch testing only `cpu.X86.AVX`.
+- **Dispatch versus body, AVX**. A kernel with any VEX or EVEX encoding, including
   a 128-bit one such as `VMOVD`, must be dispatched only behind `cpu.X86.AVX` or a
   flag implying it (`AVX2`, `AVX512F`, `AVX512VL`, `AVXVNNI`, `F16C`). `cpu.X86.FMA`
   is not accepted, although the cpu package sets it only with AVX (#350): every
@@ -172,9 +169,9 @@ same test flagged in the ARM64 FMA caveat above).
 
 - `go vet` reads `name+off(FP)` line by line and charges one inside a `#define` to the
   `TEXT` above it. Keep the loads of arguments out of macros.
-- The amd64 ISA-level and dispatch checks do not expand macros. A kernel whose AVX2
-  instructions all sit in macros counts as having none and escapes the gate check, so keep
-  some in the `TEXT`. The upper-state check does expand them, labels and jumps included.
+- `TestAmd64KernelISALevel` does not expand macros. A kernel named `...AVX` whose AVX2
+  instructions all sit in macros passes it. The dispatch and upper-state checks do expand
+  them, labels and jumps included.
 - `TestNoFMAContract` does not expand macros either, so a fused instruction inside one
   escapes it. List a file whose arithmetic sits in macros in `singleRoundingFiles`, where
   `TestNoFMAInSingleRoundingFiles` reads every line, `#define` bodies included.

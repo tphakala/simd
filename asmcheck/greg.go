@@ -22,8 +22,8 @@ type goroutineRegister struct {
 }
 
 var goroutineRegisters = map[string]goroutineRegister{
-	"amd64": {regexp.MustCompile(`\bg\b|\bR14B?\b`), decodeBytes},
-	"arm64": {regexp.MustCompile(`\bg\b|\bR\(28\)|\b[RWwx]28\b`), decodeWords(Decode)},
+	"amd64":     {regexp.MustCompile(`\bg\b|\bR14B?\b`), decodeBytes},
+	goarchARM64: {regexp.MustCompile(`\bg\b|\bR\(28\)|\b[RWwx]28\b`), decodeWords(Decode)},
 	"arm": {regexp.MustCompile(`\bg\b|\bR\(10\)|\bsl\b|\br10\b|` +
 		`\bR\(?\d\)?\s*-\s*(?:R\(?1[1-5]\b|(?:SP|LR|PC)\b)|` +
 		`\b(?:R\(?1[1-5]\)?|SP|LR|PC)\s*-\s*R\(?\d\b`), decodeWords(DecodeARM)},

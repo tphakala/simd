@@ -494,7 +494,7 @@ func dotProductBatchKernel(useAVX512 bool, results []float32, rows [][]float32, 
 			r2 := (*float32)(unsafe.Pointer(&row2[0]))
 			r3 := (*float32)(unsafe.Pointer(&row3[0]))
 			q := (*float32)(unsafe.Pointer(&vec[0]))
-			if useAVX512 {
+			if useAVX512 && hasAVX512 {
 				dotProduct4AVX512(res, r0, r1, r2, r3, q, vecLen)
 			} else {
 				dotProduct4AVX(res, r0, r1, r2, r3, q, vecLen)
@@ -535,7 +535,7 @@ func dotProduct4Batch(useAVX512 bool, dst []float32, di int, base []float32, off
 	r2 := (*float32)(unsafe.Pointer(&base[off2]))
 	r3 := (*float32)(unsafe.Pointer(&base[off3]))
 	q := (*float32)(unsafe.Pointer(&query[0]))
-	if useAVX512 {
+	if useAVX512 && hasAVX512 {
 		dotProduct4AVX512(results, r0, r1, r2, r3, q, dims)
 	} else {
 		dotProduct4AVX(results, r0, r1, r2, r3, q, dims)

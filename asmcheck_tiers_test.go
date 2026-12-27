@@ -48,7 +48,7 @@ func TestTierFlags(t *testing.T) {
 		pf := parseBuildPackage(t, target.dir, target.goos, target.goarch, "arm.5", "arm.6")
 		flags := cpuFlags(pf)
 		for _, name := range sortedFuncNames(pf.funcs) {
-			if fn := pf.funcs[name]; fn.Body != nil && len(referencePaths(fn, "cpu")) > 0 {
+			if fn := pf.funcs[name]; fn.Body != nil && slices.Contains(identNames([]ast.Node{fn.Body}), "cpu") {
 				t.Errorf("%s: %s reads package cpu. Test a package flag instead, which forTiers can clear", dir, name)
 			}
 		}

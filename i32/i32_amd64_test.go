@@ -221,7 +221,7 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 // parity test in this package. Below AVX2 the Go reference is the intended path.
 // It must not call t.Parallel(): it reads package-level dispatch state.
 //
-// It does not see a dispatch branch that is deleted outright. TestAmd64KernelIsDispatched in
+// It does not see a dispatch branch that is deleted outright. TestKernelDispatch in
 // the root package does.
 func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 	if hasAVX2 != cpu.X86.AVX2 {

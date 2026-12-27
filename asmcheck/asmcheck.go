@@ -1,6 +1,6 @@
 // Package asmcheck validates hand-written Go assembly.
 //
-// Four independent checks live here. Hand-encoded ARM64 and 32-bit ARM WORD
+// Five independent checks live here. Hand-encoded ARM64 and 32-bit ARM WORD
 // directives are decoded and compared against the instruction their comment claims,
 // using the same disassemblers go tool objdump uses. AMD64 kernels are classified by
 // the x86 SIMD feature level their instructions require, so a kernel's body cannot
@@ -8,9 +8,11 @@
 // for legacy SSE instructions, and returns, reached while the YMM/ZMM upper state
 // may be dirty (ScanX86UpperState). AMD64, ARM64 and 32-bit ARM sources are checked
 // for operands that use the register holding the current goroutine g
-// (GoroutineRegisterUses).
+// (GoroutineRegisterUses). The Go code of a package is checked for uses of its AMD64 and
+// ARM64 kernels that are not behind a test of the CPU features the kernel needs, and for
+// kernels that never run (CheckDispatch).
 //
-// All four are pure source analysis, so they run on any architecture with no ARM
+// All five are pure source analysis, so they run on any architecture with no ARM
 // or x86 hardware.
 package asmcheck
 
@@ -24,6 +26,9 @@ import (
 	"golang.org/x/arch/arm/armasm"
 	"golang.org/x/arch/arm64/arm64asm"
 )
+
+// goarchARM64 is the GOARCH of ARM64.
+const goarchARM64 = "arm64"
 
 // Status is the outcome of verifying one WORD directive.
 type Status int

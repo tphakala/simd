@@ -16,9 +16,10 @@ reference routine (an Opus `haar1` or `celt_fir5`, a libopus FFT radix stage), a
 walk over a format's tables, a filter in one codec's in-place form. It belongs in
 that consumer as an internal package with its own assembly, a scalar reference, a
 parity test and a fuzz target. Consumers can check hand-encoded `WORD`s, the
-goroutine register (`GoroutineRegisterUses`) and the amd64 upper state
-(`ScanX86UpperState`) with the public `asmcheck` package. When unsure, the kernel
-starts in the consumer and moves here once a second consumer needs the same contract.
+goroutine register (`GoroutineRegisterUses`), the amd64 upper state
+(`ScanX86UpperState`) and the dispatch of their kernels (`CheckDispatch`) with the
+public `asmcheck` package. When unsure, the kernel starts in the consumer and moves here
+once a second consumer needs the same contract.
 
 ## Hand-written assembly: reserved registers
 
@@ -141,35 +142,41 @@ checks these rules:
   assemble to `ADD $0, R14, R15`, which ARM1176 does not predict as a return. `BX (R14)` is
   not an alternative: in Go assembly it is a call. A kernel with a frame returns with `RET`.
 
-### AMD64: the dispatch guard is machine-checked, on three axes
+### The dispatch guard is machine-checked
 
-An amd64 kernel's body is checked against the CPU features its dispatch actually
+A kernel's body is checked against the CPU features its dispatch actually
 requires. A guard that is merely documented is not enough; all of these fail the
-suite rather than SIGILLing on hardware CI does not own.
+suite rather than SIGILLing on hardware CI does not own. `TestAmd64KernelISALevel`
+compares the name of an amd64 kernel with its body. `TestKernelDispatch` calls
+`asmcheck.CheckDispatch`, which consumers can call for their own packages.
 
-- **AVX2** (`asmcheck_amd64_isa_test.go`, `asmcheck_amd64_gate_test.go`, #200). The
-  name suffix is a claim: a kernel called `...AVX` may not contain an AVX2-only
-  encoding. The traps are register-source `VBROADCASTSS`/`VBROADCASTSD` and any
-  256-bit integer op, since AVX1's YMM support is float-only. A kernel that must
-  outrun its name goes in `avx2GatedAVXKernels` together with the gate that
-  protects it; renaming it to `...AVX2` is the better fix.
-- **FMA3** (`asmcheck_amd64_fma_test.go`, #201). `cpu.X86.FMA` is a CPUID bit
-  separate from AVX, so a `VFMADD`-family instruction needs its own conjunct in
-  the guard. A kernel using one may not be dispatched from a branch that tests only
-  `cpu.X86.AVX`. f32, f64 and c128 test `hasAVX` next to `hasAVXFMA` for the parts
-  that have AVX and no FMA3.
-- **AVX** (`asmcheck_amd64_avx_test.go`). A kernel with any VEX or EVEX encoding (a
-  `V...` mnemonic at any width, a YMM or ZMM operand, or a hand-encoded byte run)
-  must be dispatched from a branch that requires `cpu.X86.AVX` or a flag implying
-  it: `AVX2`, `AVX512F`, `AVX512VL`, `AVXVNNI` or `F16C`. `cpu.X86.FMA` does not
-  count, although the cpu package sets it only with AVX (#350): every FMA guard
-  names AVX or AVX2 as well, so the rule keeps asking for that conjunct rather
-  than relying on how the cpu package derives FMA.
+- **AVX2** (#200). The name suffix is a claim: a kernel called `...AVX` may not
+  contain an AVX2-only encoding. The traps are register-source
+  `VBROADCASTSS`/`VBROADCASTSD` and any 256-bit integer op, since AVX1's YMM support
+  is float-only. A kernel that must outrun its name goes in `avx2GatedAVXKernels`
+  together with the gate that protects it; renaming it to `...AVX2` is the better fix.
+- **FMA3** (#201). `cpu.X86.FMA` is a CPUID bit separate from AVX, so a
+  `VFMADD`-family instruction needs its own conjunct in the guard. A kernel using one
+  may not be dispatched from a branch that tests only `cpu.X86.AVX`. f32, f64 and c128
+  test `hasAVX` next to `hasAVXFMA` for the parts that have AVX and no FMA3.
+- **AVX**. A kernel with any VEX or EVEX encoding (a `V...` mnemonic at any width, a
+  YMM or ZMM operand, or a hand-encoded byte run) must be dispatched from a branch that
+  requires `cpu.X86.AVX` or a flag implying it: `AVX2`, `AVX512F`, `AVX512VL`,
+  `AVXVNNI` or `F16C`. `cpu.X86.FMA` does not count, although the cpu package sets it
+  only with AVX (#350): every FMA guard names AVX or AVX2 as well, so the rule keeps
+  asking for that conjunct rather than relying on how the cpu package derives FMA.
+- **AVX-512** needs `AVX512F` or `AVX512VL`, and **BMI2** (`SHLXQ`, `MULXQ`) needs `BMI2`.
+- **ARM64**. Every kernel needs `cpu.ARM64.NEON` or a flag implying it.
+- SSE levels, F16C, AVX-VNNI, DOTPROD and FP16 are not told from the tier below (#372).
 
-All three checks are pure source analysis, so they run on any host. They resolve a
-guard spelled through a cached package var or a local, and follow a helper to its
-call sites. None of them can see across a package boundary: only
-`<pkg>/*_amd64.go` is parsed.
+`CheckDispatch` is pure source analysis, so it runs on any host. It reads what the go
+command builds for the target, files without an architecture in their name included, and
+it does not see across a package boundary. It resolves a guard spelled through a
+package var or a local that is set only where it is declared, and follows a helper to
+its uses. An exported function and a method count as called without a guard. A parameter
+proves nothing, so `dotProductBatchKernel` and `dotProduct4Batch` test `hasAVX512` next to
+theirs. A kernel that no exported function, method, init function or package var leads to
+fails too.
 
 In f32, f64, c64 and c128 a dispatcher tests the flags at the top of `<pkg>_amd64.go`,
 best first, in a tagless switch or an `if`, and it calls its `//go:noescape` kernels
