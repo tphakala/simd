@@ -467,8 +467,15 @@ func (p *dispatchPackage) dominated(path codePath, flags []string) bool {
 				!slices.ContainsFunc(node.List, func(e ast.Expr) bool { return !p.implies(e, true, flags, 0) }) {
 				return true
 			}
+			if p.earlyOutGuardBefore(node.Body, next, flags) {
+				return true
+			}
+		case *ast.CommClause:
+			if p.earlyOutGuardBefore(node.Body, next, flags) {
+				return true
+			}
 		case *ast.BlockStmt:
-			if p.earlyOutGuardBefore(node, next, flags) {
+			if p.earlyOutGuardBefore(node.List, next, flags) {
 				return true
 			}
 		case *ast.BinaryExpr:
@@ -483,20 +490,17 @@ func (p *dispatchPackage) dominated(path codePath, flags []string) bool {
 	return false
 }
 
-// earlyOutGuardBefore reports whether block contains, before stmt, an
+// earlyOutGuardBefore reports whether list contains, before stmt, an
 // `if !<gate> { ... return ... }` guard. A goto could jump over the guard, so a
-// block that contains one has none.
-func (p *dispatchPackage) earlyOutGuardBefore(block *ast.BlockStmt, stmt ast.Node, flags []string) bool {
-	for _, s := range block.List {
-		if s == stmt {
-			return false
-		}
+// list that contains one has none. A stmt that is not in the list is in the head
+// of the clause, which runs before the list.
+func (p *dispatchPackage) earlyOutGuardBefore(list []ast.Stmt, stmt ast.Node, flags []string) bool {
+	before := slices.IndexFunc(list, func(s ast.Stmt) bool { return s == stmt })
+	guarded := slices.ContainsFunc(list[:max(before, 0)], func(s ast.Stmt) bool {
 		ifStmt, ok := s.(*ast.IfStmt)
-		if ok && p.implies(ifStmt.Cond, false, flags, 0) && p.blockExits(ifStmt.Body) {
-			return !hasBranch(block, token.GOTO)
-		}
-	}
-	return false
+		return ok && p.implies(ifStmt.Cond, false, flags, 0) && p.blockExits(ifStmt.Body)
+	})
+	return guarded && !slices.ContainsFunc(list, func(s ast.Stmt) bool { return hasBranch(s, token.GOTO) })
 }
 
 // hasBranch reports whether n contains a goto or a fallthrough statement, whichever tok is.

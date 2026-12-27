@@ -142,6 +142,10 @@ func D() { if !ok() { kernel() } }`, ungated},
 		{"a return inside a nested function literal does not count", `
 func p(n int) bool { f := func() bool { return true }; _ = f; return cpu.X86.AVX }
 func D(n int) { if p(n) { kernel() } }`, ""},
+		{"a predicate that returns a constant with the name false", `
+const false = true
+func ok(n int) bool { if n < 4 { return false }; return cpu.X86.AVX }
+func D(n int) { if ok(n) { kernel() } }`, ungated},
 		{"mutually recursive predicates", `
 func p(n int) bool { return q(n) }
 func q(n int) bool { return p(n) }
@@ -184,6 +188,17 @@ func D() { if !cpu.X86.AVX || kernel() {} }`, ""},
 func D() { if cpu.X86.AVX { return } else { kernel() } }`, ungated},
 		{"code after a negated gate that does not leave", `
 func D(n int) { if !cpu.X86.AVX { n++ }; kernel() }`, ungated},
+		{"code after a negated gate with an empty body", `
+func D() { if !cpu.X86.AVX {}; kernel() }`, ungated},
+		{"code after a negated gate that calls another function with the name panic", `
+func panic(string) {}
+func D() { if !cpu.X86.AVX { panic("no AVX") }; kernel() }`, ungated},
+		{"code after an early return in the same case", `
+func D(n int) { switch n { case 1: if !cpu.X86.AVX { return }; kernel() } }`, ""},
+		{"code after an early return in the same select clause", `
+func D(c chan int) { select { case <-c: if !cpu.X86.AVX { return }; kernel() } }`, ""},
+		{"a use in a case list before an early return in the case", `
+func D() { switch { case kernel(): if !cpu.X86.AVX { return } } }`, ungated},
 		{"code before an early return", `
 func D() { kernel(); if !cpu.X86.AVX { return } }`, ungated},
 		{"code after a negated gate that panics", `
