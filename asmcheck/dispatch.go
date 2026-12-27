@@ -92,22 +92,31 @@ type featureUse struct {
 
 // CheckDispatch reports where the Go code of the package in dir can run an assembly function (a
 // kernel) on a CPU without a feature that the kernel needs, and which kernels it never runs. It
-// reads the files that go build selects for goos and goarch, without cgo and without build tags.
+// reads the files that go build selects for goos and goarch, without cgo, build tags and
+// goexperiment tags.
 //
 // The features of an amd64 kernel come from its instructions, after macro expansion: AVX, AVX2,
 // AVX512F, FMA and BMI2, each spelled like the field of cpu.Features in
 // github.com/tphakala/simd/cpu. The level of an instruction is the one that ScanX86Source gives it,
-// so a hand-encoded one counts as AVX2. An arm64 kernel always needs NEON. CheckDispatch does not
-// report other features, such as the SSE levels, F16C, AVXVNNI, AVX512VL, DOTPROD and FP16.
+// so a hand-encoded one counts as AVX2, and an AVX-512 instruction without a Z register, a mask
+// register or a suffix such as .Z counts as AVX or AVX2. An arm64 kernel always needs NEON, and a
+// TEXT line in a block comment counts as one. CheckDispatch does not report other features, such as
+// the SSE levels, F16C, AVXVNNI, AVX512VL, DOTPROD and FP16.
 //
 // A use of a kernel has to be behind a test of a cpu.X86 field of that package, or of a cpu.ARM64
 // field on arm64. The test can be in the condition of an if, for its body but not for an else, in a
 // case of a switch without a tag, to the left of && or ||, or in an earlier if that returns or
-// panics, in a block around the use. It can read the field itself, a variable that is set only
-// where it is declared, or a function of the package whose every return is false or such a test. A
-// use without a test is fine in a function that is not exported and not a method, if every use of
-// that function is behind a test. A parameter, a struct field and a variable that is assigned later
-// prove nothing, whatever their value.
+// panics, in a block or clause around the use that has no goto. It can read the field itself, a
+// variable that is set only where it is declared, or a function of the package with an unnamed
+// result whose every return is false or such a test, up to four of these deep. A use without a test
+// is fine in a function that is not exported and not a method, if every use of that function is
+// behind a test.
+//
+// A parameter, a struct field, a variable that is assigned later and a function of package cpu such
+// as HasAVX2 prove nothing, whatever their value. Some code that depends on another package is not
+// resolved, such as the value behind a key from that package in a map literal: a test there proves
+// nothing, and a name there counts as the function or variable of the package in dir that is spelled
+// like it.
 //
 // A kernel is never run if no exported function, method, init or main function or package variable
 // leads to it. A function without a Go body whose TEXT line is not found is reported as well.
@@ -115,8 +124,8 @@ type featureUse struct {
 // CheckDispatch trusts the flags in package cpu. It does not see what other packages do, a function
 // that go:linkname gives to one of them, or a kernel that assembly runs. It returns an error if the
 // package has no assembly for the target, if a file does not parse, for a goarch other than amd64
-// and arm64, and for amd64 assembly that ScanX86UpperState cannot read, such as a CALL, a jump to
-// another function or a static function (TEXT name<>).
+// and arm64, for amd64 assembly that ScanX86UpperState cannot read, such as a CALL or a jump to
+// another function, and for a static amd64 function (TEXT name<>).
 func CheckDispatch(dir, goos, goarch string) ([]DispatchIssue, error) {
 	target, ok := dispatchTargets[goarch]
 	if !ok {

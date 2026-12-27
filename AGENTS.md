@@ -159,15 +159,17 @@ compares the name of an amd64 kernel with its body. `TestKernelDispatch` calls
   `VFMADD`-family instruction needs its own conjunct in the guard. A kernel using one
   may not be dispatched from a branch that tests only `cpu.X86.AVX`. f32, f64 and c128
   test `hasAVX` next to `hasAVXFMA` for the parts that have AVX and no FMA3.
-- **AVX**. A kernel with any VEX or EVEX encoding (a `V...` mnemonic at any width, a
-  YMM or ZMM operand, or a hand-encoded byte run) must be dispatched from a branch that
-  requires `cpu.X86.AVX` or a flag implying it: `AVX2`, `AVX512F`, `AVX512VL`,
-  `AVXVNNI` or `F16C`. `cpu.X86.FMA` does not count, although the cpu package sets it
-  only with AVX (#350): every FMA guard names AVX or AVX2 as well, so the rule keeps
-  asking for that conjunct rather than relying on how the cpu package derives FMA.
-- **AVX-512** needs `AVX512F` or `AVX512VL`, and **BMI2** (`SHLXQ`, `MULXQ`) needs `BMI2`.
+- **AVX**. A kernel with any VEX or EVEX encoding (a `V...` mnemonic at any width, or a
+  YMM or ZMM operand) must be dispatched from a branch that requires `cpu.X86.AVX` or a
+  flag implying it: `AVX2`, `AVX512F`, `AVX512VL`, `AVXVNNI` or `F16C`. `cpu.X86.FMA` does
+  not count, although the cpu package sets it only with AVX (#350): every FMA guard names
+  AVX or AVX2 as well, so the rule keeps asking for that conjunct rather than relying on
+  how the cpu package derives FMA. A hand-encoded byte run counts as AVX2.
+- **AVX-512** (a ZMM operand, a mask or a suffix such as `.Z`) needs `AVX512F` or
+  `AVX512VL`, and **BMI2** (`SHLXQ`, `MULXQ`) needs `BMI2`.
 - **ARM64**. Every kernel needs `cpu.ARM64.NEON` or a flag implying it.
-- SSE levels, F16C, AVX-VNNI, DOTPROD and FP16 are not told from the tier below (#372).
+- SSE levels, F16C, AVX-VNNI, DOTPROD, FP16 and AVX-512 instructions with only XMM or YMM
+  operands are not told from the tier below (#372).
 
 `CheckDispatch` is pure source analysis, so it runs on any host. It reads what the go
 command builds for the target, files without an architecture in their name included, and

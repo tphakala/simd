@@ -143,8 +143,9 @@ rationale:
 - **Dispatch versus body** (`TestKernelDispatch`, `asmcheck.CheckDispatch`, #200, #201).
   The Go guard selecting a kernel must actually require every feature in its body, checked
   by dominance over the dispatch rather than by the word appearing somewhere in the
-  function. On amd64 those are AVX, AVX2, AVX-512, FMA3 and BMI2, and on arm64 it is NEON
-  for every kernel. FMA3 needs its own conjunct, and it does not stand in for AVX (#350).
+  function. On amd64 those are AVX, AVX2, AVX-512 with a ZMM or mask operand, FMA3 and
+  BMI2, and on arm64 it is NEON for every kernel. FMA3 needs its own conjunct, and it does
+  not stand in for AVX (#350).
   A kernel that never runs fails as well.
 - **Upper state** (`TestAmd64KernelUpperState`, `asmcheck_amd64_upper_test.go`,
   #327). No legacy-encoded XMM instruction (`MOVQ X0, AX`, `PXOR X1, X1`) may run
