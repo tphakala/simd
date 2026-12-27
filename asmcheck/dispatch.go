@@ -116,7 +116,7 @@ type featureUse struct {
 // as HasAVX2 prove nothing, whatever their value. Some code that depends on another package is not
 // resolved, such as the value behind a key from that package in a map literal: a test there proves
 // nothing, and a name there counts as the function or variable of the package in dir that is spelled
-// like it.
+// like it. So a local variable there with the name of a kernel can hide that the kernel never runs.
 //
 // A kernel is never run if no exported function, method, init or main function or package variable
 // leads to it. A function without a Go body whose TEXT line is not found is reported as well.
