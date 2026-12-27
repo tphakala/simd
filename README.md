@@ -320,9 +320,9 @@ frame runs through the vector primitives: the frame is packed with
 `Deinterleave2` and `Mul`, the FFT core is radix-4 (`ButterflyComplexStage4`,
 with at most one trailing radix-2 `ButterflyComplexStage`), and the real-input
 unravel is `RealFFTUnpack` or, for the power spectrum, `RealFFTPower`; the
-bit-reversal reorder, padded edge frames and rows shorter than `NumBins` stay
-scalar. The output is tolerance-stable, not bit-stable, across CPU tiers and
-library versions.
+bit-reversal reorder and padded edge frames stay scalar. A row shorter than
+`NumBins` holds the first bins of the full one. The output is tolerance-stable,
+not bit-stable, across CPU tiers and library versions.
 
 The inverse direction is available too. `RFFT` and `IRFFT` are the single-frame
 forward and inverse real FFT: `RFFT` transforms one windowed `nfft`-sample frame

@@ -240,6 +240,20 @@ func TestPowEdgeLanesSIMDLength(t *testing.T) {
 		}
 	}
 
+	// PowElem has a check of its own on the bases.
+	for _, p := range []float32{0.5, 2, -1} {
+		dst, exps := make([]float32, len(src)), make([]float32, len(src))
+		for i := range exps {
+			exps[i] = p
+		}
+		PowElem(dst, src, exps)
+		for i, x := range src {
+			if want := float32(math.Pow(float64(x), float64(p))); !bitsEqF32(dst[i], want) {
+				t.Errorf("PowElem(%v, %v) = %v, want %v", x, p, dst[i], want)
+			}
+		}
+	}
+
 	base := []float32{2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
 	expv := []float32{1, 2, float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)), 0.5, 0, -2, 3, 1.5}
 	dst := make([]float32, len(base))

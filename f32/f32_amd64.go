@@ -1453,27 +1453,33 @@ func butterflyComplexStage4x32(re, im []float32, span, blocks int,
 	butterflyComplexStage4x32Go(re, im, span, blocks, tw1Re, tw1Im, tw2Re, tw2Im, tw3Re, tw3Im)
 }
 
+// realFFTBlock is the number of bins that a realFFTUnpackAVX or realFFTPowerAVX pass writes.
+const realFFTBlock = minAVXElements
+
+// realFFTUnpack32 writes bins 1 to len(outRe)-1 of the n-1 interior bins; n is the length
+// of z, and outRe and outIm have the same length, at most n. The vector kernel writes whole
+// blocks, so with n above realFFTBlock that length has to be at least realFFTBlock+1.
 func realFFTUnpack32(outRe, outIm, zRe, zIm, twRe, twIm []float32, n int) {
 	// Use AVX+FMA if available and have enough elements. realFFTUnpackAVX needs
 	// nothing above AVX1+FMA3; TestAmd64KernelISALevel enforces the AVX2 half of
 	// that claim, and the hasAVXFMA test below covers the rest. See #202,
 	// and #196 for the SIGILL an AVX2 encoding here would cause.
-	// Need at least 9 elements: process k=1..n-1 where n>=9 gives 8+ iterations
-	if hasAVXFMA && n > minAVXElements {
+	if hasAVXFMA && n > realFFTBlock {
 		realFFTUnpackAVX(outRe, outIm, zRe, zIm, twRe, twIm, n)
 		return
 	}
 	realFFTUnpack32Go(outRe, outIm, zRe, zIm, twRe, twIm, n)
 }
 
+// realFFTPower32 is realFFTUnpack32 for the power: the same rules hold for dst.
 func realFFTPower32(dst, zRe, zIm, twRe, twIm []float32, n int) {
 	// realFFTPowerAVX shares realFFTUnpackAVX's reversed mirror load (VPERM2F128 +
 	// VPERMILPS) and its RODATA-sourced constants, so it stays on the plain AVX+FMA
 	// tier just like realFFTUnpackAVX; it needs nothing above AVX1+FMA3. It uses
 	// VFMADD for both the odd term and the fused magnitude-squared, so hasAVXFMA
-	// is required. n > minAVXElements means n >= 9, so (n-1) >= 8 = one full 8-wide
+	// is required. n > realFFTBlock means n >= 9, so (n-1) >= 8 = one full 8-wide
 	// AVX pass. See #202 and #196.
-	if hasAVXFMA && n > minAVXElements {
+	if hasAVXFMA && n > realFFTBlock {
 		realFFTPowerAVX(dst, zRe, zIm, twRe, twIm, n)
 		return
 	}

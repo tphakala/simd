@@ -393,7 +393,7 @@ func TestRealFFTUnpack_ShortSlices(t *testing.T) {
 // returns -0, so it disagreed with both its own 4-wide body and the Go
 // reference on these inputs (#208). #215 then replaced that tail with an
 // overlapping 4-wide block, so on AMD64 there is no longer a separate negation
-// to drift; the NEON kernel still has a scalar tail and this still guards it.
+// to drift, and the NEON kernel takes its last bin the same way (#331).
 //
 // Both comparisons are needed and neither covers the other. Dispatched-vs-Go
 // pins the kernel, but wherever the dispatcher declines SIMD it CALLS
@@ -404,7 +404,7 @@ func TestRealFFTUnpack_ShortSlices(t *testing.T) {
 // realFFTUnpack64Go stops being reachable from RealFFTUnpack.
 func TestRealFFTUnpack_SignedZero(t *testing.T) {
 	// (n-1)%4 runs 0..3 over 5..8, so the AVX remainder path is exercised at every
-	// length it can have; the NEON scalar tail is (n-1)%2 and this list sweeps
+	// length it can have; the NEON remainder is (n-1)%2 and this list sweeps
 	// that too. 16, 64 and 65 add sizes with several full 4-wide blocks ahead of
 	// the remainder, including one with no remainder at all.
 	sizes := []int{5, 6, 7, 8, 16, 64, 65}
@@ -520,7 +520,7 @@ func benchRealFFTUnpack64Dispatched(outRe, outIm, zRe, zIm, twRe, twIm []float64
 func BenchmarkRealFFTUnpack(b *testing.B) {
 	// 513 sits next to 512 because every power of two in this list has
 	// (n-1)%4 == 3, the longest AVX remainder (and (n-1)%2 == 1, the longest NEON
-	// scalar tail). Without a size where the remainder is empty its cost is
+	// remainder). Without a size where the remainder is empty its cost is
 	// charged to every row and reads as the kernel's baseline.
 	sizes := []int{64, 128, 256, 512, 513, 1024, 4096}
 
@@ -537,7 +537,7 @@ func BenchmarkRealFFTUnpack(b *testing.B) {
 // BenchmarkRealFFTUnpackTail sweeps two full remainder cycles at the smallest
 // dispatched sizes, so the per-tail-length cost is visible as a slope across
 // adjacent rows. n = 5 is the first size the AVX kernel takes (the guard is
-// n > minAVXElements with minAVXElements == 4) and has an empty remainder,
+// n > realFFTBlock with realFFTBlock == 4) and has an empty remainder,
 // (n-1)%4 == 0; n = 8 has the longest one, (n-1)%4 == 3, and 9..12 repeat the
 // cycle one block higher. The shipped size list in BenchmarkRealFFTUnpack holds
 // only the two extremes and nothing between, which is what makes a change in

@@ -771,26 +771,33 @@ func butterflyComplexStage4x64(re, im []float64, span, blocks int,
 	butterflyComplexStage4x64Go(re, im, span, blocks, tw1Re, tw1Im, tw2Re, tw2Im, tw3Re, tw3Im)
 }
 
+// realFFTBlock is the number of bins that a realFFTUnpackAVX or realFFTPowerAVX pass writes.
+const realFFTBlock = minAVXElements
+
+// realFFTUnpack64 writes bins 1 to len(outRe)-1 of the n-1 interior bins; n is the length
+// of z, and outRe and outIm have the same length, at most n. The vector kernel writes whole
+// blocks, so with n above realFFTBlock that length has to be at least realFFTBlock+1.
 func realFFTUnpack64(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 	// realFFTUnpackAVX needs AVX2, not just AVX+FMA: the reversed load uses VPERMPD
 	// and the constants use register-source VBROADCASTSD plus VPCMPEQD/VPSLLQ on
 	// YMM, all AVX2-only. Gating on plain AVX would let an AVX1+FMA part (e.g. AMD
 	// Piledriver) reach it and SIGILL.
-	// n > minAVXElements means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
-	if hasAVX2 && hasAVXFMA && n > minAVXElements {
+	// n > realFFTBlock means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
+	if hasAVX2 && hasAVXFMA && n > realFFTBlock {
 		realFFTUnpackAVX(outRe, outIm, zRe, zIm, twRe, twIm, n)
 		return
 	}
 	realFFTUnpack64Go(outRe, outIm, zRe, zIm, twRe, twIm, n)
 }
 
+// realFFTPower64 is realFFTUnpack64 for the power: the same rules hold for dst.
 func realFFTPower64(dst, zRe, zIm, twRe, twIm []float64, n int) {
 	// realFFTPowerAVX shares realFFTUnpackAVX's reversed mirror load (VPERMPD plus
 	// register-source constants), so it needs AVX2, not just AVX+FMA, for the same
 	// reason; see the realFFTUnpack64 comment above. It also uses VFMADD for both
 	// the odd term and the fused magnitude-squared, so hasAVXFMA is required.
-	// n > minAVXElements means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
-	if hasAVX2 && hasAVXFMA && n > minAVXElements {
+	// n > realFFTBlock means n >= 5, so (n-1) >= 4 = one full 4-wide AVX pass.
+	if hasAVX2 && hasAVXFMA && n > realFFTBlock {
 		realFFTPowerAVX(dst, zRe, zIm, twRe, twIm, n)
 		return
 	}

@@ -638,18 +638,23 @@ func butterflyComplexStage4x64(re, im []float64, span, blocks int,
 //go:noescape
 func butterflyComplexStage4NEON(re, im []float64, span, blocks int, tw1Re, tw1Im, tw2Re, tw2Im, tw3Re, tw3Im []float64)
 
+// realFFTBlock is the number of bins that a realFFTUnpackNEON or realFFTPowerNEON pass writes.
+const realFFTBlock = 2
+
+// realFFTUnpack64 writes bins 1 to len(outRe)-1 of the n-1 interior bins; n is the length
+// of z, and outRe and outIm have the same length, at most n. The vector kernel writes whole
+// blocks, so with n above realFFTBlock that length has to be at least realFFTBlock+1.
 func realFFTUnpack64(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
-	// One NEON iteration needs 2 float64 lanes; n > 2 means (n-1) >= 2.
-	if hasNEON && n > 2 {
+	if hasNEON && n > realFFTBlock {
 		realFFTUnpackNEON(outRe, outIm, zRe, zIm, twRe, twIm, n)
 		return
 	}
 	realFFTUnpack64Go(outRe, outIm, zRe, zIm, twRe, twIm, n)
 }
 
+// realFFTPower64 is realFFTUnpack64 for the power: the same rules hold for dst.
 func realFFTPower64(dst, zRe, zIm, twRe, twIm []float64, n int) {
-	// One NEON iteration needs 2 float64 lanes; n > 2 means (n-1) >= 2.
-	if hasNEON && n > 2 {
+	if hasNEON && n > realFFTBlock {
 		realFFTPowerNEON(dst, zRe, zIm, twRe, twIm, n)
 		return
 	}
