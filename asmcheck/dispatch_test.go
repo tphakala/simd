@@ -153,8 +153,9 @@ func D(n int) { if p(n) { kernel() } }`, ungated},
 		{"a predicate with named results", `
 func ok(n int) (r bool) { if n < 2 { r = true; return }; return cpu.X86.AVX }
 func D(n int) { if ok(n) { kernel() } }`, ungated},
-		{"a variable that is set from a predicate that calls a predicate", `
-func inner() bool { return cpu.X86.AVX }
+		{"a gate behind two variables and two predicates", `
+var hasAVX = cpu.X86.AVX
+func inner() bool { return hasAVX }
 func outer() bool { return inner() }
 var ok = outer()
 func D(n int) { if ok && n > 8 { kernel() } }`, ""},
