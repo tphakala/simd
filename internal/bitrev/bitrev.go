@@ -1,5 +1,5 @@
-// Package bitrev holds the bit-reversal permutation that the FFTs of f32 and f64
-// start with.
+// Package bitrev holds the bit-reversal permutation that the FFTs of f64 and the
+// STFTPlan of f32 start with.
 package bitrev
 
 import (

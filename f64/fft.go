@@ -104,11 +104,11 @@ func newFFTCore(maxN int) fftCore {
 }
 
 // transform runs an in-place decimation-in-time complex FFT on (re, im). Both
-// must have the same length n, a power of two no larger than c.maxN; the core
-// does not check this. The core is radix-4: each ButterflyComplexStage4 call
-// advances two radix-2 stages at once, with at most one trailing
-// ButterflyComplexStage when n is not a power of four, so the butterflies take
-// the vector paths where the span and block count justify them.
+// must have the same length n, a power of two no larger than c.maxN, which the
+// callers ensure. The core is radix-4: each ButterflyComplexStage4 call advances
+// two radix-2 stages at once, with at most one trailing ButterflyComplexStage
+// when n is not a power of four, so the butterflies take the vector paths where
+// the span and block count justify them.
 func (c *fftCore) transform(re, im []float64) {
 	n := len(re)
 	bitrev.Permute(re, im, c.bitrev)

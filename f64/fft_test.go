@@ -189,8 +189,8 @@ func TestFFTPlanRoundTrip(t *testing.T) {
 
 // TestFFTPlanSubSizeBitIdentical pins that one large plan serves every smaller
 // power of two bit for bit like a dedicated plan, for Forward and Inverse. It
-// catches a wrong bit-reversal shift, a maxN-dependent table offset, or a stage
-// loop bounded by maxN.
+// catches a table entry or offset that depends on maxN, or a stage loop bounded
+// by maxN.
 func TestFFTPlanSubSizeBitIdentical(t *testing.T) {
 	const maxN = 1 << 16
 	big, err := NewFFTPlan(maxN)
