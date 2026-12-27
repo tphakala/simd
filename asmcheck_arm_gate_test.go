@@ -200,8 +200,8 @@ func checkArmBody(k armKernel, framed bool, ref string, decl *ast.FuncDecl, pf *
 
 // decodeArmWord returns the instruction in a listed WORD, and any other statement as it is.
 func decodeArmWord(stmt string) string {
-	if hex, err := strconv.ParseUint(strings.TrimPrefix(stmt, "WORD $"), 10, 32); err == nil {
-		if decoded, err := asmcheck.DecodeARM(uint32(hex)); err == nil {
+	if hex, _, isWord := asmcheck.ParseWordLine(stmt); isWord {
+		if decoded, err := asmcheck.DecodeARM(hex); err == nil {
 			return decoded
 		}
 	}

@@ -19,9 +19,16 @@ func TestGoroutineRegisterUses(t *testing.T) {
 		{"amd64", "MOVQ R140, AX", false},
 		{"amd64", "MOVQ R15, AX", false},
 		{"amd64", "MOVQ R13, BX // BX (not R14) holds pos", false},
+		{"amd64", "BYTE $0x49; BYTE $0x89; BYTE $0xC6 // MOVQ AX, R14", true},
+		{"amd64", "BYTE $0x41; BYTE $0x89; BYTE $0xC6 // MOVL AX, R14", true},
+		{"amd64", "BYTE $0xC4; BYTE $0x42; BYTE $0x78; BYTE $0xF2; BYTE $0xF1 // ANDNL R9, AX, R14", true},
+		{"amd64", "BYTE $0x48; BYTE $0x89; BYTE $0xC3 // MOVQ AX, BX", false},
+		{"amd64", "loop: BYTE $0x48; BYTE $0x89; BYTE $0xC3; RET", false},
+		{"amd64", "BYTE $0xC4; BYTE $0xE2; BYTE $0x41; BYTE $0x50; BYTE $0xE8 // VPDPBUSD X0, X7, X5", false},
 
 		{"arm64", "MOVD R(28), R0", true},
 		{"arm64", "MOVD R28, R0", true},
+		{"arm64", "MOVD R ( 28 ), R0", true},
 		{"arm64", "MOVD g, R0", true},
 		{"arm64", "MOVW W28, R1", true},
 		{"arm64", "WORD $0x9100079C", true},                   // decodes to add x28, x28, #0x1
@@ -34,8 +41,10 @@ func TestGoroutineRegisterUses(t *testing.T) {
 		{"arm64", "MOVD R2, R0 // R28 holds g, not used here", false},
 
 		{"arm", "MOVW R(10), R0", true},
+		{"arm", "MOVW R ( 10 ), R0", true},
 		{"arm", "MOVW g, R0", true},
 		{"arm", "MOVM.IA [R8-R11], (R0)", true},
+		{"arm", "MOVM.IA [R( 8 )-R( 11 )], (R0)", true},
 		{"arm", "MOVM.IA [R12-R9], (R0)", true},
 		{"arm", "MOVM.IA.W (R13), [R4-LR]", true},
 		{"arm", "MOVM.IA [R8-PC], (R0)", true},
@@ -76,6 +85,29 @@ func TestGoroutineRegisterUses(t *testing.T) {
 	for _, goarch := range []string{"386", "", "AMD64"} {
 		if uses, err := GoroutineRegisterUses(goarch, "MOVL g, AX\n"); err == nil || uses != nil {
 			t.Errorf("goarch %q: got %+v, %v, want nil and an error", goarch, uses, err)
+		}
+	}
+}
+
+// TestGoroutineRegisterUsesUnreadable covers what the check cannot read. It has to be an error that
+// names the line, because the register could be in it.
+func TestGoroutineRegisterUsesUnreadable(t *testing.T) {
+	const undecodable = "the bytes "
+	for _, c := range []struct{ goarch, line, reason string }{
+		{"amd64", "BYTE $0x49; BYTE $0x89", undecodable},                                     // an instruction cut short
+		{"amd64", "BYTE $0xC4; BYTE $0x62; BYTE $0xE0; BYTE $0xF2", undecodable},             // VEX without its ModR/M byte
+		{"amd64", "BYTE $0x49; BYTE $0x0F; BYTE $0xC7; BYTE $0xF6", undecodable},             // RDRAND R14, decoded without the operand
+		{"amd64", "BYTE $0x48; BYTE $0x89; BYTE $0xC3; BYTE $0x48; BYTE $0xF7", undecodable}, // more than one instruction
+		{"amd64", "BYTE $0x41; POPQ SI; BYTE $0x89; BYTE $0xC3", "POPQ SI stands between"},   // POPQ R14 for the assembler
+		{"amd64", "BYTE $(0x48+1); BYTE $0x89; BYTE $0xC6", "operand "},
+		{"amd64", "LONG $0x00C68949", "LONG is not decoded"},
+		{"amd64", "QUAD $0x00C68949", "QUAD is not decoded"},
+		{"arm64", "WORD $(0x91000000 | 0x79C)", "operand "},
+		{"arm64", "/* a // b */ MOVD R1, R28", "block comments"},
+	} {
+		uses, err := GoroutineRegisterUses(c.goarch, "\n"+c.line+"\n")
+		if err == nil || !strings.HasPrefix(err.Error(), "line 2: "+c.reason) {
+			t.Errorf("%s %q: got %+v, %v, want an error for line 2 that starts with %q", c.goarch, c.line, uses, err, c.reason)
 		}
 	}
 }

@@ -16,6 +16,7 @@ package asmcheck
 
 import (
 	"encoding/binary"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -48,31 +49,38 @@ const (
 	PrecedingComment
 )
 
-// Directive is one parsed WORD $0x... line with its associated comment.
+// Directive is one parsed WORD directive with its associated comment.
 type Directive struct {
 	Line    int    // 1-based line number
 	Hex     uint32 // the 32-bit instruction word
 	Comment string // the claimed instruction text, empty if NoComment
 	Source  CommentSource
+	Err     error // why the encoding cannot be read; every field but Line is then zero
 }
 
-// ScanSource parses every ARM64 or 32-bit ARM WORD $0x... directive in src, associating
-// each with its inline comment, or the comment on the line directly above it. For the
-// AMD64 feature-level scanner see ScanX86Source.
+// ScanSource parses every ARM64 or 32-bit ARM WORD directive in src, associating each
+// with its inline comment, or the comment on the line directly above it. For the AMD64
+// feature-level scanner see ScanX86Source.
+//
+// The operand has to be an integer literal. A WORD with any other operand, such as an
+// expression or a macro parameter, and any other directive for raw bytes, such as DWORD,
+// give a Directive with Err set and no comment, so a caller that requires a comment
+// rejects them. So does a line with a block comment, which could hide a directive.
 func ScanSource(src string) []Directive {
 	lines := strings.Split(src, "\n")
 	out := make([]Directive, 0, len(lines))
 	for i, line := range lines {
-		hex, inline, ok := ParseWordLine(line)
-		if !ok {
+		code, err := upperStripLine(line, i+1)
+		if err != nil {
+			out = append(out, Directive{Line: i + 1, Err: err})
 			continue
 		}
-		d := Directive{Line: i + 1, Hex: hex}
-		switch {
-		case inline != "":
+		_, inline, _ := strings.Cut(line, "//")
+		d := Directive{Line: i + 1}
+		if inline = strings.TrimSpace(inline); inline != "" {
 			d.Comment = inline
 			d.Source = InlineComment
-		case i > 0:
+		} else if i > 0 {
 			if prev := strings.TrimSpace(lines[i-1]); strings.HasPrefix(prev, "//") {
 				// Use the line above as the description only if it is a
 				// non-empty comment that is not itself a commented-out WORD
@@ -84,7 +92,15 @@ func ScanSource(src string) []Directive {
 				}
 			}
 		}
-		out = append(out, d)
+		for _, m := range handEncodingRe.FindAllStringSubmatch(code, -1) {
+			hex, err := encodedValue(m, "WORD", wordBits)
+			if err != nil {
+				out = append(out, Directive{Line: i + 1, Err: err})
+				continue
+			}
+			d.Hex = uint32(hex)
+			out = append(out, d)
+		}
 	}
 	return out
 }
@@ -103,31 +119,46 @@ var aliases = map[string]string{
 	"INS": "MOV",
 }
 
-var wordLineRe = regexp.MustCompile(`WORD\s+\$0x([0-9A-Fa-f]{1,8})\b`)
-var commentRe = regexp.MustCompile(`//\s*(.*)$`)
+// handEncodingRe matches a directive for raw bytes and its operand, without the backslash
+// that continues a #define. A name after a middle dot is a symbol.
+var handEncodingRe = regexp.MustCompile(`(?:^|[^\w·])(BYTE|D?WORD|LONG|QUAD)\b([^;\\]*)`)
 
-// ParseWordLine extracts the hex value and inline comment from a single
-// assembly line. ok is false when the line is not a WORD $0x... directive.
+// The operand sizes of a BYTE, and of a WORD on ARM64 and 32-bit ARM.
+const (
+	byteBits = 8
+	wordBits = 32
+)
+
+// encodedValue returns the operand of a match of handEncodingRe. It is an error if the
+// directive is not the given one.
+func encodedValue(m []string, directive string, bits int) (uint64, error) {
+	if m[1] != directive {
+		return 0, fmt.Errorf("%s is not decoded, use %s", m[1], directive)
+	}
+	return parseOperand(m[2], bits)
+}
+
+// parseOperand returns the value of a directive operand, which has to be an integer literal
+// of at most the given size.
+func parseOperand(operand string, bits int) (uint64, error) {
+	operand = strings.TrimSpace(operand)
+	lit, ok := strings.CutPrefix(operand, "$")
+	v, err := strconv.ParseUint(lit, 0, bits)
+	if !ok || err != nil {
+		return 0, fmt.Errorf("operand %q is not a %d-bit integer literal", operand, bits)
+	}
+	return v, nil
+}
+
+// ParseWordLine extracts the value of the first WORD directive and the inline comment from
+// a single assembly line. ok is false when the line has none, or one that cannot be read:
+// ScanSource tells the two apart.
 func ParseWordLine(line string) (hex uint32, comment string, ok bool) {
-	// Ignore commented-out directives like "// WORD $0x...": if WORD appears
-	// only after a // on the line, it is disabled code, not an instruction.
-	if c := strings.Index(line, "//"); c != -1 {
-		if w := strings.Index(line, "WORD"); w > c {
-			return 0, "", false
-		}
-	}
-	m := wordLineRe.FindStringSubmatch(line)
-	if m == nil {
+	ds := ScanSource(line)
+	if len(ds) == 0 || ds[0].Err != nil {
 		return 0, "", false
 	}
-	v, err := strconv.ParseUint(m[1], 16, 32)
-	if err != nil {
-		return 0, "", false
-	}
-	if cm := commentRe.FindStringSubmatch(line); cm != nil {
-		comment = strings.TrimSpace(cm[1])
-	}
-	return uint32(v), comment, true
+	return ds[0].Hex, ds[0].Comment, true
 }
 
 // Decode returns the GNU-syntax disassembly of a 32-bit ARM64 instruction word.
