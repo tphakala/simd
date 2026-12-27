@@ -1312,7 +1312,7 @@ clamp_avx2_done:
     RET
 
 // int32 samples to and from little-endian PCM bytes, one channel or two (AVX2). This holds for
-// all eight kernels with Int16LE or Int24LE in their name.
+// all kernels with Int16LE or Int24LE in their name.
 //
 // They work in blocks of 8 frames, a frame being one sample of each channel. The last block
 // ends at the last frame and overlaps the one before it when the length is not a multiple of
@@ -1848,4 +1848,207 @@ deint24_avx2_done:
     VZEROUPPER
 
 deint24_avx2_ret:
+    RET
+
+// The next two kernels round without a sum that can overflow: with t = x >> (shift-1),
+// t - t>>1 is t/2 rounded up. A shift of 0 has nothing to round, so t is x and the mask in
+// Y7 drops the second term.
+
+// SATROUND16 replaces the 8 samples in v by their quotients. Y6 has max(shift-1, 0) in every lane.
+#define SATROUND16(v, tmp) \
+    VPSRAVD Y6, v, v \
+    VPSRAD $1, v, tmp \
+    VPAND Y7, tmp, tmp \
+    VPSUBD tmp, v, v
+
+// func packInt16LESaturateAVX2(dst []byte, a []int32, shift int)
+// Writes a[i] / 2^shift, rounded and limited to the int16 range, to dst[2*i:].
+TEXT ·packInt16LESaturateAVX2(SB), NOSPLIT, $0-56
+    MOVQ dst_base+0(FP), DI
+    MOVQ a_base+24(FP), SI
+    MOVQ a_len+32(FP), CX
+    MOVQ shift+48(FP), AX
+    SUBQ $8, CX
+    JLT  satpack16_avx2_ret
+    SUBL $1, AX                      // borrows at a shift of 0
+    SBBL BX, BX                      // -1 at a shift of 0, or else 0
+    SUBL BX, AX                      // max(shift-1, 0)
+    NOTL BX
+    VMOVD AX, X6
+    VPBROADCASTD X6, Y6
+    VMOVD BX, X7
+    VPBROADCASTD X7, Y7
+    XORL AX, AX                      // the number of samples done
+    SUBQ $8, CX
+    JLT  satpack16_avx2_tail
+
+satpack16_avx2_loop16:
+    VMOVDQU (SI)(AX*4), Y0
+    VMOVDQU 32(SI)(AX*4), Y1
+    SATROUND16(Y0, Y2)
+    SATROUND16(Y1, Y3)
+    VPACKSSDW Y1, Y0, Y0             // qwords: a[0:4] a[8:12] a[4:8] a[12:16]
+    VPERMQ $0xD8, Y0, Y0
+    VMOVDQU Y0, (DI)(AX*2)
+    ADDQ $16, AX
+    CMPQ AX, CX                      // CX = n - 16
+    JLE  satpack16_avx2_loop16
+
+satpack16_avx2_tail:
+    ADDQ $8, CX                      // CX = n - 8, where the last block starts
+    CMPQ AX, CX
+    JGT  satpack16_avx2_last
+
+satpack16_avx2_block8:
+    VMOVDQU (SI)(AX*4), Y0
+    SATROUND16(Y0, Y2)
+    VEXTRACTI128 $1, Y0, X1
+    VPACKSSDW X1, X0, X0
+    VMOVDQU X0, (DI)(AX*2)
+    ADDQ $8, AX
+    CMPQ AX, CX
+    JLE  satpack16_avx2_block8
+
+satpack16_avx2_last:
+    SUBQ $8, AX
+    CMPQ AX, CX                      // equal when all n samples are done
+    JEQ  satpack16_avx2_done
+    MOVQ CX, AX
+    JMP  satpack16_avx2_block8
+
+satpack16_avx2_done:
+    VZEROUPPER
+
+satpack16_avx2_ret:
+    RET
+
+// The words of the lower and of the upper qword in turn, in both halves.
+DATA satint16_shuf<>+0(SB)/8, $0x0b0a030209080100
+DATA satint16_shuf<>+8(SB)/8, $0x0f0e07060d0c0504
+DATA satint16_shuf<>+16(SB)/8, $0x0b0a030209080100
+DATA satint16_shuf<>+24(SB)/8, $0x0f0e07060d0c0504
+GLOBL satint16_shuf<>(SB), RODATA|NOPTR, $32
+
+// func interleave2Int16LESaturateAVX2(dst []byte, a, b []int32, shift int)
+// Writes a[i] and b[i], each one as packInt16LESaturateAVX2 does it, to dst[4*i:].
+TEXT ·interleave2Int16LESaturateAVX2(SB), NOSPLIT, $0-80
+    MOVQ dst_base+0(FP), DI
+    MOVQ a_base+24(FP), SI
+    MOVQ a_len+32(FP), CX
+    MOVQ b_base+48(FP), DX
+    MOVQ shift+72(FP), AX
+    SUBQ $8, CX                      // where the last block starts
+    JLT  satint16_avx2_ret
+    SUBL $1, AX                      // borrows at a shift of 0
+    SBBL BX, BX                      // -1 at a shift of 0, or else 0
+    SUBL BX, AX                      // max(shift-1, 0)
+    NOTL BX
+    VMOVD AX, X6
+    VPBROADCASTD X6, Y6
+    VMOVD BX, X7
+    VPBROADCASTD X7, Y7
+    VMOVDQU satint16_shuf<>(SB), Y5
+    XORL AX, AX                      // the number of frames done
+
+satint16_avx2_loop8:
+    VMOVDQU (SI)(AX*4), Y0
+    VMOVDQU (DX)(AX*4), Y1
+    SATROUND16(Y0, Y2)
+    SATROUND16(Y1, Y3)
+    VPACKSSDW Y1, Y0, Y0             // qwords: a[0:4] b[0:4] a[4:8] b[4:8]
+    VPSHUFB Y5, Y0, Y0
+    VMOVDQU Y0, (DI)(AX*4)
+    ADDQ $8, AX
+    CMPQ AX, CX
+    JLE  satint16_avx2_loop8
+
+    SUBQ $8, AX
+    CMPQ AX, CX                      // equal when all n frames are done
+    JEQ  satint16_avx2_done
+    MOVQ CX, AX
+    JMP  satint16_avx2_loop8
+
+satint16_avx2_done:
+    VZEROUPPER
+
+satint16_avx2_ret:
+    RET
+
+// func windowOverlapAddQ31AVX2(dst, a, b, w []int32)
+// For i in [0, n) and j = 2*n-1-i, n = len(a):
+//     dst[i] = r(a[i]*w[j] - b[n-1-i]*w[i])
+//     dst[j] = r(a[i]*w[i] + b[n-1-i]*w[j])
+// with r(p) = int32((p + 1<<30) >> 31), the bits 31 to 62 of p + 1<<30.
+//
+// VPMULDQ takes the even lanes, so each input is there twice, once with its odd lanes moved down.
+// VPERMQ reverses b and the upper half of w by pairs, which leaves the two lanes of a pair swapped.
+//
+// When n is not a multiple of 8, the loop runs once more for the last 8 values of i. That writes
+// some elements of dst again, with the same values. A kernel called with n < 8 returns without a
+// load or a store.
+TEXT ·windowOverlapAddQ31AVX2(SB), NOSPLIT, $0-96
+    MOVQ dst_base+0(FP), DI
+    MOVQ a_base+24(FP), SI
+    MOVQ a_len+32(FP), CX
+    MOVQ b_base+48(FP), DX
+    MOVQ w_base+72(FP), R8
+    SUBQ $8, CX                      // CX = n - 8 - i, the index into b, w[n:] and dst[n:]
+    JLT  window_avx2_ret
+    LEAQ 32(DI)(CX*4), R9            // dst[n:]
+    LEAQ 32(R8)(CX*4), R10           // w[n:]
+    XORL AX, AX                      // AX = i
+    VPCMPEQD Y15, Y15, Y15
+    VPSRLQ $63, Y15, Y15
+    VPSLLQ $30, Y15, Y15             // 1<<30 in every qword
+
+window_avx2_loop8:
+    VMOVDQU (SI)(AX*4), Y0           // a[i], even lanes
+    VMOVSHDUP (SI)(AX*4), Y1         // odd lanes
+    VMOVDQU (R8)(AX*4), Y2           // w[i], even lanes
+    VMOVSHDUP (R8)(AX*4), Y3         // odd lanes
+    VPERMQ $0x1B, (DX)(CX*4), Y4     // b[n-1-i], odd lanes
+    VPERMQ $0x1B, (R10)(CX*4), Y6    // w[j], odd lanes
+    VPSRLQ $32, Y4, Y5               // b[n-1-i], even lanes
+    VPSRLQ $32, Y6, Y7               // w[j], even lanes
+
+    VPMULDQ Y7, Y0, Y8               // dst[i], even lanes
+    VPMULDQ Y2, Y5, Y9
+    VPSUBQ Y9, Y8, Y8
+    VPMULDQ Y6, Y1, Y10              // odd lanes
+    VPMULDQ Y3, Y4, Y11
+    VPSUBQ Y11, Y10, Y10
+    VPMULDQ Y2, Y0, Y0               // dst[j], even lanes
+    VPMULDQ Y7, Y5, Y5
+    VPADDQ Y5, Y0, Y0
+    VPMULDQ Y3, Y1, Y1               // odd lanes
+    VPMULDQ Y6, Y4, Y4
+    VPADDQ Y4, Y1, Y1
+
+    VPADDQ Y15, Y8, Y8
+    VPADDQ Y15, Y10, Y10
+    VPADDQ Y15, Y0, Y0
+    VPADDQ Y15, Y1, Y1
+    VPSRLQ $31, Y8, Y8               // the result in the lower dword
+    VPADDQ Y10, Y10, Y10             // the result in the upper dword
+    VPBLENDD $0xAA, Y10, Y8, Y8
+    VPSRLQ $31, Y1, Y1               // the pairs swapped, as VPERMQ needs them
+    VPADDQ Y0, Y0, Y0
+    VPBLENDD $0xAA, Y0, Y1, Y1
+    VPERMQ $0x1B, Y1, Y1
+    VMOVDQU Y8, (DI)(AX*4)
+    VMOVDQU Y1, (R9)(CX*4)
+    ADDQ $8, AX
+    SUBQ $8, CX
+    JGE  window_avx2_loop8
+
+    CMPQ CX, $-8                     // CX + 8 values of i are left, 0 to 7
+    JEQ  window_avx2_done
+    ADDQ CX, AX                      // AX = n - 8
+    XORL CX, CX
+    JMP  window_avx2_loop8
+
+window_avx2_done:
+    VZEROUPPER
+
+window_avx2_ret:
     RET

@@ -497,6 +497,10 @@ func BenchmarkPCM(b *testing.B) {
 		{"PackInt24Go", 3, func(x, _ []int32, buf []byte) { packInt24LEGo(buf, x) }},
 		{"Interleave2Int16", 4, func(x, y []int32, buf []byte) { Interleave2Int16LE(buf, x, y) }},
 		{"Interleave2Int16Go", 4, func(x, y []int32, buf []byte) { interleave2Int16LEGo(buf, x, y) }},
+		{"PackInt16Saturate", 2, func(x, _ []int32, buf []byte) { PackInt16LESaturate(buf, x, 16) }},
+		{"PackInt16SaturateGo", 2, func(x, _ []int32, buf []byte) { packInt16LESaturateGo(buf, x, 16) }},
+		{"Interleave2Int16Saturate", 4, func(x, y []int32, buf []byte) { Interleave2Int16LESaturate(buf, x, y, 16) }},
+		{"Interleave2Int16SaturateGo", 4, func(x, y []int32, buf []byte) { interleave2Int16LESaturateGo(buf, x, y, 16) }},
 		{"Interleave2Int24", 6, func(x, y []int32, buf []byte) { Interleave2Int24LE(buf, x, y) }},
 		{"Interleave2Int24Go", 6, func(x, y []int32, buf []byte) { interleave2Int24LEGo(buf, x, y) }},
 		{"UnpackInt16", 2, unpackMono(UnpackInt16LE)},
@@ -514,6 +518,25 @@ func BenchmarkPCM(b *testing.B) {
 				b.SetBytes(int64(len(buf)))
 				for b.Loop() {
 					op.fn(x, y, buf)
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkWindowOverlapAddQ31 runs one block of each kernel, 11 samples, whose last block overlaps the
+// first, and the lengths of audio transforms.
+func BenchmarkWindowOverlapAddQ31(b *testing.B) {
+	for _, op := range []struct {
+		name string
+		fn   func(dst, a, b, w []int32)
+	}{{"SIMD", WindowOverlapAddQ31}, {"Go", windowOverlapAddQ31Go}} {
+		for _, n := range []int{4, 8, 11, 64, 512} {
+			b.Run(fmt.Sprintf("%s_%d", op.name, n), func(b *testing.B) {
+				x, y, w, dst := genI32(n, 1), genI32(n, 2), genI32(2*n, 3), make([]int32, 2*n)
+				b.SetBytes(int64(len(dst) * 4))
+				for b.Loop() {
+					op.fn(dst, x, y, w)
 				}
 			})
 		}

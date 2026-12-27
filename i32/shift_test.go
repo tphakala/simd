@@ -84,7 +84,9 @@ func TestShift(t *testing.T) {
 
 func TestShiftRange(t *testing.T) {
 	fns := map[string]func(dst, a []int32, shift int){
-		"SumAbsShifted": func(_, a []int32, shift int) { SumAbsShifted(a, shift) },
+		"SumAbsShifted":              func(_, a []int32, shift int) { SumAbsShifted(a, shift) },
+		"PackInt16LESaturate":        func(_, a []int32, shift int) { PackInt16LESaturate(nil, a, shift) },
+		"Interleave2Int16LESaturate": func(_, a []int32, shift int) { Interleave2Int16LESaturate(nil, a, a, shift) },
 	}
 	for _, op := range shiftOps {
 		fns[op.name] = op.fn

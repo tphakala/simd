@@ -1210,7 +1210,7 @@ clamp_neon_done:
     RET
 
 // int32 samples to and from little-endian PCM bytes, one channel or two (NEON). This holds for
-// all eight kernels with Int16LE or Int24LE in their name.
+// all kernels with Int16LE or Int24LE in their name.
 //
 // They work in blocks of 8 frames, a frame being one sample of each channel. The last block
 // ends at the last frame and overlaps the one before it when the length is not a multiple of
@@ -1691,4 +1691,165 @@ deint24_neon_loop8:
     B    deint24_neon_loop8
 
 deint24_neon_done:
+    RET
+
+// The next two kernels shift a sample left by 16-shift, add 1<<15 and keep the upper halfword.
+// Both steps saturate, and a sample that they limit is outside of the int16 range anyway. SQSHL by
+// a negative count, for a shift above 16, is an arithmetic right shift. It drops only bits below
+// the ones that the sum rounds, so the result is exact.
+
+// func packInt16LESaturateNEON(dst []byte, a []int32, shift int)
+// Writes a[i] / 2^shift, rounded and limited to the int16 range, to dst[2*i:].
+TEXT ·packInt16LESaturateNEON(SB), NOSPLIT, $0-56
+    MOVD dst_base+0(FP), R0
+    MOVD a_base+24(FP), R1
+    MOVD a_len+32(FP), R3
+    MOVD shift+48(FP), R4
+    SUBS $8, R3
+    BLT  satpack16_neon_done
+    MOVD $16, R5
+    SUB  R4, R5, R5
+    VDUP R5, V16.S4                  // 16 - shift in every lane
+    MOVD $0x8000, R5
+    VDUP R5, V17.S4
+
+satpack16_neon_loop8:
+    FLDPQ.P 32(R1), (F0, F1)
+    WORD $0x4EB04C00                 // SQSHL V0.4S, V0.4S, V16.4S
+    WORD $0x4EB10C00                 // SQADD V0.4S, V0.4S, V17.4S
+    WORD $0x4EB04C21                 // SQSHL V1.4S, V1.4S, V16.4S
+    WORD $0x4EB10C21                 // SQADD V1.4S, V1.4S, V17.4S
+    VUZP2 V1.H8, V0.H8, V0.H8        // the upper halves
+    FMOVQ.P F0, 16(R0)
+    SUBS $8, R3
+    BGE  satpack16_neon_loop8
+
+    CMN  $8, R3                      // R3 + 8 samples are left, 0 to 7
+    BEQ  satpack16_neon_done
+    ADD  R3<<2, R1, R1               // R3 is negative: step back to the last block
+    ADD  R3<<1, R0, R0
+    MOVD $0, R3
+    B    satpack16_neon_loop8
+
+satpack16_neon_done:
+    RET
+
+// func interleave2Int16LESaturateNEON(dst []byte, a, b []int32, shift int)
+// Writes a[i] and b[i], each one as packInt16LESaturateNEON does it, to dst[4*i:]. TRN2 on
+// halfwords takes the odd ones of both sources in turn, and those are the upper halves. The order of
+// the instructions keeps both vector pipes of a Cortex-A76 busy.
+TEXT ·interleave2Int16LESaturateNEON(SB), NOSPLIT, $0-80
+    MOVD dst_base+0(FP), R0
+    MOVD a_base+24(FP), R1
+    MOVD a_len+32(FP), R3
+    MOVD b_base+48(FP), R2
+    MOVD shift+72(FP), R4
+    SUBS $8, R3
+    BLT  satint16_neon_done
+    MOVD $16, R5
+    SUB  R4, R5, R5
+    VDUP R5, V16.S4                  // 16 - shift in every lane
+    MOVD $0x8000, R5
+    VDUP R5, V17.S4
+
+satint16_neon_loop8:
+    FLDPQ.P 32(R1), (F0, F1)
+    WORD $0x4EB04C00                 // SQSHL V0.4S, V0.4S, V16.4S
+    FLDPQ.P 32(R2), (F2, F3)
+    WORD $0x4EB04C21                 // SQSHL V1.4S, V1.4S, V16.4S
+    WORD $0x4EB10C00                 // SQADD V0.4S, V0.4S, V17.4S
+    WORD $0x4EB04C63                 // SQSHL V3.4S, V3.4S, V16.4S
+    WORD $0x4EB10C21                 // SQADD V1.4S, V1.4S, V17.4S
+    WORD $0x4EB04C42                 // SQSHL V2.4S, V2.4S, V16.4S
+    WORD $0x4EB10C42                 // SQADD V2.4S, V2.4S, V17.4S
+    VTRN2 V2.H8, V0.H8, V0.H8        // a0 b0 a1 b1 ...
+    WORD $0x4EB10C63                 // SQADD V3.4S, V3.4S, V17.4S
+    VTRN2 V3.H8, V1.H8, V1.H8
+    FSTPQ.P (F0, F1), 32(R0)
+    SUBS $8, R3
+    BGE  satint16_neon_loop8
+
+    CMN  $8, R3                      // R3 + 8 frames are left, 0 to 7
+    BEQ  satint16_neon_done
+    ADD  R3<<2, R1, R1               // R3 is negative: step back to the last block
+    ADD  R3<<2, R2, R2
+    ADD  R3<<2, R0, R0
+    MOVD $0, R3
+    B    satint16_neon_loop8
+
+satint16_neon_done:
+    RET
+
+// The byte indexes that reverse four 32-bit lanes.
+DATA window_rev<>+0(SB)/8, $0x0b0a09080f0e0d0c
+DATA window_rev<>+8(SB)/8, $0x0302010007060504
+GLOBL window_rev<>(SB), RODATA|NOPTR, $16
+
+// func windowOverlapAddQ31NEON(dst, a, b, w []int32)
+// For i in [0, n) and j = 2*n-1-i, n = len(a):
+//     dst[i] = r(a[i]*w[j] - b[n-1-i]*w[i])
+//     dst[j] = r(a[i]*w[i] + b[n-1-i]*w[j])
+// with r(p) = int32((p + 1<<30) >> 31). RADDHN of a sum with itself gives that: it computes
+// (2*p + 1<<31) >> 32, and the bit that 2*p loses is not part of the result.
+//
+// One pointer into a, one into w and one into dst go up from the start, the others go down from the
+// end. When n is not a multiple of 4, the loop runs once more for the last 4 values of i. That
+// writes some elements of dst again, with the same values. A kernel called with n < 4 returns
+// without a load or a store.
+//
+// The loop is bound by the 8 long multiplications, for which a Cortex-A76 has one pipe. The order of
+// the instructions keeps the others off that pipe.
+TEXT ·windowOverlapAddQ31NEON(SB), NOSPLIT, $0-96
+    MOVD dst_base+0(FP), R0
+    MOVD a_base+24(FP), R1
+    MOVD a_len+32(FP), R4
+    MOVD b_base+48(FP), R2
+    MOVD w_base+72(FP), R3
+    SUBS $4, R4
+    BLT  window_neon_done
+    ADD  R4<<2, R2, R2               // the last 4 elements of b, of w and of dst
+    ADD  R4<<3, R3, R6
+    ADD  $16, R6
+    ADD  R4<<3, R0, R5
+    ADD  $16, R5
+    MOVD $window_rev<>(SB), R7
+    VLD1 (R7), [V16.B16]
+
+window_neon_loop4:
+    FMOVQ.P -16(R6), F3
+    FMOVQ.P 16(R1), F0               // a[i]
+    FMOVQ.P -16(R2), F1
+    FMOVQ.P 16(R3), F2               // w[i]
+    WORD $0x0EA2C006                 // SMULL V6.2D, V0.2S, V2.2S
+    VTBL V16.B16, [V3.B16], V3.B16   // w[2n-1-i]
+    WORD $0x4EA3C005                 // SMULL2 V5.2D, V0.4S, V3.4S
+    VTBL V16.B16, [V1.B16], V1.B16   // b[n-1-i]
+    WORD $0x4EA2C007                 // SMULL2 V7.2D, V0.4S, V2.4S
+    WORD $0x4EA38027                 // SMLAL2 V7.2D, V1.4S, V3.4S
+    WORD $0x0EA3C004                 // SMULL V4.2D, V0.2S, V3.2S
+    WORD $0x2EA740E7                 // RADDHN V7.2S, V7.2D, V7.2D
+    WORD $0x4EA2A025                 // SMLSL2 V5.2D, V1.4S, V2.4S
+    WORD $0x0EA2A024                 // SMLSL V4.2D, V1.2S, V2.2S
+    WORD $0x2EA44084                 // RADDHN V4.2S, V4.2D, V4.2D
+    WORD $0x6EA540A4                 // RADDHN2 V4.4S, V5.2D, V5.2D
+    FMOVQ.P F4, 16(R0)
+    WORD $0x0EA38026                 // SMLAL V6.2D, V1.2S, V3.2S
+    WORD $0x6EA640C7                 // RADDHN2 V7.4S, V6.2D, V6.2D
+    VREV64 V7.S4, V7.S4              // the halves are swapped already
+    FMOVQ.P F7, -16(R5)
+    SUBS $4, R4
+    BGE  window_neon_loop4
+
+    CMN  $4, R4                      // R4 + 4 values of i are left, 0 to 3
+    BEQ  window_neon_done
+    ADD  R4<<2, R1, R1               // R4 is negative: every pointer steps back to the last block
+    ADD  R4<<2, R3, R3
+    ADD  R4<<2, R0, R0
+    SUB  R4<<2, R2, R2
+    SUB  R4<<2, R6, R6
+    SUB  R4<<2, R5, R5
+    MOVD $0, R4
+    B    window_neon_loop4
+
+window_neon_done:
     RET

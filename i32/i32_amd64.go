@@ -352,8 +352,8 @@ func clampI32(dst, a []int32, minVal, maxVal int32) {
 func clampAVX2(dst, a []int32, minVal, maxVal int32)
 
 // minAVX2PCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
-// frames, so it cannot go below 8. They take 7.2 to 9.6 ns for 8 frames on an i5-7260U, against
-// 10.4 to 18.6 ns with the kernels turned off.
+// frames, so it cannot go below 8. They take 7.1 to 12.3 ns for 8 frames on an i5-7260U, against
+// 9.8 to 39.8 ns with the kernels turned off.
 const minAVX2PCM = 8
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {
@@ -459,3 +459,41 @@ func deinterleave2Int16LEAVX2(a, b []int32, src []byte)
 
 //go:noescape
 func deinterleave2Int24LEAVX2(a, b []int32, src []byte)
+
+func packInt16LESaturateI32(dst []byte, a []int32, shift int) {
+	if hasAVX2 && len(a) >= minAVX2PCM {
+		packInt16LESaturateAVX2(dst, a, shift)
+		return
+	}
+	packInt16LESaturateGo(dst, a, shift)
+}
+
+func interleave2Int16LESaturateI32(dst []byte, a, b []int32, shift int) {
+	if hasAVX2 && len(a) >= minAVX2PCM {
+		interleave2Int16LESaturateAVX2(dst, a, b, shift)
+		return
+	}
+	interleave2Int16LESaturateGo(dst, a, b, shift)
+}
+
+//go:noescape
+func packInt16LESaturateAVX2(dst []byte, a []int32, shift int)
+
+//go:noescape
+func interleave2Int16LESaturateAVX2(dst []byte, a, b []int32, shift int)
+
+// minAVX2Window is the 8-wide block of the kernel, which writes nothing for fewer samples, so it
+// cannot go below 8. An i5-7260U takes 12.9 ns for 8 samples, against 29 ns with the kernels
+// turned off.
+const minAVX2Window = 8
+
+func windowOverlapAddQ31I32(dst, a, b, w []int32) {
+	if hasAVX2 && len(a) >= minAVX2Window {
+		windowOverlapAddQ31AVX2(dst, a, b, w)
+		return
+	}
+	windowOverlapAddQ31Go(dst, a, b, w)
+}
+
+//go:noescape
+func windowOverlapAddQ31AVX2(dst, a, b, w []int32)

@@ -75,6 +75,31 @@ func ExamplePackInt16LE() {
 	// [1 -2 -32768]
 }
 
+// ExamplePackInt16LESaturate divides samples with 9 fraction bits by 2^9. The tie at 1.5 rounds up,
+// and the last sample is above the int16 range.
+func ExamplePackInt16LESaturate() {
+	pcm := make([]byte, 6)
+	i32.PackInt16LESaturate(pcm, []int32{768, -512, 1 << 30}, 9)
+
+	back := make([]int32, 3)
+	i32.UnpackInt16LE(back, pcm)
+	fmt.Println(back)
+	// Output: [2 -1 32767]
+}
+
+// ExampleWindowOverlapAddQ31 joins the halves a and b under a window that rises from 0 to 1. The
+// second half of dst is mirrored: its last element comes from a[0] and b[1] as well.
+func ExampleWindowOverlapAddQ31() {
+	const one = 1<<31 - 1
+	a, b := []int32{100, 200}, []int32{300, 400}
+	w := []int32{0, one / 2, one / 2, one}
+	dst := make([]int32, len(w))
+
+	i32.WindowOverlapAddQ31(dst, a, b, w)
+	fmt.Println(dst)
+	// Output: [100 -50 250 400]
+}
+
 // ExampleSub shows the element-wise difference dst[i] = a[i] - b[i].
 func ExampleSub() {
 	a := []int32{10, 20, 30}

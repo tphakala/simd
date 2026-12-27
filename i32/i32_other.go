@@ -31,3 +31,11 @@ func unpackInt16LEI32(dst []int32, src []byte)         { unpackInt16LEGo(dst, sr
 func unpackInt24LEI32(dst []int32, src []byte)         { unpackInt24LEGo(dst, src) }
 func deinterleave2Int16LEI32(a, b []int32, src []byte) { deinterleave2Int16LEGo(a, b, src) }
 func deinterleave2Int24LEI32(a, b []int32, src []byte) { deinterleave2Int24LEGo(a, b, src) }
+
+func packInt16LESaturateI32(dst []byte, a []int32, shift int) { packInt16LESaturateGo(dst, a, shift) }
+
+func interleave2Int16LESaturateI32(dst []byte, a, b []int32, shift int) {
+	interleave2Int16LESaturateGo(dst, a, b, shift)
+}
+
+func windowOverlapAddQ31I32(dst, a, b, w []int32) { windowOverlapAddQ31Go(dst, a, b, w) }

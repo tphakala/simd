@@ -71,7 +71,7 @@ func TestPublicFunctionsInline(t *testing.T) {
 	checkInlines(t, "amd64", "f32", "DotProduct")
 	checkInlines(t, "amd64", "i32",
 		"Deinterleave2Int16LE", "Deinterleave2Int24LE", "Interleave2Int16LE", "Interleave2Int24LE",
-		"PackInt16LE", "PackInt24LE", "UnpackInt16LE", "UnpackInt24LE")
+		"PackInt16LE", "PackInt16LESaturate", "PackInt24LE", "UnpackInt16LE", "UnpackInt24LE")
 }
 
 // checkInlines fails for each of funcs that the compiler does not inline.
