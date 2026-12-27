@@ -22,12 +22,17 @@ const (
 )
 
 // rows returns how many entries of the table the size n uses: the square root of n, or of
-// n/2 when log2(n) is odd.
-func rows(n int) int { return 1 << (bits.TrailingZeros(uint(n)) >> 1) }
+// n/2 when log2(n) is odd. It panics unless n is a power of two.
+func rows(n int) int {
+	if n <= 0 || n&(n-1) != 0 {
+		panic("bitrev: size is not a power of two")
+	}
+	return 1 << (bits.TrailingZeros(uint(n)) >> 1)
+}
 
-// Table returns the table Permute needs for every power of two up to maxN, which is a power
-// of two itself: 1<<(log2(maxN)/2) entries. Entry i is i with all bits of the word reversed,
-// so it does not depend on maxN.
+// Table returns the table Permute needs for every power of two up to maxN: 1<<(log2(maxN)/2)
+// entries. Entry i is i with all bits of the word reversed, so it does not depend on maxN.
+// Table panics unless maxN is a power of two.
 func Table(maxN int) []uint {
 	table := make([]uint, rows(maxN))
 	for i := range table {
@@ -37,8 +42,9 @@ func Table(maxN int) []uint {
 }
 
 // Permute swaps every element i of re and of im with the element whose index has the
-// log2(len(re)) bits of i in reverse order. re and im have the same length, a power of two
-// no larger than the maxN of the table.
+// log2(len(re)) bits of i in reverse order. re and im must not overlap, and have the same
+// length, a power of two no larger than the maxN of the table. From 4 elements in re on,
+// Permute panics before it moves an element if the lengths differ or are no power of two.
 func Permute[T float32 | float64](re, im []T, table []uint) {
 	if len(re) >= minSwapped {
 		permute(re, im, table)
@@ -58,6 +64,9 @@ func split(n int, table []uint) (used []uint, shift uint) {
 // permute swaps the element at row rev(a) and column b with the one at row rev(b) and column
 // a, for every pair a < b. The elements with a == b stay where they are.
 func permute[T float32 | float64](re, im []T, table []uint) {
+	if len(im) != len(re) {
+		panic("bitrev: re and im differ in length")
+	}
 	if len(re) >= tiledBytes/int(unsafe.Sizeof(T(0))) {
 		permuteTiled(re, table)
 		permuteTiled(im, table)
@@ -65,7 +74,6 @@ func permute[T float32 | float64](re, im []T, table []uint) {
 	}
 	table, shift := split(len(re), table)
 	odd := len(re) > len(table)*len(table) // there is a bit between row and column
-	im = im[:len(re)]
 	for b := 1; b < len(table); b++ {
 		rb := int(table[b] >> shift)
 		for a, r := range table[:b] {
