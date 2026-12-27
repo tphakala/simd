@@ -112,6 +112,10 @@ func butterflyComplexStage4x32(re, im []float32, span, blocks int,
 	tw1Re, tw1Im, tw2Re, tw2Im, tw3Re, tw3Im []float32) {
 	butterflyComplexStage4x32Go(re, im, span, blocks, tw1Re, tw1Im, tw2Re, tw2Im, tw3Re, tw3Im)
 }
+
+// realFFTBlock is 1 without a vector kernel: the Go loop writes one bin at a time.
+const realFFTBlock = 1
+
 func realFFTUnpack32(outRe, outIm, zRe, zIm, twRe, twIm []float32, n int) {
 	realFFTUnpack32Go(outRe, outIm, zRe, zIm, twRe, twIm, n)
 }

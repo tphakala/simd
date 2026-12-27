@@ -839,7 +839,7 @@ func butterflyComplexStage4x64Go(re, im []float64, span, blocks int,
 const realFFTUnpackHalf = 0.5
 
 // realFFTUnpack64Go performs the unpacking step of real FFT.
-// For k in [1, n-1]:
+// For k in [1, len(outRe)-1], at most n-1:
 //
 //	X[k] = 0.5*(Z[k] + conj(Z[n-k])) + W[k]*(-0.5i)*(Z[k] - conj(Z[n-k]))
 //
@@ -855,12 +855,13 @@ func realFFTUnpack64Go(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 	// has already validated these lengths, so the reslices cannot panic. Same
 	// change as realFFTUnpack32Go (#204).
 	zRe, zIm = zRe[:n], zIm[:n]
-	outRe, outIm = outRe[:n], outIm[:n]
+	end := min(len(outRe), n)
+	outRe, outIm = outRe[:end], outIm[:end]
 	twRe, twIm = twRe[:n-1], twIm[:n-1]
 
-	// Process k from 1 to n-1
+	// Process k from 1 to end-1
 	// For each k, we need Z[k] and Z[n-k] (mirrored)
-	for k := 1; k < n; k++ {
+	for k := 1; k < end; k++ {
 		nk := n - k // Mirror index
 
 		// Load Z[k] and conj(Z[n-k])
@@ -890,7 +891,7 @@ func realFFTUnpack64Go(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int) {
 	}
 }
 
-// realFFTPower64Go writes dst[k] = |X[k]|^2 for k in [1, n-1] from the half-size
+// realFFTPower64Go writes dst[k] = |X[k]|^2 for k in [1, len(dst)-1] from the half-size
 // complex spectrum Z: it unpacks bin X[k] exactly as realFFTUnpack64Go does, then
 // squares and sums in place so the complex bins are never materialised. It is the
 // source of truth for RealFFTPower.
@@ -910,10 +911,11 @@ func realFFTPower64Go(dst, zRe, zIm, twRe, twIm []float64, n int) {
 	// defeats it, the same way realFFTUnpack64Go handles it. The caller has already
 	// validated these lengths, so the reslices cannot panic.
 	zRe, zIm = zRe[:n], zIm[:n]
-	dst = dst[:n]
+	end := min(len(dst), n)
+	dst = dst[:end]
 	twRe, twIm = twRe[:n-1], twIm[:n-1]
 
-	for k := 1; k < n; k++ {
+	for k := 1; k < end; k++ {
 		nk := n - k // Mirror index
 
 		zkRe, zkIm := zRe[k], zIm[k]

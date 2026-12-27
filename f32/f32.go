@@ -1782,7 +1782,7 @@ func RealFFTUnpack(outRe, outIm, zRe, zIm, twRe, twIm []float32) {
 	if len(zIm) < n || len(outRe) < n || len(outIm) < n || len(twRe) < n-1 || len(twIm) < n-1 {
 		return
 	}
-	realFFTUnpack32(outRe, outIm, zRe, zIm, twRe, twIm, n)
+	realFFTUnpack32(outRe[:n], outIm[:n], zRe, zIm, twRe, twIm, n)
 }
 
 // RealFFTPower is the fused, power-writing counterpart of RealFFTUnpack: for each
@@ -1844,7 +1844,7 @@ func RealFFTPower(dst, zRe, zIm, twRe, twIm []float32) {
 	if len(zIm) < n || len(dst) < n || len(twRe) < n-1 || len(twIm) < n-1 {
 		return
 	}
-	realFFTPower32(dst, zRe, zIm, twRe, twIm, n)
+	realFFTPower32(dst[:n], zRe, zIm, twRe, twIm, n)
 }
 
 // Reverse reverses a slice: dst[i] = src[len(src)-1-i].

@@ -3690,7 +3690,7 @@ bfstage4_neon_done:
 
 // func realFFTUnpackNEON(outRe, outIm, zRe, zIm, twRe, twIm []float32, n int)
 // Performs the unpacking step of real FFT:
-//   For k in [1, n-1]:
+//   For k in [1, len(outRe)-1], at most n-1:
 //     conj_z = conj(Z[n-k])
 //     even = 0.5 * (Z[k] + conj_z)
 //     diff = Z[k] - conj_z
@@ -3707,16 +3707,15 @@ TEXT ·realFFTUnpackNEON(SB), NOSPLIT, $0-152
     MOVD twIm_base+120(FP), R5       // R5 = twIm pointer
     MOVD n+144(FP), R6               // R6 = n
 
-    // Calculate number of iterations: (n-1) / 4
-    SUB $1, R6, R7                   // R7 = n - 1
-    MOVD R7, R14                     // R14 = n - 1 (save for remainder)
-    LSR $2, R7                       // R7 = (n-1) / 4 = number of SIMD iterations
-    // Dispatch guarantees n > 4, so R7 = (n-1)/4 >= 1 and the main loop always
-    // runs. A caller that ignores the threshold arrives with R7 = 0 (n <= 4),
-    // where the overlapping remainder below would anchor at k = n-4 <= 0 and
-    // over-read z while underflowing the twiddles; writing nothing is the
-    // memory-safe answer. Mirrors realFFTUnpackAVX (#220).
-    CBZ R7, realfft_neon_done        // n <= 4: nothing safe to do
+    // Bins to write: k = 1 to end-1, with end = len(outRe)
+    MOVD outRe_len+8(FP), R7
+    SUB $1, R7                       // R7 = end - 1
+    MOVD R7, R14                     // R14 = end - 1 (save for remainder)
+    LSR $2, R7                       // R7 = (end-1) / 4 = number of SIMD iterations
+    // Zero full blocks means an end of 1 to 4. realFFTUnpack32 requires at least
+    // 5, which the overlapping remainder below needs to anchor at k = end-4; for 1 to 4
+    // the memory-safe answer is to write nothing. Mirrors realFFTUnpackAVX (#220).
+    CBZ R7, realfft_neon_done
 
     // Set up reverse pointers: zRe[n-4], zIm[n-4]
     SUB $4, R6, R8                   // R8 = n - 4
@@ -3802,8 +3801,8 @@ realfft_neon_loop4:
     CBNZ R7, realfft_neon_loop4
 
 realfft_neon_remainder:
-    // Handle the remaining (n-1) % 4 bins with one more FULL 4-wide block
-    // anchored at k = n-4, overlapping the block just written, rather than
+    // Handle the remaining (end-1) % 4 bins with one more FULL 4-wide block
+    // anchored at k = end-4, overlapping the block just written, rather than
     // walking the leftovers one at a time. Bin k reads zRe/zIm at k and at the
     // mirror n-k plus the twiddles at k-1, and nothing a previous bin produced,
     // so recomputing the last 4 stores identical values. Mirrors the amd64
@@ -3829,27 +3828,29 @@ realfft_neon_remainder:
     MOVD twIm_base+120(FP), R5
     MOVD n+144(FP), R6
 
-    // Mirror pointers first, while R2/R3 still hold the bases. At k = n-4 the
-    // block reads z[n-k-3 .. n-k] = z[1 .. 4], one element in from the start.
-    // Index 4 is why the block needs n >= 5, which the n > 4 threshold gives.
-    ADD $4, R2, R9                   // R9 = &zRe[1]
-    ADD $4, R3, R10                  // R10 = &zIm[1]
+    // Mirror pointers first, while R2/R3 still hold the bases. At k = end-4 the
+    // block reads z[n-k-3 .. n-k] = z[n-end+1 .. n-end+4].
+    MOVD outRe_len+8(FP), R8         // R8 = end
+    SUB R8, R6, R7                   // R7 = n - end
+    ADD $1, R7                       // R7 = n - end + 1
+    ADD R7<<2, R2, R9                // R9 = &zRe[n-end+1]
+    ADD R7<<2, R3, R10               // R10 = &zIm[n-end+1]
 
-    // Forward and output pointers to the anchor k = n-4.
-    SUB $4, R6, R8                   // R8 = n - 4 = k
+    // Forward and output pointers to the anchor k = end-4.
+    SUB $4, R8                       // R8 = end - 4 = k
     LSL $2, R8                       // R8 = k * 4 = byte offset
     ADD R8, R2                       // R2 = &zRe[k]
     ADD R8, R3                       // R3 = &zIm[k]
     ADD R8, R0                       // R0 = &outRe[k]
     ADD R8, R1                       // R1 = &outIm[k]
 
-    // Twiddles are indexed k-1, so they top out at n-2 against a length n-1 slice.
+    // Twiddles are indexed k-1.
     SUB $4, R8                       // R8 = (k-1) * 4
     ADD R8, R4                       // R4 = &twRe[k-1]
     ADD R8, R5                       // R5 = &twIm[k-1]
 
-    // V30 still holds 0.5: the main loop above always ran (dispatch needs n > 4)
-    // and its body reads V30 but never writes it, so no reload is needed.
+    // V30 still holds 0.5: the main loop above always ran and its body reads V30 but
+    // never writes it, so no reload is needed.
     MOVD $1, R7                      // exactly one more iteration
     B    realfft_neon_loop4
 
@@ -3864,7 +3865,7 @@ realfft_neon_done:
 // Fused power-writing counterpart of realFFTUnpackNEON: unpacks each bin exactly as
 // that kernel does, then writes dst[k] = |X[k]|^2 instead of the complex X[k]. The
 // magnitude-squared is fused with FMLA. Processes 4 float32 bins per pass and
-// finishes with the same overlapping 4-wide remainder block, so it needs n > 4.
+// finishes with the same overlapping 4-wide remainder block, so it needs len(dst) > 4.
 // See #245 and the f64 realFFTPowerNEON in #233.
 // Frame: dst(24) + zRe(24) + zIm(24) + twRe(24) + twIm(24) + n(8) = 128 bytes.
 TEXT ·realFFTPowerNEON(SB), NOSPLIT, $0-128
@@ -3876,16 +3877,15 @@ TEXT ·realFFTPowerNEON(SB), NOSPLIT, $0-128
     MOVD twIm_base+96(FP), R5        // R5 = twIm pointer
     MOVD n+120(FP), R6               // R6 = n
 
-    // Calculate number of iterations: (n-1) / 4
-    SUB $1, R6, R7                   // R7 = n - 1
-    MOVD R7, R14                     // R14 = n - 1 (save for remainder; g is R28)
-    LSR $2, R7                       // R7 = (n-1) / 4 = number of SIMD iterations
-    // Dispatch guarantees n > 4, so R7 = (n-1)/4 >= 1 and the main loop always runs.
-    // A caller that ignores the threshold arrives with R7 = 0 (n <= 4), where the
-    // overlapping remainder below would anchor at k = n-4 <= 0 and over-read z while
-    // underflowing the twiddles; writing nothing is the memory-safe answer. Mirrors
-    // realFFTUnpackNEON (#220).
-    CBZ R7, realfftpow_neon_done     // n <= 4: nothing safe to do
+    // Bins to write: k = 1 to end-1, with end = len(dst)
+    MOVD dst_len+8(FP), R7
+    SUB $1, R7                       // R7 = end - 1
+    MOVD R7, R14                     // R14 = end - 1 (save for remainder)
+    LSR $2, R7                       // R7 = (end-1) / 4 = number of SIMD iterations
+    // Zero full blocks means an end of 1 to 4. realFFTPower32 requires at least
+    // 5, which the overlapping remainder below needs to anchor at k = end-4; for 1 to 4
+    // the memory-safe answer is to write nothing. Mirrors realFFTPowerAVX (#220).
+    CBZ R7, realfftpow_neon_done
 
     // Set up reverse pointers: zRe[n-4], zIm[n-4]
     SUB $4, R6, R8                   // R8 = n - 4
@@ -3962,8 +3962,8 @@ realfftpow_neon_loop4:
     CBNZ R7, realfftpow_neon_loop4
 
 realfftpow_neon_remainder:
-    // Handle the remaining (n-1) % 4 bins with one more FULL 4-wide block anchored
-    // at k = n-4, overlapping the block just written. Bin k reads inputs only (z at
+    // Handle the remaining (end-1) % 4 bins with one more FULL 4-wide block anchored
+    // at k = end-4, overlapping the block just written. Bin k reads inputs only (z at
     // k and the mirror n-k, twiddles at k-1) and nothing a previous bin produced, so
     // recomputing the last 4 stores identical values; relies on dst not overlapping
     // the inputs. Mirrors realFFTUnpackNEON (#220, #215).
@@ -3983,26 +3983,28 @@ realfftpow_neon_remainder:
     MOVD twIm_base+96(FP), R5
     MOVD n+120(FP), R6
 
-    // Mirror pointers first, while R2/R3 still hold the bases. At k = n-4 the block
-    // reads z[n-k-3 .. n-k] = z[1 .. 4], one element in from the start. Index 4 is
-    // why the block needs n >= 5, which the n > 4 threshold gives.
-    ADD $4, R2, R9                   // R9 = &zRe[1]
-    ADD $4, R3, R10                  // R10 = &zIm[1]
+    // Mirror pointers first, while R2/R3 still hold the bases. At k = end-4 the
+    // block reads z[n-k-3 .. n-k] = z[n-end+1 .. n-end+4].
+    MOVD dst_len+8(FP), R8           // R8 = end
+    SUB R8, R6, R7                   // R7 = n - end
+    ADD $1, R7                       // R7 = n - end + 1
+    ADD R7<<2, R2, R9                // R9 = &zRe[n-end+1]
+    ADD R7<<2, R3, R10               // R10 = &zIm[n-end+1]
 
-    // Forward and output pointers to the anchor k = n-4.
-    SUB $4, R6, R8                   // R8 = n - 4 = k
+    // Forward and output pointers to the anchor k = end-4.
+    SUB $4, R8                       // R8 = end - 4 = k
     LSL $2, R8                       // R8 = k * 4 = byte offset
     ADD R8, R2                       // R2 = &zRe[k]
     ADD R8, R3                       // R3 = &zIm[k]
     ADD R8, R0                       // R0 = &dst[k]
 
-    // Twiddles are indexed k-1, so they top out at n-2 against a length n-1 slice.
+    // Twiddles are indexed k-1.
     SUB $4, R8                       // R8 = (k-1) * 4
     ADD R8, R4                       // R4 = &twRe[k-1]
     ADD R8, R5                       // R5 = &twIm[k-1]
 
-    // V30 still holds 0.5: the main loop above always ran (dispatch needs n > 4) and
-    // its body reads V30 but never writes it, so no reload is needed.
+    // V30 still holds 0.5: the main loop above always ran and its body reads V30 but
+    // never writes it, so no reload is needed.
     MOVD $1, R7                      // exactly one more iteration
     B    realfftpow_neon_loop4
 

@@ -7193,7 +7193,7 @@ bfstage4_done:
 // Real-FFT unpack step, 4 float64 lanes per YMM (AVX+FMA). The float64
 // counterpart of f32's realFFTUnpackAVX: 4 lanes/iter instead of 8, so the
 // 256-bit byte stride ($32) is identical while the loop counter halves. For
-// k in [1, n-1] with nk = n-k:
+// k in [1, len(outRe)-1], at most n-1, with nk = n-k:
 //   znk    = conj(Z[nk]) = (zRe[nk], -zIm[nk])
 //   even   = 0.5*(Z[k] + znk) ; diff = Z[k] - znk
 //   oddRe  = 0.5*(wr*diffIm + wi*diffRe) ; oddIm = 0.5*(wi*diffIm - wr*diffRe)
@@ -7211,16 +7211,14 @@ TEXT ·realFFTUnpackAVX(SB), NOSPLIT, $0-152
     MOVQ twIm_base+120(FP), R12      // R12 = twIm pointer
     MOVQ n+144(FP), CX               // CX = n
 
-    // Calculate number of iterations: (n-1) / 4
-    MOVQ CX, AX
-    DECQ AX                          // AX = n - 1
-    MOVQ AX, R13                     // R13 = n - 1 (save for remainder)
-    SHRQ $2, AX                      // AX = (n-1) / 4 = number of SIMD iterations
-    // Zero full blocks means n <= 4, which realFFTUnpack64 never dispatches: its
-    // guard is n > minAVXElements and minAVXElements is 4. The overlapping
-    // remainder block below anchors at k = n-4 and mirror-reads zRe[1..4], so it
-    // needs n >= 5; writing nothing is the memory-safe answer to a caller that
-    // ignores the threshold, where falling through would over-read the input.
+    // Bins to write: k = 1 to end-1, with end = len(outRe)
+    MOVQ outRe_len+8(FP), AX
+    DECQ AX                          // AX = end - 1
+    MOVQ AX, R13                     // R13 = end - 1 (save for remainder)
+    SHRQ $2, AX                      // AX = (end-1) / 4 = number of SIMD iterations
+    // Zero full blocks means an end of 1 to 4. realFFTUnpack64 requires at least
+    // 5, which the overlapping remainder block below needs to anchor at
+    // k = end-4; for 1 to 4 the memory-safe answer is to write nothing.
     JZ   realfft64_done
 
     // Set up reverse pointers: R9 = &zRe[n-4], R10 = &zIm[n-4].
@@ -7319,8 +7317,8 @@ realfft64_loop4:
     JNZ  realfft64_loop4
 
 realfft64_remainder:
-    // Handle the remaining (n-1) % 4 elements with one more FULL 4-wide block
-    // anchored at k = n-4, overlapping the block just written, rather than
+    // Handle the remaining (end-1) % 4 elements with one more FULL 4-wide block
+    // anchored at k = end-4, overlapping the block just written, rather than
     // walking the leftovers one at a time. Bin k reads zRe/zIm at k and at the
     // mirror n-k plus the twiddles at k-1, and nothing a previous bin produced,
     // so recomputing the last 4 stores the identical values. The idiom is the
@@ -7347,24 +7345,23 @@ realfft64_remainder:
     MOVQ twIm_base+120(FP), R12
     MOVQ n+144(FP), CX
 
-    // Mirror pointers first, while DI and R8 still hold the bases. At k = n-4 the
-    // block reads z[n-k-3 .. n-k] = z[1 .. 4], one element in from the start.
-    // Index 4 is why the block needs n >= 5, which the caller's threshold gives.
-    MOVQ DI, R9
-    ADDQ $8, R9                      // R9 = &zRe[1]
-    MOVQ R8, R10
-    ADDQ $8, R10                     // R10 = &zIm[1]
+    // Mirror pointers first, while DI and R8 still hold the bases. At k = end-4 the
+    // block reads z[n-k-3 .. n-k] = z[n-end+1 .. n-end+4].
+    MOVQ outRe_len+8(FP), BX         // BX = end
+    MOVQ CX, AX
+    SUBQ BX, AX                      // AX = n - end
+    LEAQ 8(DI)(AX*8), R9             // R9 = &zRe[n-end+1]
+    LEAQ 8(R8)(AX*8), R10            // R10 = &zIm[n-end+1]
 
-    // Forward and output pointers to k = n-4.
-    MOVQ CX, BX
-    SUBQ $4, BX                      // BX = n - 4 = k
+    // Forward and output pointers to k = end-4.
+    SUBQ $4, BX                      // BX = end - 4 = k
     SHLQ $3, BX                      // BX = k * 8 = byte offset
     ADDQ BX, DI                      // DI = &zRe[k]
     ADDQ BX, R8                      // R8 = &zIm[k]
     ADDQ BX, DX                      // DX = &outRe[k]
     ADDQ BX, SI                      // SI = &outIm[k]
 
-    // Twiddles are indexed k-1, so they top out at n-2 against a length n-1 slice.
+    // Twiddles are indexed k-1.
     SUBQ $8, BX                      // BX = (k-1) * 8
     ADDQ BX, R11                     // R11 = &twRe[k-1]
     ADDQ BX, R12                     // R12 = &twIm[k-1]
@@ -7385,7 +7382,7 @@ realfft64_done:
 // Real-FFT power step, 4 float64 lanes per YMM (AVX+FMA). It unpacks bin X[k]
 // exactly as realFFTUnpackAVX does, then writes dst[k] = X[k].re^2 + X[k].im^2
 // with a fused multiply-add, so the complex bins are never stored. For k in
-// [1, n-1] with nk = n-k:
+// [1, len(dst)-1], at most n-1, with nk = n-k:
 //   znk    = conj(Z[nk]) = (zRe[nk], -zIm[nk])
 //   even   = 0.5*(Z[k] + znk) ; diff = Z[k] - znk
 //   oddRe  = 0.5*(wr*diffIm + wi*diffRe) ; oddIm = 0.5*(wi*diffIm - wr*diffRe)
@@ -7401,16 +7398,14 @@ TEXT ·realFFTPowerAVX(SB), NOSPLIT, $0-128
     MOVQ twIm_base+96(FP), R12       // R12 = twIm pointer
     MOVQ n+120(FP), CX               // CX = n
 
-    // Calculate number of iterations: (n-1) / 4
-    MOVQ CX, AX
-    DECQ AX                          // AX = n - 1
-    MOVQ AX, R13                     // R13 = n - 1 (save for remainder)
-    SHRQ $2, AX                      // AX = (n-1) / 4 = number of SIMD iterations
-    // Zero full blocks means n <= 4, which realFFTPower64 never dispatches: its
-    // guard is n > minAVXElements and minAVXElements is 4. The overlapping
-    // remainder block below anchors at k = n-4 and mirror-reads zRe[1..4], so it
-    // needs n >= 5; writing nothing is the memory-safe answer to a caller that
-    // ignores the threshold.
+    // Bins to write: k = 1 to end-1, with end = len(dst)
+    MOVQ dst_len+8(FP), AX
+    DECQ AX                          // AX = end - 1
+    MOVQ AX, R13                     // R13 = end - 1 (save for remainder)
+    SHRQ $2, AX                      // AX = (end-1) / 4 = number of SIMD iterations
+    // Zero full blocks means an end of 1 to 4. realFFTPower64 requires at least
+    // 5, which the overlapping remainder block below needs to anchor at
+    // k = end-4; for 1 to 4 the memory-safe answer is to write nothing.
     JZ   realfftpow64_done
 
     // Set up reverse pointers: R9 = &zRe[n-4], R10 = &zIm[n-4].
@@ -7498,8 +7493,8 @@ realfftpow64_loop4:
     JNZ  realfftpow64_loop4
 
 realfftpow64_remainder:
-    // Handle the remaining (n-1) % 4 elements with one more FULL 4-wide block
-    // anchored at k = n-4, overlapping the block just written. Bin k reads inputs
+    // Handle the remaining (end-1) % 4 elements with one more FULL 4-wide block
+    // anchored at k = end-4, overlapping the block just written. Bin k reads inputs
     // only (z at k and the mirror n-k, twiddles at k-1) and nothing a previous bin
     // produced, so recomputing the last 4 stores the identical values. Same idiom
     // as realFFTUnpackAVX; it relies on dst not overlapping the inputs.
@@ -7519,22 +7514,22 @@ realfftpow64_remainder:
     MOVQ twIm_base+96(FP), R12
     MOVQ n+120(FP), CX
 
-    // Mirror pointers first, while DI and R8 still hold the bases. At k = n-4 the
-    // block reads z[n-k-3 .. n-k] = z[1 .. 4], one element in from the start.
-    MOVQ DI, R9
-    ADDQ $8, R9                      // R9 = &zRe[1]
-    MOVQ R8, R10
-    ADDQ $8, R10                     // R10 = &zIm[1]
+    // Mirror pointers first, while DI and R8 still hold the bases. At k = end-4 the
+    // block reads z[n-k-3 .. n-k] = z[n-end+1 .. n-end+4].
+    MOVQ dst_len+8(FP), BX           // BX = end
+    MOVQ CX, AX
+    SUBQ BX, AX                      // AX = n - end
+    LEAQ 8(DI)(AX*8), R9             // R9 = &zRe[n-end+1]
+    LEAQ 8(R8)(AX*8), R10            // R10 = &zIm[n-end+1]
 
-    // Forward and output pointers to k = n-4.
-    MOVQ CX, BX
-    SUBQ $4, BX                      // BX = n - 4 = k
+    // Forward and output pointers to k = end-4.
+    SUBQ $4, BX                      // BX = end - 4 = k
     SHLQ $3, BX                      // BX = k * 8 = byte offset
     ADDQ BX, DI                      // DI = &zRe[k]
     ADDQ BX, R8                      // R8 = &zIm[k]
     ADDQ BX, DX                      // DX = &dst[k]
 
-    // Twiddles are indexed k-1, so they top out at n-2 against a length n-1 slice.
+    // Twiddles are indexed k-1.
     SUBQ $8, BX                      // BX = (k-1) * 8
     ADDQ BX, R11                     // R11 = &twRe[k-1]
     ADDQ BX, R12                     // R12 = &twIm[k-1]

@@ -3631,8 +3631,8 @@ bfstage4_neon_done:
 // func realFFTUnpackNEON(outRe, outIm, zRe, zIm, twRe, twIm []float64, n int)
 // Real-FFT unpack step, 2 float64 lanes (.2D) per vector register, the float64
 // counterpart of f32's realFFTUnpackNEON: 2 lanes/iter instead of 4, so the
-// 16-byte stride is identical while the loop counter halves. For k in [1, n-1]
-// with nk = n-k:
+// 16-byte stride is identical while the loop counter halves. For k in
+// [1, len(outRe)-1], at most n-1, with nk = n-k:
 //   znk    = conj(Z[nk]) = (zRe[nk], -zIm[nk])
 //   even   = 0.5*(Z[k] + znk) ; diff = Z[k] - znk
 //   oddRe  = 0.5*(wr*diffIm + wi*diffRe) ; oddIm = 0.5*(wi*diffIm - wr*diffRe)
@@ -3650,11 +3650,15 @@ TEXT ·realFFTUnpackNEON(SB), NOSPLIT, $0-152
     MOVD twIm_base+120(FP), R5       // R5 = twIm pointer
     MOVD n+144(FP), R6               // R6 = n
 
-    // Calculate number of iterations: (n-1) / 2
-    SUB $1, R6, R7                   // R7 = n - 1
-    MOVD R7, R14                     // R14 = n - 1 (save for remainder; R14 is a temp on arm64, g is R28)
-    LSR $1, R7                       // R7 = (n-1) / 2 = number of SIMD iterations
-    CBZ R7, realfft64_neon_remainder // Skip SIMD loop if < 2 elements
+    // Bins to write: k = 1 to end-1, with end = len(outRe)
+    MOVD outRe_len+8(FP), R7
+    SUB $1, R7                       // R7 = end - 1
+    MOVD R7, R14                     // R14 = end - 1 (save for remainder; R14 is a temp on arm64, g is R28)
+    LSR $1, R7                       // R7 = (end-1) / 2 = number of SIMD iterations
+    // Zero full blocks means an end of 1 or 2. realFFTUnpack64 requires at least
+    // 3, which the overlapping remainder below needs to anchor at k = end-2; for 1 and 2
+    // the memory-safe answer is to write nothing.
+    CBZ R7, realfft64_neon_done
 
     // Set up reverse pointers: zRe[n-2], zIm[n-2]
     SUB $2, R6, R8                   // R8 = n - 2
@@ -3737,11 +3741,21 @@ realfft64_neon_loop2:
     CBNZ R7, realfft64_neon_loop2
 
 realfft64_neon_remainder:
-    // Handle remaining element (n-1) % 2
+    // An odd end-1 leaves one bin. One more FULL 2-wide block anchored at
+    // k = end-2 takes it, overlapping the block just written. Bin k reads inputs
+    // only (z at k and the mirror n-k, twiddles at k-1), so the other bin is stored
+    // again with the same bits.
+    // Idempotence needs the inputs to still be the inputs, which is why
+    // RealFFTUnpack documents that the output must not overlap zRe/zIm. See #215.
     AND $1, R14
     CBZ R14, realfft64_neon_done
 
-    // Reload base pointers for remainder
+    // Zero the leftover count before re-entering the loop: the block below ends on
+    // the loop's own SUB/CBNZ and falls through here a second time, where it must
+    // find nothing left to do.
+    MOVD ZR, R14
+
+    // Reload the six slice bases the main loop advanced.
     MOVD outRe_base+0(FP), R0
     MOVD outIm_base+24(FP), R1
     MOVD zRe_base+48(FP), R2
@@ -3750,100 +3764,31 @@ realfft64_neon_remainder:
     MOVD twIm_base+120(FP), R5
     MOVD n+144(FP), R6
 
-    // Calculate starting k for remainder: 1 + 2 * num_full_iterations
-    SUB $1, R6, R7                   // R7 = n - 1
-    LSR $1, R7                       // R7 = num_full_iterations
-    LSL $1, R7                       // R7 = 2 * num_full_iterations
-    ADD $1, R7                       // R7 = starting k
+    // Mirror pointers first, while R2/R3 still hold the bases. At k = end-2 the
+    // block reads z[n-k-1 .. n-k] = z[n-end+1 .. n-end+2].
+    MOVD outRe_len+8(FP), R8         // R8 = end
+    SUB R8, R6, R7                   // R7 = n - end
+    ADD $1, R7                       // R7 = n - end + 1
+    ADD R7<<3, R2, R9                // R9 = &zRe[n-end+1]
+    ADD R7<<3, R3, R10               // R10 = &zIm[n-end+1]
 
-    // Offset pointers to starting k
-    LSL $3, R7, R8                   // R8 = k * 8 bytes
-    ADD R8, R0                       // R0 = &outRe[k]
-    ADD R8, R1                       // R1 = &outIm[k]
+    // Forward and output pointers to the anchor k = end-2.
+    SUB $2, R8                       // R8 = end - 2 = k
+    LSL $3, R8                       // R8 = k * 8 = byte offset
     ADD R8, R2                       // R2 = &zRe[k]
     ADD R8, R3                       // R3 = &zIm[k]
+    ADD R8, R0                       // R0 = &outRe[k]
+    ADD R8, R1                       // R1 = &outIm[k]
 
-    // Twiddle offset is (k-1)
-    SUB $1, R7
-    LSL $3, R7, R8
+    // Twiddles are indexed k-1.
+    SUB $8, R8                       // R8 = (k-1) * 8
     ADD R8, R4                       // R4 = &twRe[k-1]
     ADD R8, R5                       // R5 = &twIm[k-1]
-    ADD $1, R7                       // Restore R7 = k
 
-realfft64_neon_scalar:
-    // Calculate mirror index: nk = n - k
-    SUB R7, R6, R8                   // R8 = n - k = nk
-
-    // Load Z[k]
-    FMOVD (R2), F0                   // F0 = zRe[k]
-    FMOVD (R3), F1                   // F1 = zIm[k]
-
-    // Load conj(Z[n-k])
-    MOVD zRe_base+48(FP), R9
-    LSL $3, R8, R10
-    ADD R10, R9
-    FMOVD (R9), F2                   // F2 = zRe[nk]
-
-    MOVD zIm_base+72(FP), R9
-    ADD R10, R9
-    FMOVD (R9), F3                   // F3 = zIm[nk]
-
-    // Negate F3 for conjugate: znkIm = -zIm[nk]
-    FNEGD F3, F3                     // F3 = -zIm[nk] = znkIm
-
-    // Load 0.5 constant
-    MOVD $0x3FE0000000000000, R11
-    FMOVD R11, F13                   // F13 = 0.5
-
-    // evenRe = 0.5 * (zkRe + znkRe)
-    FADDD F0, F2, F4                 // F4 = zkRe + znkRe
-    FMULD F4, F13, F4                // F4 = evenRe
-
-    // evenIm = 0.5 * (zkIm + znkIm)
-    FADDD F1, F3, F5                 // F5 = zkIm + znkIm
-    FMULD F5, F13, F5                // F5 = evenIm
-
-    // diffRe = zkRe - znkRe
-    FSUBD F2, F0, F6                 // F6 = diffRe
-
-    // diffIm = zkIm - znkIm
-    FSUBD F3, F1, F7                 // F7 = diffIm
-
-    // Load twiddles
-    FMOVD (R4), F8                   // F8 = wr
-    FMOVD (R5), F9                   // F9 = wi
-
-    // oddRe = 0.5 * (wr*diffIm + wi*diffRe)
-    FMULD F8, F7, F10                // F10 = wr * diffIm
-    FMULD F9, F6, F11                // F11 = wi * diffRe
-    FADDD F10, F11, F10              // F10 = wr*diffIm + wi*diffRe
-    FMULD F10, F13, F10              // F10 = oddRe
-
-    // oddIm = 0.5 * (wi*diffIm - wr*diffRe)
-    FMULD F9, F7, F11                // F11 = wi * diffIm
-    FMULD F8, F6, F12                // F12 = wr * diffRe
-    FSUBD F12, F11, F11              // F11 = wi*diffIm - wr*diffRe
-    FMULD F11, F13, F11              // F11 = oddIm
-
-    // output = even + odd
-    FADDD F4, F10, F0                // F0 = outRe
-    FADDD F5, F11, F1                // F1 = outIm
-
-    // Store
-    FMOVD F0, (R0)
-    FMOVD F1, (R1)
-
-    // Advance pointers
-    ADD $8, R2
-    ADD $8, R3
-    ADD $8, R4
-    ADD $8, R5
-    ADD $8, R0
-    ADD $8, R1
-    ADD $1, R7                       // k++
-
-    SUB $1, R14
-    CBNZ R14, realfft64_neon_scalar
+    // V30 still holds 0.5: the main loop above always ran and its body reads V30 but
+    // never writes it, so no reload is needed.
+    MOVD $1, R7                      // exactly one more iteration
+    B    realfft64_neon_loop2
 
 realfft64_neon_done:
     RET
@@ -3851,8 +3796,8 @@ realfft64_neon_done:
 // func realFFTPowerNEON(dst, zRe, zIm, twRe, twIm []float64, n int)
 // Real-FFT power step, 2 float64 lanes (.2D). It unpacks bin X[k] exactly as
 // realFFTUnpackNEON does, then writes dst[k] = X[k].re^2 + X[k].im^2 with a fused
-// multiply-add, so the complex bins are never stored. For k in [1, n-1] with
-// nk = n-k:
+// multiply-add, so the complex bins are never stored. For k in
+// [1, len(dst)-1], at most n-1, with nk = n-k:
 //   znk    = conj(Z[nk]) = (zRe[nk], -zIm[nk])
 //   even   = 0.5*(Z[k] + znk) ; diff = Z[k] - znk
 //   oddRe  = 0.5*(wr*diffIm + wi*diffRe) ; oddIm = 0.5*(wi*diffIm - wr*diffRe)
@@ -3868,11 +3813,15 @@ TEXT ·realFFTPowerNEON(SB), NOSPLIT, $0-128
     MOVD twIm_base+96(FP), R5        // R5 = twIm pointer
     MOVD n+120(FP), R6               // R6 = n
 
-    // Calculate number of iterations: (n-1) / 2
-    SUB $1, R6, R7                   // R7 = n - 1
-    MOVD R7, R14                     // R14 = n - 1 (save for remainder; R14 is a temp on arm64, g is R28)
-    LSR $1, R7                       // R7 = (n-1) / 2 = number of SIMD iterations
-    CBZ R7, realfftpow64_neon_remainder // Skip SIMD loop if < 2 elements
+    // Bins to write: k = 1 to end-1, with end = len(dst)
+    MOVD dst_len+8(FP), R7
+    SUB $1, R7                       // R7 = end - 1
+    MOVD R7, R14                     // R14 = end - 1 (save for remainder; R14 is a temp on arm64, g is R28)
+    LSR $1, R7                       // R7 = (end-1) / 2 = number of SIMD iterations
+    // Zero full blocks means an end of 1 or 2. realFFTPower64 requires at least
+    // 3, which the overlapping remainder below needs to anchor at k = end-2; for 1 and 2
+    // the memory-safe answer is to write nothing.
+    CBZ R7, realfftpow64_neon_done
 
     // Set up reverse pointers: zRe[n-2], zIm[n-2]
     SUB $2, R6, R8                   // R8 = n - 2
@@ -3949,11 +3898,20 @@ realfftpow64_neon_loop2:
     CBNZ R7, realfftpow64_neon_loop2
 
 realfftpow64_neon_remainder:
-    // Handle remaining element (n-1) % 2
+    // An odd end-1 leaves one bin. One more FULL 2-wide block anchored at
+    // k = end-2 takes it, overlapping the block just written. Bin k reads inputs
+    // only (z at k and the mirror n-k, twiddles at k-1), so the other bin is stored
+    // again with the same bits.
+    // This relies on dst not overlapping the inputs. See #215.
     AND $1, R14
     CBZ R14, realfftpow64_neon_done
 
-    // Reload base pointers for remainder
+    // Zero the leftover count before re-entering the loop: the block below ends on
+    // the loop's own SUB/CBNZ and falls through here a second time, where it must
+    // find nothing left to do.
+    MOVD ZR, R14
+
+    // Reload the five slice bases the main loop advanced.
     MOVD dst_base+0(FP), R0
     MOVD zRe_base+24(FP), R2
     MOVD zIm_base+48(FP), R3
@@ -3961,100 +3919,30 @@ realfftpow64_neon_remainder:
     MOVD twIm_base+96(FP), R5
     MOVD n+120(FP), R6
 
-    // Calculate starting k for remainder: 1 + 2 * num_full_iterations
-    SUB $1, R6, R7                   // R7 = n - 1
-    LSR $1, R7                       // R7 = num_full_iterations
-    LSL $1, R7                       // R7 = 2 * num_full_iterations
-    ADD $1, R7                       // R7 = starting k
+    // Mirror pointers first, while R2/R3 still hold the bases. At k = end-2 the
+    // block reads z[n-k-1 .. n-k] = z[n-end+1 .. n-end+2].
+    MOVD dst_len+8(FP), R8           // R8 = end
+    SUB R8, R6, R7                   // R7 = n - end
+    ADD $1, R7                       // R7 = n - end + 1
+    ADD R7<<3, R2, R9                // R9 = &zRe[n-end+1]
+    ADD R7<<3, R3, R10               // R10 = &zIm[n-end+1]
 
-    // Offset pointers to starting k
-    LSL $3, R7, R8                   // R8 = k * 8 bytes
-    ADD R8, R0                       // R0 = &dst[k]
+    // Forward and output pointers to the anchor k = end-2.
+    SUB $2, R8                       // R8 = end - 2 = k
+    LSL $3, R8                       // R8 = k * 8 = byte offset
     ADD R8, R2                       // R2 = &zRe[k]
     ADD R8, R3                       // R3 = &zIm[k]
+    ADD R8, R0                       // R0 = &dst[k]
 
-    // Twiddle offset is (k-1)
-    SUB $1, R7
-    LSL $3, R7, R8
+    // Twiddles are indexed k-1.
+    SUB $8, R8                       // R8 = (k-1) * 8
     ADD R8, R4                       // R4 = &twRe[k-1]
     ADD R8, R5                       // R5 = &twIm[k-1]
-    ADD $1, R7                       // Restore R7 = k
 
-realfftpow64_neon_scalar:
-    // Calculate mirror index: nk = n - k
-    SUB R7, R6, R8                   // R8 = n - k = nk
-
-    // Load Z[k]
-    FMOVD (R2), F0                   // F0 = zRe[k]
-    FMOVD (R3), F1                   // F1 = zIm[k]
-
-    // Load conj(Z[n-k])
-    MOVD zRe_base+24(FP), R9
-    LSL $3, R8, R10
-    ADD R10, R9
-    FMOVD (R9), F2                   // F2 = zRe[nk]
-
-    MOVD zIm_base+48(FP), R9
-    ADD R10, R9
-    FMOVD (R9), F3                   // F3 = zIm[nk]
-
-    // Negate F3 for conjugate: znkIm = -zIm[nk]
-    FNEGD F3, F3                     // F3 = -zIm[nk] = znkIm
-
-    // Load 0.5 constant
-    MOVD $0x3FE0000000000000, R11
-    FMOVD R11, F13                   // F13 = 0.5
-
-    // evenRe = 0.5 * (zkRe + znkRe)
-    FADDD F0, F2, F4                 // F4 = zkRe + znkRe
-    FMULD F4, F13, F4                // F4 = evenRe
-
-    // evenIm = 0.5 * (zkIm + znkIm)
-    FADDD F1, F3, F5                 // F5 = zkIm + znkIm
-    FMULD F5, F13, F5                // F5 = evenIm
-
-    // diffRe = zkRe - znkRe
-    FSUBD F2, F0, F6                 // F6 = diffRe
-
-    // diffIm = zkIm - znkIm
-    FSUBD F3, F1, F7                 // F7 = diffIm
-
-    // Load twiddles
-    FMOVD (R4), F8                   // F8 = wr
-    FMOVD (R5), F9                   // F9 = wi
-
-    // oddRe = 0.5 * (wr*diffIm + wi*diffRe)
-    FMULD F8, F7, F10                // F10 = wr * diffIm
-    FMULD F9, F6, F11                // F11 = wi * diffRe
-    FADDD F10, F11, F10              // F10 = wr*diffIm + wi*diffRe
-    FMULD F10, F13, F10              // F10 = oddRe
-
-    // oddIm = 0.5 * (wi*diffIm - wr*diffRe)
-    FMULD F9, F7, F11                // F11 = wi * diffIm
-    FMULD F8, F6, F12                // F12 = wr * diffRe
-    FSUBD F12, F11, F11              // F11 = wi*diffIm - wr*diffRe
-    FMULD F11, F13, F11              // F11 = oddIm
-
-    // output = even + odd
-    FADDD F4, F10, F0                // F0 = outRe
-    FADDD F5, F11, F1                // F1 = outIm
-
-    // dst[k] = outRe^2 + outIm^2 (separate multiply and add on the scalar tail)
-    FMULD F0, F0, F12                // F12 = outRe^2
-    FMULD F1, F1, F14                // F14 = outIm^2
-    FADDD F12, F14, F12              // F12 = power
-    FMOVD F12, (R0)
-
-    // Advance pointers
-    ADD $8, R2
-    ADD $8, R3
-    ADD $8, R4
-    ADD $8, R5
-    ADD $8, R0
-    ADD $1, R7                       // k++
-
-    SUB $1, R14
-    CBNZ R14, realfftpow64_neon_scalar
+    // V30 still holds 0.5: the main loop above always ran and its body reads V30 but
+    // never writes it, so no reload is needed.
+    MOVD $1, R7                      // exactly one more iteration
+    B    realfftpow64_neon_loop2
 
 realfftpow64_neon_done:
     RET

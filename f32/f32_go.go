@@ -1151,7 +1151,7 @@ func butterflyComplexStage4x32Go(re, im []float32, span, blocks int,
 const realFFTUnpackHalf = 0.5
 
 // realFFTUnpack32Go performs the unpacking step of real FFT.
-// For k in [1, n-1]:
+// For k in [1, len(outRe)-1], at most n-1:
 //
 //	X[k] = 0.5*(Z[k] + conj(Z[n-k])) + W[k]*(-0.5i)*(Z[k] - conj(Z[n-k]))
 //
@@ -1167,12 +1167,13 @@ func realFFTUnpack32Go(outRe, outIm, zRe, zIm, twRe, twIm []float32, n int) {
 	// has already validated these lengths, so the reslices cannot panic. This is
 	// the only realFFTUnpack path on an AVX+FMA3 part without AVX2 (#204).
 	zRe, zIm = zRe[:n], zIm[:n]
-	outRe, outIm = outRe[:n], outIm[:n]
+	end := min(len(outRe), n)
+	outRe, outIm = outRe[:end], outIm[:end]
 	twRe, twIm = twRe[:n-1], twIm[:n-1]
 
-	// Process k from 1 to n-1
+	// Process k from 1 to end-1
 	// For each k, we need Z[k] and Z[n-k] (mirrored)
-	for k := 1; k < n; k++ {
+	for k := 1; k < end; k++ {
 		nk := n - k // Mirror index
 
 		// Load Z[k] and conj(Z[n-k])
@@ -1203,7 +1204,7 @@ func realFFTUnpack32Go(outRe, outIm, zRe, zIm, twRe, twIm []float32, n int) {
 }
 
 // realFFTPower32Go is the pure-Go reference for RealFFTPower: it unpacks each bin
-// exactly as realFFTUnpack32Go does and writes the power |X[k]|^2 for k in [1, n-1].
+// exactly as realFFTUnpack32Go does and writes the power |X[k]|^2 for k in [1, len(dst)-1].
 // The magnitude-squared is a separate multiply and add here; the Go compiler may
 // contract it into an FMA on targets that fuse (arm64, amd64 at GOAMD64=v3 or
 // higher, and others such as ppc64, s390x, riscv64 and loong64), so dst[k] equals
@@ -1219,10 +1220,11 @@ func realFFTPower32Go(dst, zRe, zIm, twRe, twIm []float32, n int) {
 	// defeats it, the same way realFFTUnpack32Go handles it. The caller has already
 	// validated these lengths, so the reslices cannot panic.
 	zRe, zIm = zRe[:n], zIm[:n]
-	dst = dst[:n]
+	end := min(len(dst), n)
+	dst = dst[:end]
 	twRe, twIm = twRe[:n-1], twIm[:n-1]
 
-	for k := 1; k < n; k++ {
+	for k := 1; k < end; k++ {
 		nk := n - k // Mirror index
 
 		zkRe, zkIm := zRe[k], zIm[k]

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -379,20 +380,10 @@ func TestSTFTClampsF32(t *testing.T) {
 	}
 }
 
-// TestSTFTShortRowsMatchFullF32 pins the two unravel paths against each other:
-// a full-width row (NumBins) takes the vector RealFFTUnpack / RealFFTPower
-// unravel, a shorter row keeps the per-bin scalar unravel. The bins a short row
-// does write must agree with the same bins of the full row, for STFT and
-// STFTPower, across row lengths on both sides of the split and across nfft sizes
-// that exercise the vector kernels' full blocks and scalar tails. It also proves
-// the full-width row really took the vector path: the plan's unpack scratch is
-// poisoned with NaN before the call and the row's interior bins must be the
-// bits that scratch holds afterwards (on the STFT path only RealFFTUnpack writes
-// it; packInverse also writes the scratch, but only on the IRFFT path, which
-// this test does not run).
-func TestSTFTShortRowsMatchFullF32(t *testing.T) {
+// TestSTFTUnravelMatchesRefF32 checks the last full row against the per-bin reference, for STFT
+// and STFTPower.
+func TestSTFTUnravelMatchesRefF32(t *testing.T) {
 	signal := testSignalF32(3000)
-	nan := float32(math.NaN())
 	for _, nfft := range []int{2, 4, 16, 64, 512} {
 		plan, err := NewSTFTPlan(nfft)
 		if err != nil {
@@ -410,19 +401,8 @@ func TestSTFTShortRowsMatchFullF32(t *testing.T) {
 			full[f] = make([]complex64, bins)
 			fullPow[f] = make([]float32, bins)
 		}
-		for k := range plan.outRe {
-			plan.outRe[k], plan.outIm[k] = nan, nan
-		}
 		plan.STFT(full, signal, window, hop, NoPad)
-		// Positive control: the last full row's interior bins are exactly the
-		// unpack scratch the vector path wrote (NaN would mean it never ran).
-		for k := 1; k < half; k++ {
-			if got, wr, wi := full[nf-1][k], plan.outRe[k], plan.outIm[k]; math.IsNaN(float64(wr)) || math.IsNaN(float64(wi)) ||
-				math.Float32bits(real(got)) != math.Float32bits(wr) || math.Float32bits(imag(got)) != math.Float32bits(wi) {
-				t.Fatalf("nfft=%d bin=%d: full row %v is not the vector unpack scratch (%v,%v)", nfft, k, got, wr, wi)
-			}
-		}
-		// The rounding gap between the FMA vector unpack and the scalar unravel
+		// The rounding gap between the FMA vector unpack and the reference
 		// scales with the packed spectrum's magnitude, not with the bin being
 		// compared (a near-null bin is a cancellation of large terms), so the
 		// tolerance is relative to the row's largest bin.
@@ -433,42 +413,65 @@ func TestSTFTShortRowsMatchFullF32(t *testing.T) {
 		tol := 1e-5 * (1 + rowMax)
 		// The plan scratch still holds the last frame's half-size spectrum, so
 		// every bin of the last full row, DC and Nyquist included, can be checked
-		// against the scalar per-bin unravel the short-row path uses.
+		// against the per-bin reference.
+		refRe, refIm := make([]float32, bins), make([]float32, bins)
+		realFFTUnpackRef(refRe, refIm, plan.re, plan.im, plan.unRe[1:], plan.unIm[1:], half)
+		refRe[0], refRe[half] = plan.re[0]+plan.im[0], plan.re[0]-plan.im[0]
 		for k := range bins {
-			xr, xi := plan.unravelBin(k)
-			ctx := fmt.Sprintf("nfft=%d last frame bin=%d (vector vs scalar unravel)", nfft, k)
-			cmplxCloseF32(t, ctx, full[nf-1][k], complex(float64(xr), float64(xi)), tol)
+			ctx := fmt.Sprintf("nfft=%d last frame bin=%d (unravel vs reference)", nfft, k)
+			cmplxCloseF32(t, ctx, full[nf-1][k], complex(float64(refRe[k]), float64(refIm[k])), tol)
 		}
 		plan.STFTPower(fullPow, signal, window, hop, NoPad)
 		powTol := 1e-5 * (1 + rowMax*rowMax)
 		for k := range bins {
-			xr, xi := plan.unravelBin(k)
-			wp := xr*xr + xi*xi
+			wp := refRe[k]*refRe[k] + refIm[k]*refIm[k]
 			if d := math.Abs(float64(fullPow[nf-1][k] - wp)); d > powTol {
-				t.Fatalf("nfft=%d last frame bin=%d: vector power %v, scalar power %v", nfft, k, fullPow[nf-1][k], wp)
+				t.Fatalf("nfft=%d last frame bin=%d: power %v, reference %v", nfft, k, fullPow[nf-1][k], wp)
 			}
 		}
+	}
+}
 
-		for _, rowLen := range []int{1, 2, bins / 2, bins - 1, bins} {
-			short := make([][]complex64, nf)
-			shortPow := make([][]float32, nf)
-			for f := range nf {
-				short[f] = make([]complex64, rowLen)
-				shortPow[f] = make([]float32, rowLen)
+// TestSTFTRowPrefixF32 pins that a row of any length gets the bins of the full row, bit for
+// bit, and nothing past its end: a kernel writes whole blocks, and a row can hold fewer bins.
+func TestSTFTRowPrefixF32(t *testing.T) {
+	const sentinel = -7
+	signal := testSignalF32(600)
+	eq := func(a, b complex64) bool { return bitsEqF32(real(a), real(b)) && bitsEqF32(imag(a), imag(b)) }
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for _, nfft := range []int{2, 4, 8, 16, 32, 64, 512} {
+			plan, err := NewSTFTPlan(nfft)
+			if err != nil {
+				t.Fatal(err)
 			}
-			plan.STFT(short, signal, window, hop, NoPad)
-			plan.STFTPower(shortPow, signal, window, hop, NoPad)
-			for f := range nf {
-				for k := range rowLen {
-					ctx := fmt.Sprintf("nfft=%d rowLen=%d frame=%d bin=%d", nfft, rowLen, f, k)
-					cmplxCloseF32(t, ctx, short[f][k], complex128(full[f][k]), tol)
-					if d := math.Abs(float64(shortPow[f][k] - fullPow[f][k])); d > powTol {
-						t.Fatalf("%s: short-row power %v, full-row power %v", ctx, shortPow[f][k], fullPow[f][k])
+			window := hannF32(nfft)
+			bins := plan.NumBins()
+			full, fullPow := [][]complex64{make([]complex64, bins)}, [][]float32{make([]float32, bins)}
+			plan.STFT(full, signal, window, nfft, NoPad)
+			plan.STFTPower(fullPow, signal, window, nfft, NoPad)
+			for n := range bins + 1 {
+				row := slices.Repeat([]complex64{sentinel}, bins)
+				rfft := slices.Clone(row)
+				pow := slices.Repeat([]float32{sentinel}, bins)
+				plan.STFT([][]complex64{row[:n]}, signal, window, nfft, NoPad)
+				plan.RFFT(rfft[:n], signal, window)
+				plan.STFTPower([][]float32{pow[:n]}, signal, window, nfft, NoPad)
+				for k := range bins {
+					want, wantPow := complex64(sentinel), float32(sentinel)
+					if k < n {
+						want, wantPow = full[0][k], fullPow[0][k]
+					}
+					if !eq(row[k], want) || !eq(rfft[k], want) {
+						t.Fatalf("nfft=%d row of %d, bin %d: STFT %v, RFFT %v, want %v", nfft, n, k, row[k], rfft[k], want)
+					}
+					if !bitsEqF32(pow[k], wantPow) {
+						t.Fatalf("STFTPower nfft=%d row of %d, bin %d = %v, want %v", nfft, n, k, pow[k], wantPow)
 					}
 				}
 			}
 		}
-	}
+	})
 }
 
 // TestSTFTWindowReuseF32 pins that every public call applies exactly the window
@@ -602,13 +605,13 @@ func TestSTFTAllocFreeF32(t *testing.T) {
 		t.Errorf("centered STFT allocated %v times per run, want 0", a)
 	}
 
-	// Rows shorter than NumBins take the scalar unravel branch, which must also be
+	// Rows too short for one vector block, which go through the plan scratch, must also be
 	// allocation-free.
 	sspec := make([][]complex64, nf)
 	spow := make([][]float32, nf)
 	for f := range sspec {
-		sspec[f] = make([]complex64, 3)
-		spow[f] = make([]float32, 3)
+		sspec[f] = make([]complex64, 2)
+		spow[f] = make([]float32, 2)
 	}
 	if a := testing.AllocsPerRun(5, func() { plan.STFT(sspec, signal, window, hop, NoPad) }); a != 0 {
 		t.Errorf("short-row STFT allocated %v times per run, want 0", a)

@@ -32,8 +32,8 @@ import (
 // ButterflyComplexStage; the core lives in fft.go), and the real-input unravel
 // is RealFFTUnpack or, for the power spectrum, RealFFTPower. Each takes the
 // vector path where its size justifies it and falls back to scalar
-// Go otherwise; the bit-reversal reorder, padded edge frames and rows shorter
-// than NumBins stay scalar. See #108, #205, #243 and #257.
+// Go otherwise; the bit-reversal reorder and padded edge frames stay scalar. See
+// #108, #205, #243, #257 and #331.
 //
 // The inverse runs on the same primitives. IRFFT packs the conjugated spectrum
 // through RealFFTUnpack (or a fused scalar pack below a small-nfft cutoff, #295),
@@ -110,11 +110,12 @@ type STFTPlan struct {
 	// Per-transform scratch (the packed complex frame, FFT'd in place).
 	re, im []float64
 
-	// Shared unravel/pack scratch, length half. On the STFT path unravelRow's
-	// RealFFTUnpack writes the split-complex bins X[1..half-1] here before they are
-	// interleaved into the caller's complex128 row (index 0 unused there; DC and
-	// Nyquist are computed directly). On the IRFFT path packInverse writes its
-	// conjugated input Z = conj(spec) here, index 0 included and read.
+	// Shared unravel/pack scratch, length half. On the STFT path unravelRow writes the
+	// split-complex bins X[1..half-1] here before they are interleaved into the caller's
+	// complex128 row (index 0 unused there; DC and Nyquist are computed directly), and
+	// unravelPowerRow the power of a row shorter than one vector block. On the IRFFT
+	// path packInverse writes its conjugated input Z = conj(spec) here, index 0
+	// included and read.
 	outRe, outIm []float64
 
 	// Window halves for the vector pack: winRe holds the even window samples
@@ -317,56 +318,33 @@ func (p *STFTPlan) packFrameAt(signal []float64, w stftWindow, base int, pad Pad
 	}
 }
 
-// unravelBin computes the real-input spectrum bin X[k] (k in [0, half]) from the
-// half-length complex FFT result currently in p.re/p.im, returning (re, im).
-func (p *STFTPlan) unravelBin(k int) (re, im float64) {
-	// k runs 0..half inclusive; the half-size spectrum C wraps at p.half,
-	// so both k == 0 and k == p.half read C[0]. Branch instead of modulo
-	// to keep integer division off this per-bin path.
-	ck, cm := 0, 0
-	if k > 0 && k < p.half {
-		ck, cm = k, p.half-k
+// unravelLen returns how long the output of the unpack and power kernels has to be for
+// bins 1 to end-1: a vector kernel, which runs for a half above realFFTBlock, writes at
+// least one whole block.
+func unravelLen(end, half int) int {
+	if half > realFFTBlock {
+		return max(end, realFFTBlock+1)
 	}
-	ckr, cki := p.re[ck], p.im[ck]
-	cmr, cmi := p.re[cm], p.im[cm]
-
-	// Even/odd half-spectra: E = 0.5*(C[k] + conj(C[half-k])),
-	// O = -0.5i*(C[k] - conj(C[half-k])).
-	er := rfftHalf * (ckr + cmr)
-	ei := rfftHalf * (cki - cmi)
-	or := rfftHalf * (cki + cmi)
-	oi := -rfftHalf * (ckr - cmr)
-
-	// X[k] = E + W_N^k * O.
-	wr, wi := p.unRe[k], p.unIm[k]
-	re = er + (wr*or - wi*oi)
-	im = ei + (wr*oi + wi*or)
-	return re, im
+	return end
 }
 
-// unravelRow writes the real-input spectrum X[0..half] of the FFT'd frame in
-// p.re/p.im into row as complex128 bins. A full-width row (len >= NumBins) takes
-// the vector path: RealFFTUnpack computes X[1..half-1] into the plan's split
-// scratch in one SIMD pass (its twiddle W[k] at index k-1 is exactly unRe/unIm
-// shifted by one, since W_N^k = exp(-i*pi*k/half)), and DC and Nyquist, both
-// real, come straight from C[0]. A shorter row keeps the per-bin scalar unravel:
-// it writes only the bins asked for, where the vector kernel would compute every
-// interior bin, and it keeps the two unravels on the same split as
-// unravelPowerRow, whose in-place kernel needs the full row.
+// unravelRow writes the first len(row) bins of the real-input spectrum X[0..half] of the
+// FFT'd frame in p.re/p.im into row as complex128 bins; len(row) is at most NumBins.
+// The unpack kernel computes the interior bins into the plan's split scratch in one SIMD
+// pass (its twiddle W[k] at index k-1 is exactly unRe/unIm shifted by one, since W_N^k =
+// exp(-i*pi*k/half)), and DC and Nyquist, both real, come straight from C[0]. A bin has
+// the same bits in a row of any length.
 func (p *STFTPlan) unravelRow(row []complex128) {
-	half := p.half
-	if len(row) <= half {
-		for k := range row {
-			xr, xi := p.unravelBin(k)
-			row[k] = complex(xr, xi)
-		}
+	if len(row) == 0 {
 		return
 	}
-	// Reslice row and the scratch to their exact extents before the first store
-	// so the compiler drops the bounds checks from the DC and Nyquist stores.
-	row = row[:half+1]
-	outRe, outIm := p.outRe[:half], p.outIm[:half]
-	RealFFTUnpack(outRe, outIm, p.re, p.im, p.unRe[1:], p.unIm[1:])
+	half := p.half
+	end := min(len(row), half) // the interior bins of row are 1 to end-1
+	outRe, outIm := p.outRe[:end], p.outIm[:end]
+	if end > 1 {
+		n := unravelLen(end, half)
+		realFFTUnpack64(p.outRe[:n], p.outIm[:n], p.re, p.im, p.unRe[1:], p.unIm[1:], half)
+	}
 	c0r, c0i := p.re[0], p.im[0]
 	row[0] = complex(c0r+c0i, 0)
 	// Two bins per iteration, for placement robustness rather than fewer
@@ -377,38 +355,46 @@ func (p *STFTPlan) unravelRow(row []complex128) {
 	// wherever it lands. The step-2 index keeps its bounds checks; they cost less
 	// than the placement swing.
 	k := 1
-	for ; k+1 < half; k += 2 {
+	for ; k+1 < end; k += 2 {
 		row[k] = complex(outRe[k], outIm[k])
 		row[k+1] = complex(outRe[k+1], outIm[k+1])
 	}
-	if k < half {
+	if k < end {
 		row[k] = complex(outRe[k], outIm[k])
 	}
-	row[half] = complex(c0r-c0i, 0)
+	if len(row) > half {
+		row[half] = complex(c0r-c0i, 0)
+	}
 }
 
-// unravelPowerRow is the power-spectrum counterpart of unravelRow: it writes
-// |X[k]|^2 for k in [0, half] into row. A full-width row takes RealFFTPower,
-// which fuses the unpack and the magnitude-squared into one SIMD pass over the
-// interior bins and writes them in place; DC and Nyquist are squared directly.
-// A shorter row keeps the per-bin scalar unravel, since RealFFTPower writes all
-// of row[1:half] in place and so needs the full-width row.
+// unravelPowerRow is the power-spectrum counterpart of unravelRow: it writes |X[k]|^2 for
+// the first len(row) bins. The power kernel fuses the unpack and the magnitude-squared
+// into one SIMD pass over the interior bins and writes them in place; DC and Nyquist are
+// squared directly. A row that does not hold a whole block gets its bins through the plan's
+// scratch.
 func (p *STFTPlan) unravelPowerRow(row []float64) {
-	half := p.half
-	if len(row) <= half {
-		for k := range row {
-			xr, xi := p.unravelBin(k)
-			row[k] = xr*xr + xi*xi
-		}
+	if len(row) == 0 {
 		return
 	}
-	row = row[:half+1] // exact extent, so the DC/Nyquist stores need no bounds checks
-	RealFFTPower(row[:half], p.re, p.im, p.unRe[1:], p.unIm[1:])
+	half := p.half
+	end := min(len(row), half) // the interior bins of row are 1 to end-1
+	if end > 1 {
+		out := row[:end]
+		if n := unravelLen(end, half); n > end {
+			out = p.outRe[:n]
+		}
+		realFFTPower64(out, p.re, p.im, p.unRe[1:], p.unIm[1:], half)
+		if len(out) > end {
+			copy(row[1:end], out[1:end])
+		}
+	}
 	c0r, c0i := p.re[0], p.im[0]
 	dc := c0r + c0i
-	ny := c0r - c0i
 	row[0] = dc * dc
-	row[half] = ny * ny
+	if len(row) > half {
+		ny := c0r - c0i
+		row[half] = ny * ny
+	}
 }
 
 // STFT computes the real-input STFT of signal and writes one Hermitian
@@ -425,12 +411,11 @@ func (p *STFTPlan) unravelPowerRow(row []float64) {
 // and reuses the plan scratch. dst rows must not overlap signal (the window is
 // consumed into plan scratch before the first write).
 //
-// The output is tolerance-stable, not bit-stable: a full-width row is unravelled
-// by the vector RealFFTUnpack path and a shorter row by the scalar per-bin path,
-// the FFT core takes different vector paths per CPU tier, and any of these may
-// round the last bits differently across library versions, build targets and
-// row lengths. Compare STFT output to a tolerance, never bit for bit. The DC and
-// Nyquist bins are exactly real.
+// The output is tolerance-stable, not bit-stable: the FFT core and the unravel take
+// different vector paths per CPU tier, and each may round the last bits differently
+// across library versions and build targets. Compare STFT output to a tolerance, never
+// bit for bit. The length of a row does not change its bins: a shorter row holds the
+// first bins of the full one. The DC and Nyquist bins are exactly real.
 func (p *STFTPlan) STFT(dst [][]complex128, signal, window []float64, hop int, pad PadMode) int {
 	frames := min(p.NumFrames(len(signal), hop, pad), len(dst))
 	if frames == 0 {
@@ -539,7 +524,7 @@ func (p *STFTPlan) RFFT(dst []complex128, frame, window []float64) int {
 // tolerance-stable, not bit-stable, across CPU tiers: the pack runs
 // RealFFTUnpack's per-tier kernels.
 //
-// The inverse undoes unravelBin algebraically: with E = 0.5*(X[k] +
+// The inverse undoes the unravel algebraically: with E = 0.5*(X[k] +
 // conj(X[half-k])) and O = 0.5*(X[k] - conj(X[half-k])) * conj(W_N^k), the
 // packed half-length spectrum is C[k] = E + i*O, whose inverse FFT c[j] =
 // x[2j] + i*x[2j+1] is computed as conj(FFT(conj(C)))/half on the existing

@@ -3515,7 +3515,7 @@ func realFFTUnpack32Close(got, want float32) bool {
 // AVX-512 realFFTUnpack kernel, and NEON is 4-wide).
 func TestRealFFTUnpack_OverRead(t *testing.T) {
 	const pad = 16 // two 8-wide AVX blocks of NaN guard band on each side of z
-	// n > minAVXElements (8) is what dispatches to AVX. 9 to 16 sweeps (n-1)%8
+	// n > realFFTBlock (8) is what dispatches to AVX. 9 to 16 sweeps (n-1)%8
 	// through all of 0..7, so the 8-wide AVX path is hit at every remainder length
 	// and at its minimum reverse index. n = 5..8 does the same for the 4-wide NEON
 	// path: n > 4 is what dispatches to NEON, and that range sweeps (n-1)%4 through
@@ -3652,7 +3652,7 @@ func TestRealFFTUnpack_ShortSlices(t *testing.T) {
 // returns -0, so it disagreed with both its own 8-wide body and the Go
 // reference on these inputs (#208). #215 then replaced that tail with an
 // overlapping 8-wide block, so on AMD64 there is no longer a separate negation
-// to drift; the NEON kernel still has a scalar tail and this still guards it.
+// to drift, and the NEON kernel takes its last bins the same way.
 //
 // Both comparisons are needed and neither covers the other. Dispatched-vs-Go
 // pins the kernel, but wherever the dispatcher declines SIMD it CALLS
@@ -3663,7 +3663,7 @@ func TestRealFFTUnpack_ShortSlices(t *testing.T) {
 // realFFTUnpack32Go stops being reachable from RealFFTUnpack.
 func TestRealFFTUnpack_SignedZero(t *testing.T) {
 	// (n-1)%8 runs 0..7 over 9..16, so the AVX remainder path is exercised at
-	// every length it can have; the NEON scalar tail is (n-1)%4 and this list
+	// every length it can have; the NEON remainder is (n-1)%4 and this list
 	// sweeps that too. 64 and 65 add a size with several full 8-wide blocks ahead
 	// of a full remainder and one with no remainder at all.
 	sizes := []int{9, 10, 11, 12, 13, 14, 15, 16, 64, 65}
@@ -3783,7 +3783,7 @@ func benchRealFFTUnpack32Dispatched(outRe, outIm, zRe, zIm, twRe, twIm []float32
 func BenchmarkRealFFTUnpack(b *testing.B) {
 	// 513 sits next to 512 because every power of two in this list has
 	// (n-1)%8 == 7, the longest AVX remainder (and (n-1)%4 == 3, the longest NEON
-	// scalar tail). Without a size where the remainder is empty its cost is
+	// remainder). Without a size where the remainder is empty its cost is
 	// charged to every row and reads as the kernel's baseline.
 	sizes := []int{64, 128, 256, 512, 513, 1024, 4096}
 
@@ -3802,7 +3802,7 @@ func BenchmarkRealFFTUnpack(b *testing.B) {
 // adjacent rows. The range starts at n = 5, the first size the 4-wide NEON
 // kernel takes (its guard is n > 4), and n = 5..8 is one full (n-1)%4 cycle
 // through 0..3. n = 9 is the first size the 8-wide AVX kernel takes (its guard
-// is n > minAVXElements with minAVXElements == 8), and n = 9..16 is one full
+// is n > realFFTBlock with realFFTBlock == 8), and n = 9..16 is one full
 // (n-1)%8 cycle. The shipped size list in BenchmarkRealFFTUnpack holds only the
 // empty and maximal remainders and nothing between, which is what makes a change
 // in remainder handling hard to read there.

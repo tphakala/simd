@@ -1336,7 +1336,7 @@ func RealFFTUnpack(outRe, outIm, zRe, zIm, twRe, twIm []float64) {
 	if len(zIm) < n || len(outRe) < n || len(outIm) < n || len(twRe) < n-1 || len(twIm) < n-1 {
 		return
 	}
-	realFFTUnpack64(outRe, outIm, zRe, zIm, twRe, twIm, n)
+	realFFTUnpack64(outRe[:n], outIm[:n], zRe, zIm, twRe, twIm, n)
 }
 
 // RealFFTPower writes the power spectrum dst[k] = |X[k]|^2 for k in [1, n-1] of a
@@ -1398,5 +1398,5 @@ func RealFFTPower(dst, zRe, zIm, twRe, twIm []float64) {
 	if len(zIm) < n || len(dst) < n || len(twRe) < n-1 || len(twIm) < n-1 {
 		return
 	}
-	realFFTPower64(dst, zRe, zIm, twRe, twIm, n)
+	realFFTPower64(dst[:n], zRe, zIm, twRe, twIm, n)
 }

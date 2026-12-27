@@ -6670,7 +6670,7 @@ bfstage4_done:
 
 // func realFFTUnpackAVX(outRe, outIm, zRe, zIm, twRe, twIm []float32, n int)
 // Performs the unpacking step of real FFT:
-//   For k in [1, n-1]:
+//   For k in [1, len(outRe)-1], at most n-1:
 //     conj_z = conj(Z[n-k])
 //     even = 0.5 * (Z[k] + conj_z)
 //     diff = Z[k] - conj_z
@@ -6687,16 +6687,14 @@ TEXT ·realFFTUnpackAVX(SB), NOSPLIT, $0-152
     MOVQ twIm_base+120(FP), R12      // R12 = twIm pointer
     MOVQ n+144(FP), CX               // CX = n
 
-    // Calculate number of iterations: (n-1) / 8
-    MOVQ CX, AX
-    DECQ AX                          // AX = n - 1
-    MOVQ AX, R13                     // R13 = n - 1 (save for remainder)
-    SHRQ $3, AX                      // AX = (n-1) / 8 = number of SIMD iterations
-    // Zero full blocks means n <= 8, which realFFTUnpack32 never dispatches: its
-    // guard is n > minAVXElements and minAVXElements is 8. The overlapping
-    // remainder block below anchors at k = n-8 and mirror-reads zRe[1..8], so it
-    // needs n >= 9; writing nothing is the memory-safe answer to a caller that
-    // ignores the threshold, where falling through would over-read the input.
+    // Bins to write: k = 1 to end-1, with end = len(outRe)
+    MOVQ outRe_len+8(FP), AX
+    DECQ AX                          // AX = end - 1
+    MOVQ AX, R13                     // R13 = end - 1 (save for remainder)
+    SHRQ $3, AX                      // AX = (end-1) / 8 = number of SIMD iterations
+    // Zero full blocks means an end of 1 to 8. realFFTUnpack32 requires at least
+    // 9, which the overlapping remainder block below needs to anchor at
+    // k = end-8; for 1 to 8 the memory-safe answer is to write nothing.
     JZ   realfft_done
 
     // Set up reverse pointers: R9 = &zRe[n-8], R10 = &zIm[n-8].
@@ -6798,8 +6796,8 @@ realfft_loop8:
     JNZ  realfft_loop8
 
 realfft_remainder:
-    // Handle the remaining (n-1) % 8 elements with one more FULL 8-wide block
-    // anchored at k = n-8, overlapping the block just written, rather than
+    // Handle the remaining (end-1) % 8 elements with one more FULL 8-wide block
+    // anchored at k = end-8, overlapping the block just written, rather than
     // walking the leftovers one at a time. Bin k reads zRe/zIm at k and at the
     // mirror n-k plus the twiddles at k-1, and nothing a previous bin produced,
     // so recomputing the last 8 stores the identical values. The idiom is the
@@ -6826,24 +6824,23 @@ realfft_remainder:
     MOVQ twIm_base+120(FP), R12
     MOVQ n+144(FP), CX
 
-    // Mirror pointers first, while DI and R8 still hold the bases. At k = n-8 the
-    // block reads z[n-k-7 .. n-k] = z[1 .. 8], one element in from the start.
-    // Index 8 is why the block needs n >= 9, which the caller's threshold gives.
-    MOVQ DI, R9
-    ADDQ $4, R9                      // R9 = &zRe[1]
-    MOVQ R8, R10
-    ADDQ $4, R10                     // R10 = &zIm[1]
+    // Mirror pointers first, while DI and R8 still hold the bases. At k = end-8 the
+    // block reads z[n-k-7 .. n-k] = z[n-end+1 .. n-end+8].
+    MOVQ outRe_len+8(FP), BX         // BX = end
+    MOVQ CX, AX
+    SUBQ BX, AX                      // AX = n - end
+    LEAQ 4(DI)(AX*4), R9             // R9 = &zRe[n-end+1]
+    LEAQ 4(R8)(AX*4), R10            // R10 = &zIm[n-end+1]
 
-    // Forward and output pointers to k = n-8.
-    MOVQ CX, BX
-    SUBQ $8, BX                      // BX = n - 8 = k
+    // Forward and output pointers to k = end-8.
+    SUBQ $8, BX                      // BX = end - 8 = k
     SHLQ $2, BX                      // BX = k * 4 = byte offset
     ADDQ BX, DI                      // DI = &zRe[k]
     ADDQ BX, R8                      // R8 = &zIm[k]
     ADDQ BX, DX                      // DX = &outRe[k]
     ADDQ BX, SI                      // SI = &outIm[k]
 
-    // Twiddles are indexed k-1, so they top out at n-2 against a length n-1 slice.
+    // Twiddles are indexed k-1.
     SUBQ $4, BX                      // BX = (k-1) * 4
     ADDQ BX, R11                     // R11 = &twRe[k-1]
     ADDQ BX, R12                     // R12 = &twIm[k-1]
@@ -6879,16 +6876,14 @@ TEXT ·realFFTPowerAVX(SB), NOSPLIT, $0-128
     MOVQ twIm_base+96(FP), R12       // R12 = twIm pointer
     MOVQ n+120(FP), CX               // CX = n
 
-    // Calculate number of iterations: (n-1) / 8
-    MOVQ CX, AX
-    DECQ AX                          // AX = n - 1
-    MOVQ AX, R13                     // R13 = n - 1 (save for remainder)
-    SHRQ $3, AX                      // AX = (n-1) / 8 = number of SIMD iterations
-    // Zero full blocks means n <= 8, which realFFTPower32 never dispatches: its
-    // guard is n > minAVXElements and minAVXElements is 8. The overlapping
-    // remainder block below anchors at k = n-8 and mirror-reads zRe[1..8], so it
-    // needs n >= 9; writing nothing is the memory-safe answer to a caller that
-    // ignores the threshold.
+    // Bins to write: k = 1 to end-1, with end = len(dst)
+    MOVQ dst_len+8(FP), AX
+    DECQ AX                          // AX = end - 1
+    MOVQ AX, R13                     // R13 = end - 1 (save for remainder)
+    SHRQ $3, AX                      // AX = (end-1) / 8 = number of SIMD iterations
+    // Zero full blocks means an end of 1 to 8. realFFTPower32 requires at least
+    // 9, which the overlapping remainder block below needs to anchor at
+    // k = end-8; for 1 to 8 the memory-safe answer is to write nothing.
     JZ   realfftpow_done
 
     // Set up reverse pointers: R9 = &zRe[n-8], R10 = &zIm[n-8].
@@ -6973,8 +6968,8 @@ realfftpow_loop8:
     JNZ  realfftpow_loop8
 
 realfftpow_remainder:
-    // Handle the remaining (n-1) % 8 bins with one more FULL 8-wide block anchored
-    // at k = n-8, overlapping the block just written. Bin k reads inputs only (z at
+    // Handle the remaining (end-1) % 8 bins with one more FULL 8-wide block anchored
+    // at k = end-8, overlapping the block just written. Bin k reads inputs only (z at
     // k and the mirror n-k, twiddles at k-1) and nothing a previous bin produced, so
     // recomputing the last 8 stores identical values. Same idiom as realFFTUnpackAVX;
     // it relies on dst not overlapping the inputs. See #215.
@@ -6993,22 +6988,22 @@ realfftpow_remainder:
     MOVQ twIm_base+96(FP), R12
     MOVQ n+120(FP), CX
 
-    // Mirror pointers first, while DI and R8 still hold the bases. At k = n-8 the
-    // block reads z[n-k-7 .. n-k] = z[1 .. 8], one element in from the start.
-    MOVQ DI, R9
-    ADDQ $4, R9                      // R9 = &zRe[1]
-    MOVQ R8, R10
-    ADDQ $4, R10                     // R10 = &zIm[1]
+    // Mirror pointers first, while DI and R8 still hold the bases. At k = end-8 the
+    // block reads z[n-k-7 .. n-k] = z[n-end+1 .. n-end+8].
+    MOVQ dst_len+8(FP), BX           // BX = end
+    MOVQ CX, AX
+    SUBQ BX, AX                      // AX = n - end
+    LEAQ 4(DI)(AX*4), R9             // R9 = &zRe[n-end+1]
+    LEAQ 4(R8)(AX*4), R10            // R10 = &zIm[n-end+1]
 
-    // Forward and output pointers to k = n-8.
-    MOVQ CX, BX
-    SUBQ $8, BX                      // BX = n - 8 = k
+    // Forward and output pointers to k = end-8.
+    SUBQ $8, BX                      // BX = end - 8 = k
     SHLQ $2, BX                      // BX = k * 4 = byte offset
     ADDQ BX, DI                      // DI = &zRe[k]
     ADDQ BX, R8                      // R8 = &zIm[k]
     ADDQ BX, DX                      // DX = &dst[k]
 
-    // Twiddles are indexed k-1, so they top out at n-2 against a length n-1 slice.
+    // Twiddles are indexed k-1.
     SUBQ $4, BX                      // BX = (k-1) * 4
     ADDQ BX, R11                     // R11 = &twRe[k-1]
     ADDQ BX, R12                     // R12 = &twIm[k-1]
