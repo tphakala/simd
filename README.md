@@ -363,11 +363,11 @@ cache is needed. A length that is zero, not a power of two, above `MaxLen()`, or
 different between `re` and `im` returns 0 and leaves the data untouched.
 Results are tolerance-stable, not bit-stable, across CPU tiers.
 
-A plan holds `4*maxN` bytes of `int32` indices plus the twiddle tables, about 25
-bytes per unit of `maxN` when log2(`maxN`) is even and 23 when it is odd (742,720
-bytes at 32768, 1,660,224 bytes at 65536). Building one is O(`maxN`):
-`BenchmarkNewFFTPlan` on an Apple M5 Pro takes about 0.16 ms at 32768 and 0.35 ms
-at 65536.
+A plan holds the twiddle tables and a short index table, about 21 bytes per unit of
+`maxN` when log2(`maxN`) is even and 19 when it is odd (612,672 bytes at 32768,
+1,400,128 bytes at 65536 on a 64-bit target). Building one is O(`maxN`):
+`BenchmarkNewFFTPlan` on an i5-7260U takes about 0.74 ms at 32768 and 1.7 ms at
+65536.
 
 `f64.DFTPlan` transforms any length `n` from 1 to a capacity chosen at
 construction, with the same definition and an unscaled `Inverse`. A power-of-two
@@ -382,7 +382,7 @@ n := plan.Forward(re, im)         // any length: prime, odd, composite or power 
 The result for `n` depends only on `n` and the CPU tier, not on the capacity or on
 earlier calls. The first call with a new non-power-of-two `n` retargets the plan
 (`n` `math.Sincos` calls and one FFT into preallocated scratch, no allocation),
-which costs 0.6 to 0.9 of a `Forward` call; alternating between two
+which costs 0.8 to 1.8 of a `Forward` call on an i5-7260U; alternating between two
 non-power-of-two lengths retargets on every call, so keep one plan per length
 there. Unlike `FFTPlan`, a `DFTPlan` holds scratch and is not safe for concurrent
 use: use one plan per goroutine. Lengths above the capacity, and mismatched `re`
@@ -390,18 +390,18 @@ and `im`, return 0 and leave the data untouched.
 
 A plan holds the `FFTPlan` tables for `Mc = nextpow2(2*capacity-1)` plus
 `16*capacity + 32*Mc` bytes of chirp, kernel and work buffers, about
-`57.3*Mc + 16*capacity` bytes when log2(`Mc`) is even and `54.7*Mc + 16*capacity`
-when it is odd:
+`53.3*Mc + 16*capacity` bytes when log2(`Mc`) is even and `50.7*Mc + 16*capacity`
+when it is odd. On a 64-bit target:
 
 | capacity | `Mc`   | bytes     |
 |---------:|-------:|----------:|
-| 4097     | 16384  | 1,004,880 |
-| 8193     | 32768  | 1,922,384 |
-| 32769    | 131072 | 7,689,552 |
+| 4097     | 16384  | 940,368   |
+| 8193     | 32768  | 1,792,336 |
+| 32769    | 131072 | 7,167,312 |
 
-`BenchmarkNewDFTPlan` on an Apple M5 Pro takes about 0.12 ms at capacity 4097 and
-0.66 ms at 32769; a `Forward` call takes about 12 us at `n` = 1000, 1.1 ms at 32767 and
-2.4 ms at 32769, and 0.23 ms at 32768.
+`BenchmarkNewDFTPlan` on an i5-7260U takes about 0.5 ms at capacity 4097 and 3.5 ms at
+32769; a `Forward` call takes about 24 us at `n` = 1000, 1.6 ms at 32767 and 3.3 ms at
+32769, and 0.31 ms at 32768.
 
 ### `f32` - float32 Operations
 

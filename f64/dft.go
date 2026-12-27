@@ -30,12 +30,12 @@ const maxDFTCapacity = maxFFTSize / 2
 // The first call with a non-power-of-two n that differs from the previous one
 // retargets the plan: n math.Sincos calls for the chirp plus one size-M FFT of
 // the convolution kernel, into preallocated scratch, with no allocation.
-// BenchmarkDFTPlanRetarget on an Apple M5 Pro measures about 10 us at n = 1000,
-// 0.8 ms at 32767 and 1.5 ms at 32769, which is 0.6 to 0.9 of a Forward call at
+// BenchmarkDFTPlanRetarget on an i5-7260U measures about 41 us at n = 1000,
+// 1.7 ms at 32767 and 2.5 ms at 32769, which is 0.8 to 1.8 of a Forward call at
 // the same n. A power-of-two n does not retarget and leaves the target as it was. A
 // caller that alternates between two non-power-of-two lengths retargets on every
-// call (2.9 ms per call for 32767 and 32769 in BenchmarkDFTPlanForwardRetarget,
-// against 1.1 ms and 2.4 ms for a Forward call at a settled target) and should
+// call (4.6 ms per call for 32767 and 32769 in BenchmarkDFTPlanForwardRetarget,
+// against 1.6 ms and 3.3 ms for a Forward call at a settled target) and should
 // use one plan per length.
 //
 // The chirp phase t^2 mod 2n is reduced in 64-bit integer arithmetic before it is
@@ -44,15 +44,15 @@ const maxDFTCapacity = maxFFTSize / 2
 // A DFTPlan is NOT safe for concurrent use: it holds scratch and the current
 // target. Use one plan per goroutine. re and im must not overlap each other.
 //
-// Memory, with Mc = nextpow2(2*capacity-1), is exactly core(Mc) + 16*capacity +
-// 32*Mc bytes, where core(Mc) = 4*Mc + 16*(Mc-1) + 16*(4^q-1)/3 and
+// Memory on a 64-bit target, with Mc = nextpow2(2*capacity-1), is exactly core(Mc) +
+// 16*capacity + 32*Mc bytes, where core(Mc) = 16*(Mc-1) + 16*(4^q-1)/3 + 8*2^q and
 // q = floor(log2(Mc)/2) are the FFTPlan tables: 2*capacity float64 of chirp and
 // 4*Mc float64 of kernel and work buffers on top of them. That is about
-// 57.3*Mc + 16*capacity bytes when log2(Mc) is even and 54.7*Mc + 16*capacity when
-// it is odd: 1,004,880 bytes at capacity 4097, 1,922,384 at 8193 and 7,689,552 at
+// 53.3*Mc + 16*capacity bytes when log2(Mc) is even and 50.7*Mc + 16*capacity when
+// it is odd: 940,368 bytes at capacity 4097, 1,792,336 at 8193 and 7,167,312 at
 // 32769. Building a plan costs the table construction of an FFTPlan for Mc, about
-// 4*Mc/3 math.Sincos calls plus O(Mc) table fill; BenchmarkNewDFTPlan on an Apple
-// M5 Pro measures 0.12 ms at capacity 4097 and 0.66 ms at 32769.
+// 4*Mc/3 math.Sincos calls; BenchmarkNewDFTPlan on an i5-7260U measures 0.5 ms at
+// capacity 4097 and 3.5 ms at 32769.
 type DFTPlan struct {
 	core     fftCore // tables for Mc = nextPow2(2*capacity-1)
 	capacity int

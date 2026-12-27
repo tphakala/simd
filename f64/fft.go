@@ -3,7 +3,8 @@ package f64
 import (
 	"errors"
 	"math"
-	"math/bits"
+
+	"github.com/tphakala/simd/internal/bitrev"
 )
 
 // This file holds the power-of-two complex FFT core that STFTPlan runs on its
@@ -19,13 +20,8 @@ var ErrFFTSize = errors.New("f64: FFT size must be a power of two in [1, 1<<29]"
 // maxFFTSize is the largest power-of-two transform size the core accepts. It keeps
 // the table-building and driver loops inside a 32-bit int: the radix-2 stage loop's
 // m <<= 1 runs to 2*maxN and the radix-4 loops evaluate 4*s past maxN, so at 1<<30
-// they would wrap on 32-bit targets and never end. It also keeps the int32 bit
-// reversal table and the 32-bit bits.Reverse32 index inside range.
+// they would wrap on 32-bit targets and never end.
 const maxFFTSize = 1 << 29
-
-// uint32Bits is the width of the bits.Reverse32 index the bit-reversal table is
-// built from.
-const uint32Bits = 32
 
 // stage4Tw3Power is the twiddle power of the radix-4 stage's third factor: tw3 =
 // w^(3j) (tw1 = w^(2j) and tw2 = w^(1j) are sliced from the radix-2 tables).
@@ -35,12 +31,10 @@ const stage4Tw3Power = 3
 // power-of-two size up to maxN. It is read-only after newFFTCore, so transform
 // keeps no scratch and may run concurrently on distinct buffers.
 type fftCore struct {
-	maxN   int // largest transform size (power of two, >= 1)
-	logMax int // log2(maxN)
+	maxN int // largest transform size (power of two, >= 1)
 
-	// Bit-reversal permutation for a size-maxN FFT. The permutation for a smaller
-	// size n = maxN >> sh is bitrev[i] >> sh for i in [0, n).
-	bitrev []int32
+	// Table of the bit-reversal permutation, for every size up to maxN.
+	bitrev []uint
 
 	// Per-stage contiguous twiddles, laid out per radix-2 stage: stage m in
 	// {2,4,...,maxN} uses span = m/2 factors W_m^j = exp(-i*2*pi*j/m) for j in
@@ -70,21 +64,13 @@ func newFFTCore(maxN int) fftCore {
 		stage4Tw3Len += s
 	}
 
-	logMax := bits.TrailingZeros(uint(maxN))
 	c := fftCore{
 		maxN:        maxN,
-		logMax:      logMax,
-		bitrev:      make([]int32, maxN),
+		bitrev:      bitrev.Table(maxN),
 		stageTwRe:   make([]float64, max(maxN-1, 0)),
 		stageTwIm:   make([]float64, max(maxN-1, 0)),
 		stage4Tw3Re: make([]float64, stage4Tw3Len),
 		stage4Tw3Im: make([]float64, stage4Tw3Len),
-	}
-
-	// Bit-reversal permutation for a size-maxN FFT. For maxN = 1 the shift is the
-	// full width of the uint32, which Go defines as 0, so the single entry is 0.
-	for i := range c.bitrev {
-		c.bitrev[i] = int32(bits.Reverse32(uint32(i)) >> (uint32Bits - logMax))
 	}
 
 	// Per-stage contiguous FFT twiddles: stage m in {2,4,...,maxN} writes its
@@ -125,14 +111,7 @@ func newFFTCore(maxN int) fftCore {
 // the vector paths where the span and block count justify them.
 func (c *fftCore) transform(re, im []float64) {
 	n := len(re)
-	sh := c.logMax - bits.TrailingZeros(uint(n))
-	// Bit-reversal reorder.
-	for i, r := range c.bitrev[:n] {
-		if j := int(r >> sh); j > i {
-			re[i], re[j] = re[j], re[i]
-			im[i], im[j] = im[j], im[i]
-		}
-	}
+	bitrev.Permute(re, im, c.bitrev)
 	// Butterfly stages via the radix-4 core: a radix-4 stage at span s advances the
 	// transform two radix-2 stages at once (span s then span 2s), so it runs spans
 	// 1, 4, 16, ... while a full radix-4 block fits (4*s <= n). tw1 = w^(2j) is the
@@ -177,14 +156,13 @@ func (c *fftCore) transform(re, im []float64) {
 // where the span and block count justify it and scalar Go otherwise, so results
 // are tolerance-stable, not bit-stable, across CPU tiers.
 //
-// Memory is 4*maxN bytes of int32 bit-reversal indices, 2*(maxN-1) float64
-// radix-2 twiddles and 2*(4^q-1)/3 float64 radix-4 twiddles, where
-// q = floor(log2(maxN)/2): about 25 bytes per unit of maxN when log2(maxN) is
-// even and 23 when it is odd, 742,720 bytes at 32768 and 1,660,224 bytes at
-// 65536. Building a plan costs about 4*maxN/3 math.Sincos calls plus an O(maxN)
-// table fill; BenchmarkNewFFTPlan on an Apple M5 Pro measures about 0.16 ms at
-// 32768 and 0.35 ms at 65536. One plan at the largest size covers all smaller
-// sizes, so a cache of plans per size is not needed.
+// Memory is 2*(maxN-1) float64 radix-2 twiddles, 2*(4^q-1)/3 float64 radix-4
+// twiddles and 2^q uint bit-reversal indices, where q = floor(log2(maxN)/2): about
+// 21 bytes per unit of maxN when log2(maxN) is even and 19 when it is odd, 612,672
+// bytes at 32768 and 1,400,128 bytes at 65536 on a 64-bit target. Building a plan
+// costs about 4*maxN/3 math.Sincos calls; BenchmarkNewFFTPlan on an i5-7260U
+// measures about 0.74 ms at 32768 and 1.7 ms at 65536. One plan at the largest size
+// covers all smaller sizes, so a cache of plans per size is not needed.
 type FFTPlan struct{ fftCore }
 
 // NewFFTPlan builds a plan for transforms of every power-of-two length up to

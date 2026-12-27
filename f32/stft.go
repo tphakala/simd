@@ -3,6 +3,8 @@ package f32
 import (
 	"errors"
 	"math"
+
+	"github.com/tphakala/simd/internal/bitrev"
 )
 
 // This file implements a fused, real-input Short-Time Fourier Transform for
@@ -102,7 +104,7 @@ type STFTPlan struct {
 	nfft int // transform size (power of two)
 	half int // nfft / 2: size of the packed complex FFT
 
-	bitrev []int // bit-reversal permutation for the size-half FFT
+	bitrev []uint // table of the bit-reversal permutation for the size-half FFT
 
 	// Per-stage contiguous twiddles of the size-half FFT, laid out per radix-2
 	// stage: stage m in {2,4,...,half} uses span = m/2 factors W_m^j =
@@ -184,7 +186,7 @@ func NewSTFTPlan(nfft int) (*STFTPlan, error) {
 	p := &STFTPlan{
 		nfft:        nfft,
 		half:        half,
-		bitrev:      make([]int, half),
+		bitrev:      bitrev.Table(half),
 		stageTwRe:   make([]float32, max(half-1, 0)),
 		stageTwIm:   make([]float32, max(half-1, 0)),
 		stage4Tw3Re: make([]float32, stage4Tw3Len),
@@ -200,19 +202,6 @@ func NewSTFTPlan(nfft int) (*STFTPlan, error) {
 		frame:       make([]float32, nfft),
 		altScale:    make([]float32, nfft),
 		pw:          make([]float32, nfft),
-	}
-
-	// Bit-reversal permutation for a size-half FFT.
-	logHalf := 0
-	for (1 << logHalf) < half {
-		logHalf++
-	}
-	for i := range p.bitrev {
-		r := 0
-		for b := range logHalf {
-			r |= ((i >> b) & 1) << (logHalf - 1 - b)
-		}
-		p.bitrev[i] = r
 	}
 
 	// Per-stage contiguous FFT twiddles (computed in float64, stored as float32):
@@ -277,13 +266,7 @@ func NewSTFTPlan(nfft int) (*STFTPlan, error) {
 // where the span and block count justify them.
 func (p *STFTPlan) fftHalf() {
 	re, im := p.re, p.im
-	// Bit-reversal reorder.
-	for i, j := range p.bitrev {
-		if j > i {
-			re[i], re[j] = re[j], re[i]
-			im[i], im[j] = im[j], im[i]
-		}
-	}
+	bitrev.Permute(re, im, p.bitrev)
 	// Butterfly stages via the radix-4 core: a radix-4 stage at span s advances the
 	// transform two radix-2 stages at once (span s then span 2s), so it runs spans
 	// 1, 4, 16, ... while a full radix-4 block fits (4*s <= half). tw1 = w^(2j) is the

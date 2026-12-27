@@ -349,18 +349,18 @@ func TestFFTPlanInvalidLengthIsNoOp(t *testing.T) {
 	}
 }
 
-// fftPlanFootprint is the documented memory formula of FFTPlan in bytes: 4*maxN
-// of int32 indices, 2*(maxN-1) float64 radix-2 twiddles, and 2*(4^q-1)/3 float64
-// radix-4 twiddles with q = floor(log2(maxN)/2).
+// fftPlanFootprint is the documented memory formula of FFTPlan in bytes: 2*(maxN-1)
+// float64 radix-2 twiddles, 2*(4^q-1)/3 float64 radix-4 twiddles and 2^q uint indices
+// with q = floor(log2(maxN)/2).
 func fftPlanFootprint(maxN int) int {
 	const (
-		indexBytes   = 4
+		indexBytes   = bits.UintSize / 8
 		float64Bytes = 8
 		pair         = 2
 	)
 	q := (bits.Len(uint(maxN)) - 1) / 2
 	radix4 := (1<<(2*q) - 1) / 3
-	return indexBytes*maxN + pair*float64Bytes*(maxN-1) + pair*float64Bytes*radix4
+	return indexBytes<<q + pair*float64Bytes*(maxN-1) + pair*float64Bytes*radix4
 }
 
 // sliceBytes sums Len()*elemSize over every slice reachable through the struct
@@ -398,9 +398,13 @@ func TestFFTPlanFootprint(t *testing.T) {
 			t.Errorf("maxN=%d: plan holds %d bytes, formula says %d", n, got, want)
 		}
 	}
-	const documented = 1660224 // maxN = 65536
-	if got := fftPlanFootprint(1 << 16); got != documented {
-		t.Errorf("formula at 65536 = %d, documented figure is %d", got, documented)
+	if bits.UintSize < 64 {
+		return // the documented figures are for 64-bit targets
+	}
+	for n, want := range map[int]int{1 << 15: 612672, 1 << 16: 1400128} {
+		if got := fftPlanFootprint(n); got != want {
+			t.Errorf("formula at %d = %d, documented figure is %d", n, got, want)
+		}
 	}
 }
 
