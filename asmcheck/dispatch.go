@@ -162,6 +162,9 @@ func CheckDispatch(dir, goos, goarch string) ([]DispatchIssue, error) {
 	return issues, nil
 }
 
+// staticTextRe matches the TEXT statement of a static function, which Go code cannot call.
+var staticTextRe = regexp.MustCompile(`^TEXT\s+·\w+\s*<\s*>`)
+
 // scanAMD64Kernels returns the kernels in an AMD64 assembly source, with macros expanded.
 func scanAMD64Kernels(src string) ([]dispatchKernel, error) {
 	texts, err := parseX86Texts(src)
@@ -170,6 +173,9 @@ func scanAMD64Kernels(src string) ([]dispatchKernel, error) {
 	}
 	kernels := make([]dispatchKernel, 0, len(texts))
 	for _, t := range texts {
+		if staticTextRe.MatchString(t.stmt) {
+			return nil, fmt.Errorf("line %d: %s: static functions are not modeled", t.kernel.Line, t.stmt)
+		}
 		k := dispatchKernel{name: t.kernel.Name, line: t.kernel.Line}
 		for _, n := range t.nodes {
 			for _, feature := range x86Features(n.text) {

@@ -175,6 +175,7 @@ type upperMacro struct {
 }
 
 type upperText struct {
+	stmt   string         // the TEXT statement
 	kernel X86UpperKernel // Name and Line set at the TEXT, the rest by analyze
 	nodes  []upperNode
 	labels map[string]int
@@ -424,7 +425,7 @@ func (p *upperParser) startText(stmt string, n int) error {
 	if err := p.finishText(); err != nil {
 		return err
 	}
-	p.cur = &upperText{kernel: X86UpperKernel{Name: m[1], Line: n}, labels: map[string]int{}}
+	p.cur = &upperText{stmt: stmt, kernel: X86UpperKernel{Name: m[1], Line: n}, labels: map[string]int{}}
 	return nil
 }
 

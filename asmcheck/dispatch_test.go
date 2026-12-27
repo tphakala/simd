@@ -349,6 +349,7 @@ func TestCheckDispatchUnreadable(t *testing.T) {
 	const src = dispatchPrelude + "func D() { if cpu.X86.AVX || cpu.ARM64.NEON { kernel() } }\n"
 	for _, tt := range []struct{ name, goarch, asm, src, want string }{
 		{"static function", "amd64", avxKernel + "TEXT help<>(SB), 4, $0\n\tRET\n", src, "package qualifier"},
+		{"static function with a middle dot", "amd64", avxKernel + "\tRET; TEXT ·help<>(SB), 4, $0\n\tRET\n", src, "static functions"},
 		{"call", "amd64", "TEXT ·kernel(SB), 4, $0\n\tCALL ·other(SB)\n\tRET\n", src, "CALL"},
 		{"jump to another function", "amd64", "TEXT ·kernel(SB), 4, $0\n\tJMP ·other(SB)\n", src, "not a label"},
 		{"no assembly for the target", "amd64", "//go:build arm64\n\n" + avxKernel, src, "no assembly file"},
