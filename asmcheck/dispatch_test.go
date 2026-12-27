@@ -8,7 +8,7 @@ import (
 )
 
 // checkFiles runs CheckDispatch on a package that consists of the given files.
-func checkFiles(t *testing.T, goarch string, files map[string]string) ([]DispatchIssue, error) {
+func checkFiles(t *testing.T, goos, goarch string, files map[string]string) ([]DispatchIssue, error) {
 	t.Helper()
 	dir := t.TempDir()
 	for name, src := range files {
@@ -16,14 +16,14 @@ func checkFiles(t *testing.T, goarch string, files map[string]string) ([]Dispatc
 			t.Fatal(err)
 		}
 	}
-	return CheckDispatch(dir, "linux", goarch)
+	return CheckDispatch(dir, goos, goarch)
 }
 
 // missing runs CheckDispatch on a package with one assembly and one Go file and returns the Feature
 // of each finding, "" for one that is not about a feature.
 func missing(t *testing.T, goarch, asm, src string) string {
 	t.Helper()
-	issues, err := checkFiles(t, goarch, map[string]string{"p.s": asm, "p.go": src})
+	issues, err := checkFiles(t, "linux", goarch, map[string]string{"p.s": asm, "p.go": src})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func D() { if cpu.X86.AVX { foo.New().(*T).kernel(); _ = map[string]T{foo.Name: 
 			}
 		})
 	}
-	issues, err := checkFiles(t, "amd64", map[string]string{
+	issues, err := checkFiles(t, "linux", "amd64", map[string]string{
 		"p.s":  strings.ReplaceAll(avxKernel, "kernel", "Kernel"),
 		"p.go": strings.ReplaceAll(dispatchPrelude, "kernel", "Kernel"),
 	})
@@ -323,24 +323,28 @@ func D() { if cpu.X86.AVX { foo.New().(*T).kernel(); _ = map[string]T{foo.Name: 
 	}
 }
 
-// TestCheckDispatchReadsTheBuild pins that the check reads the files that go build selects: a use
-// in a file without an architecture in its name counts, and a file for another target or behind a
-// tag does not.
+// TestCheckDispatchReadsTheBuild pins that the check reads the files that go build selects for the
+// target, which is not the host here: a use in a file without an architecture in its name counts,
+// and a file for another target or behind a tag does not.
 func TestCheckDispatchReadsTheBuild(t *testing.T) {
-	const gated, ungated = "func D() { if cpu.X86.AVX { kernel() } }\n", "func D() { kernel() }\n"
-	files := map[string]string{
-		"kernel_amd64.s":   avxKernel,
-		"kernel_arm64.s":   "not read",
-		"dispatch.go":      "//go:build amd64.v1 && !special\n\n" + dispatchPrelude + ungated,
-		"special.go":       "//go:build special\n\n" + dispatchPrelude + gated,
-		"dispatch_test.go": "package p\n\nfunc init() { kernel() }\n",
-	}
-	issues, err := checkFiles(t, "amd64", files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 15 {
-		t.Errorf("got %v, want one finding in line 15 of dispatch.go", issues)
+	const gated, ungated = "func D() { if cpu.X86.AVX || cpu.ARM64.NEON { kernel() } }\n", "func D() { kernel() }\n"
+	for goarch, tag := range map[string]string{"amd64": "amd64.v1", "arm64": "arm64.v8.0"} {
+		// Every Go release sets the regabiwrappers tag on the hosts that have these architectures.
+		build := "plan9 && !cgo && !special && !goexperiment.regabiwrappers && " + tag
+		files := map[string]string{
+			"kernel_" + goarch + ".s": avxKernel,
+			"kernel_riscv64.s":        "not read",
+			"dispatch.go":             "//go:build " + build + "\n\n" + dispatchPrelude + ungated,
+			"other.go":                "//go:build !(" + build + ")\n\n" + dispatchPrelude + gated,
+			"dispatch_test.go":        "package p\n\nfunc init() { kernel() }\n",
+		}
+		issues, err := checkFiles(t, "plan9", goarch, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 15 {
+			t.Errorf("%s: got %v, want one finding in line 15 of dispatch.go", goarch, issues)
+		}
 	}
 }
 
@@ -356,7 +360,7 @@ func TestCheckDispatchUnreadable(t *testing.T) {
 		{"syntax error", "amd64", avxKernel, src + "}", "p.go:"},
 		{"another architecture", "riscv64", avxKernel, src, "riscv64"},
 	} {
-		_, err := checkFiles(t, tt.goarch, map[string]string{"p.s": tt.asm, "p.go": tt.src})
+		_, err := checkFiles(t, "linux", tt.goarch, map[string]string{"p.s": tt.asm, "p.go": tt.src})
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: got error %v, want one that contains %q", tt.name, err, tt.want)
 		}

@@ -30,7 +30,7 @@ func TestOperationIndex(t *testing.T) {
 	check := func(pkg, index, prefix, tables string) {
 		t.Helper()
 		found := 0
-		for name := range parseBuildPackage(t, pkg, "linux", "amd64").funcs {
+		for name := range parseBuildPackage(t, pkg, "linux", "amd64", "amd64.v1").funcs {
 			if !ast.IsExported(name) || strings.HasSuffix(name, "InPlace") || strings.HasSuffix(name, "Unsafe") {
 				continue
 			}
