@@ -308,7 +308,7 @@ func TestNewFFTPlanRejectsInvalidSize(t *testing.T) {
 
 // TestFFTPlanInvalidLengthIsNoOp pins the validation: an invalid call returns 0
 // and leaves both slices bitwise unchanged. A hole would hand a non-power-of-two
-// to the core, which computes garbage silently instead of panicking.
+// to the core, which panics from 4 elements on and computes garbage silently for 3.
 func TestFFTPlanInvalidLengthIsNoOp(t *testing.T) {
 	const maxN = 16
 	p, err := NewFFTPlan(maxN)
