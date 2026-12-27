@@ -785,12 +785,18 @@ func log10_32(dst, src []float32) {
 	log10Go(dst, src)
 }
 
+// powOKNEON is powSIMDOK32 for at least 4 elements. It looks at src[0] first, so that a
+// slice of zeros, such as the power spectrum of silence, costs no scan.
+func powOKNEON(src []float32) bool {
+	return src[0] > 0 && posFiniteNEON(src)
+}
+
 func pow32(dst, src []float32, exp float32) {
 	// A zero or non-finite exponent has whole-slice math.Pow semantics
 	// (for example Pow(x, 0) = 1 even for NaN x); keep those exact.
 	e := float64(exp)
 	if hasNEON && len(dst) >= 4 && exp != 0 && !math.IsNaN(e) && !math.IsInf(e, 0) &&
-		powSIMDOK32(src[:len(dst)]) {
+		powOKNEON(src[:len(dst)]) {
 		powNEON32(dst, src, exp)
 		return
 	}
@@ -798,7 +804,7 @@ func pow32(dst, src []float32, exp float32) {
 }
 
 func powElem32(dst, base, exp []float32) {
-	if hasNEON && len(dst) >= 4 && powSIMDOK32(base[:len(dst)]) && allFinite32(exp[:len(dst)]) {
+	if hasNEON && len(dst) >= 4 && powOKNEON(base[:len(dst)]) && allFinite32(exp[:len(dst)]) {
 		powElemNEON32(dst, base, exp)
 		return
 	}
@@ -807,6 +813,9 @@ func powElem32(dst, base, exp []float32) {
 
 //go:noescape
 func logNEON32(dst, src []float32, k1hi, k1lo, k2 float32)
+
+//go:noescape
+func posFiniteNEON(a []float32) bool
 
 //go:noescape
 func powNEON32(dst, src []float32, exp float32)
