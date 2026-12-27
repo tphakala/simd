@@ -314,6 +314,9 @@ func D() { if cpu.X86.AVX { foo.New().(*T).kernel(); _ = map[string]T{foo.Name: 
 			}
 		})
 	}
+	if got := missing(t, "amd64", strings.Replace(avxKernel, "(SB)", "+0 (SB)", 1), dispatchPrelude+safe); got != "" {
+		t.Errorf("another spelling of the TEXT line: missing %q, want no finding", got)
+	}
 	issues, err := checkFiles(t, "linux", "amd64", map[string]string{
 		"p.s":  strings.ReplaceAll(avxKernel, "kernel", "Kernel"),
 		"p.go": strings.ReplaceAll(dispatchPrelude, "kernel", "Kernel"),
