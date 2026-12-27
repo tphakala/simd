@@ -797,7 +797,7 @@ func BenchmarkISTFTHopSweep(b *testing.B) {
 // the per-call overhead of the vector pack is visible at small nfft where it is
 // not amortized over many frames.
 func BenchmarkIRFFT(b *testing.B) {
-	for _, nfft := range []int{4, 8, 16, 32, 64, 512, 1024, 2048} {
+	for _, nfft := range []int{4, 8, 16, 32, 64, 512, 1024, 2048, 8192, 16384} {
 		b.Run(fmt.Sprintf("nfft%d", nfft), func(b *testing.B) {
 			plan, _ := NewSTFTPlan(nfft)
 			spec := randomSpectrumF32(plan.NumBins(), 0.5)

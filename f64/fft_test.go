@@ -189,8 +189,8 @@ func TestFFTPlanRoundTrip(t *testing.T) {
 
 // TestFFTPlanSubSizeBitIdentical pins that one large plan serves every smaller
 // power of two bit for bit like a dedicated plan, for Forward and Inverse. It
-// catches a wrong bit-reversal shift, a maxN-dependent table offset, or a stage
-// loop bounded by maxN.
+// catches a table entry or offset that depends on maxN, or a stage loop bounded
+// by maxN.
 func TestFFTPlanSubSizeBitIdentical(t *testing.T) {
 	const maxN = 1 << 16
 	big, err := NewFFTPlan(maxN)
@@ -308,7 +308,7 @@ func TestNewFFTPlanRejectsInvalidSize(t *testing.T) {
 
 // TestFFTPlanInvalidLengthIsNoOp pins the validation: an invalid call returns 0
 // and leaves both slices bitwise unchanged. A hole would hand a non-power-of-two
-// to the core, which computes garbage silently instead of panicking.
+// to the core, which panics from 4 elements on and computes garbage silently for 3.
 func TestFFTPlanInvalidLengthIsNoOp(t *testing.T) {
 	const maxN = 16
 	p, err := NewFFTPlan(maxN)
@@ -349,18 +349,18 @@ func TestFFTPlanInvalidLengthIsNoOp(t *testing.T) {
 	}
 }
 
-// fftPlanFootprint is the documented memory formula of FFTPlan in bytes: 4*maxN
-// of int32 indices, 2*(maxN-1) float64 radix-2 twiddles, and 2*(4^q-1)/3 float64
-// radix-4 twiddles with q = floor(log2(maxN)/2).
+// fftPlanFootprint is the documented memory formula of FFTPlan in bytes: 2*(maxN-1)
+// float64 radix-2 twiddles, 2*(4^q-1)/3 float64 radix-4 twiddles and 2^q uint indices
+// with q = floor(log2(maxN)/2).
 func fftPlanFootprint(maxN int) int {
 	const (
-		indexBytes   = 4
+		indexBytes   = bits.UintSize / 8
 		float64Bytes = 8
 		pair         = 2
 	)
 	q := (bits.Len(uint(maxN)) - 1) / 2
 	radix4 := (1<<(2*q) - 1) / 3
-	return indexBytes*maxN + pair*float64Bytes*(maxN-1) + pair*float64Bytes*radix4
+	return indexBytes<<q + pair*float64Bytes*(maxN-1) + pair*float64Bytes*radix4
 }
 
 // sliceBytes sums Len()*elemSize over every slice reachable through the struct
@@ -398,9 +398,13 @@ func TestFFTPlanFootprint(t *testing.T) {
 			t.Errorf("maxN=%d: plan holds %d bytes, formula says %d", n, got, want)
 		}
 	}
-	const documented = 1660224 // maxN = 65536
-	if got := fftPlanFootprint(1 << 16); got != documented {
-		t.Errorf("formula at 65536 = %d, documented figure is %d", got, documented)
+	if bits.UintSize < 64 {
+		return // the documented figures are for 64-bit targets
+	}
+	for n, want := range map[int]int{1 << 15: 612672, 1 << 16: 1400128} {
+		if got := fftPlanFootprint(n); got != want {
+			t.Errorf("formula at %d = %d, documented figure is %d", n, got, want)
+		}
 	}
 }
 

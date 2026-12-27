@@ -325,7 +325,10 @@ func TestDFTPlanFootprint(t *testing.T) {
 			t.Errorf("capacity=%d: plan holds %d bytes, formula says %d", c, got, want)
 		}
 	}
-	documented := map[int]int{4097: 1004880, 8193: 1922384, 32769: 7689552}
+	if bits.UintSize < 64 {
+		return // the documented figures are for 64-bit targets
+	}
+	documented := map[int]int{4097: 940368, 8193: 1792336, 32769: 7167312}
 	for c, want := range documented {
 		if got := dftPlanFootprint(c); got != want {
 			t.Errorf("formula at capacity %d = %d, documented figure is %d", c, got, want)
