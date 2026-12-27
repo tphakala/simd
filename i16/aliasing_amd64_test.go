@@ -8,11 +8,12 @@ import (
 	"github.com/tphakala/simd/internal/aliastest"
 )
 
-// forTiers runs the aliasing sweep on both the pure-Go reference and the AVX2
-// kernels by flipping the package hasAVX2 gate (Abs and MulQ15 dispatch on that
-// var). Forcing it off runs the Go path at every length, not just the sub-block
-// tail.
+// forTiers runs run on every amd64 tier of the package that the host can take.
 func forTiers(t *testing.T, run func(t *testing.T)) {
 	t.Helper()
-	aliastest.ForGate(t, &hasAVX2, "AVX2", run)
+	aliastest.ForTiers(t, []aliastest.Tier{
+		{Name: "AVXVNNI", Flag: &hasAVXVNNI},
+		{Name: "AVX2", Flag: &hasAVX2},
+		{Name: "SSE2", Flag: &hasSSE2},
+	}, run)
 }

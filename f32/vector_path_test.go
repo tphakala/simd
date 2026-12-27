@@ -472,9 +472,8 @@ func TestVectorPathConvert32(t *testing.T) {
 	}
 }
 
-// TestVectorPathEveryTier repeats the parity tests of the operations with more than one kernel
-// on every tier the host can take. A dispatcher that calls another operation's kernel on one of the
-// lower tiers then fails on this host too.
+// TestVectorPathEveryTier repeats the parity tests below on every tier the host can take. A dispatcher
+// that calls another operation's kernel on one of the lower tiers then fails on this host too.
 func TestVectorPathEveryTier(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
@@ -493,5 +492,34 @@ func TestVectorPathEveryTier(t *testing.T) {
 		t.Run("MaxAbs", TestMaxAbsParity)
 		t.Run("ConvolveDecimate", TestConvolveDecimate_MatchesDotProductUnsafe)
 		t.Run("ConvolveValidMaxAbs", TestConvolveValidMaxAbs)
+		t.Run("Activations", TestVectorPathActivations32)
+		t.Run("ClampScale", TestVectorPathClampScale32)
+		t.Run("CubicInterpDot", TestVectorPathCubicInterpDot32)
+		t.Run("Convert", TestVectorPathConvert32)
+		t.Run("InterleaveN", TestInterleaveN_Parity)
+		t.Run("DeinterleaveN", TestDeinterleaveN_Parity)
+		t.Run("CopySign", TestCopySign)
+		t.Run("AbsPow34", TestAbsPow34_UnalignedOperands)
+		t.Run("MinIdxOfSumRows", TestMinIdxOfSumRows_ParityMatrix)
+		t.Run("MinIdxOfSumRowsAdd", TestMinIdxOfSumRowsAdd_MatchesComposition)
+		t.Run("DotProductBatch", TestDotProductBatchMatchesDotProductWideShapes)
+		t.Run("DotProductIndexed", TestDotProductIndexedRowMajorParity)
+		t.Run("DotProductStrided", TestDotProductStridedRowMajorParity)
+		t.Run("LogPow", TestLogPowDispatchParity)
+		t.Run("ExpE1", TestExpE1TierParity)
+		t.Run("Int32ToFloat32ScaleAdd", TestInt32ToFloat32ScaleAdd)
+		t.Run("PairSumScaleAdd", TestPairSumScaleAdd)
+		t.Run("Float32ToInt32ScaleClamp", TestFloat32ToInt32ScaleClamp_Large)
+		t.Run("Float32ToInt32ScaleClampSigned", TestFloat32ToInt32ScaleClampSigned_TierParity)
+		t.Run("MulComplex", TestMulComplex_SIMDvsGo)
+		t.Run("MulConjComplex", TestMulConjComplex_SIMDvsGo)
+		t.Run("AbsSqComplex", TestAbsSqComplex_SIMDvsGo)
+		t.Run("ButterflyComplex", TestButterflyComplex_SIMDvsGo)
+		t.Run("ButterflyComplexStage", TestButterflyComplexStage_SIMDvsGo)
+		t.Run("ButterflyComplexStage4", TestButterflyComplexStage4_SIMDvsGo)
+		t.Run("RealFFTUnpack", TestRealFFTUnpack_GoVsSIMD)
+		t.Run("RealFFTPower", TestRealFFTPower_GoVsSIMD)
+		t.Run("Reverse", TestReverse_GoVsSIMD)
+		t.Run("AddSub", TestAddSub_GoVsSIMD)
 	})
 }

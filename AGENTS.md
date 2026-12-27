@@ -156,7 +156,7 @@ suite rather than SIGILLing on hardware CI does not own.
 - **FMA3** (`asmcheck_amd64_fma_test.go`, #201). `cpu.X86.FMA` is a CPUID bit
   separate from AVX, so a `VFMADD`-family instruction needs its own conjunct in
   the guard. A kernel using one may not be dispatched from a branch that tests only
-  `cpu.X86.AVX`. f64 and c128 have a `hasAVX` case next to `hasAVXFMA` for the parts
+  `cpu.X86.AVX`. f32, f64 and c128 test `hasAVX` next to `hasAVXFMA` for the parts
   that have AVX and no FMA3.
 - **AVX** (`asmcheck_amd64_avx_test.go`). A kernel with any VEX or EVEX encoding (a
   `V...` mnemonic at any width, a YMM or ZMM operand, or a hand-encoded byte run)
@@ -171,13 +171,14 @@ guard spelled through a cached package var or a local, and follow a helper to it
 call sites. None of them can see across a package boundary: only
 `<pkg>/*_amd64.go` is parsed.
 
-In f32, f64, c64 and c128 a dispatcher is a tagless switch over the flags at the top of
-`<pkg>_amd64.go`, best first, and it calls its `//go:noescape` kernels directly. Some
-dispatchers of f32 and f64 test `cpu.X86` instead; `forTiers` does not reach those. A
-call through a function value makes every slice argument escape, so the caller's stack
-buffers move to the heap (#326); `TestArgumentsDoNotEscape` fails on it. A new flag also
-goes into the list in `forTiers`. `TestAmd64TierFlags` checks that list and, in a switch
-over these flags, the order of the cases.
+In f32, f64, c64 and c128 a dispatcher tests the flags at the top of `<pkg>_amd64.go`,
+best first, in a tagless switch or an `if`, and it calls its `//go:noescape` kernels
+directly. A call through a function value makes every slice argument escape, so the
+caller's stack buffers move to the heap (#326); `TestArgumentsDoNotEscape` fails on it.
+Package code reads `cpu.X86`, `cpu.ARM64` and `cpu.ARM` only to initialize these flags,
+because `forTiers` cannot clear a feature that a dispatcher reads itself. A new flag, on
+any architecture, also goes into the list in `forTiers`. `TestTierFlags` checks all of
+this and, in a switch over these flags, the order of the cases.
 
 Separately, `TestNoFMAContract` forbids fusing in the kernels listed in
 `singleRoundingKernels`. That is the #156 numerical contract about where rounding

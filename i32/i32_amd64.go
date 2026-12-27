@@ -8,6 +8,12 @@ import "github.com/tphakala/simd/cpu"
 // AVX processes 8 pairs (8 int32 per 256-bit register) per iteration.
 const minAVXElements = 8
 
+// The element-wise arithmetic and min/max reductions operate on 256-bit integer
+// lanes (VPADDD / VPSUBD / VPMINSD / VPMAXSD), which require AVX2 rather than the
+// AVX1 that suffices for the float-shuffle interleave kernels below. They gate on
+// AVX2 explicitly and fall back to the pure-Go reference otherwise.
+var hasAVX2 = cpu.X86.AVX2
+
 // hasAVX gates interleave2AVX and deinterleave2AVX. They use only AVX1
 // instructions (VUNPCKLPS / VPERM2F128 / VSHUFPS), so AVX without AVX2 is
 // sufficient. This checks the CPU feature explicitly rather than relying on
@@ -36,12 +42,6 @@ func interleave2AVX(dst, a, b []int32)
 
 //go:noescape
 func deinterleave2AVX(a, b, src []int32)
-
-// The element-wise arithmetic and min/max reductions operate on 256-bit integer
-// lanes (VPADDD / VPSUBD / VPMINSD / VPMAXSD), which require AVX2 rather than the
-// AVX1 that suffices for the float-shuffle interleave kernels above. They gate on
-// AVX2 explicitly and fall back to the pure-Go reference otherwise.
-var hasAVX2 = cpu.X86.AVX2
 
 func addI32(dst, a, b []int32) {
 	if hasAVX2 && len(dst) >= minAVXElements {

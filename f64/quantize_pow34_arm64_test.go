@@ -3,7 +3,7 @@
 package f64
 
 // quantPow34Kernels lists the kernels the host can run, forced by calling each
-// one directly (the public API only exercises the best tier).
+// one directly (the public API only runs one of them).
 func quantPow34Kernels() []quantPow34Kernel {
 	ks := []quantPow34Kernel{{"go", quantizePow34BandsGo}}
 	if hasNEON {

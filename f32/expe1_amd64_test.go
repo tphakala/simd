@@ -20,9 +20,7 @@ func expE1AVX2Func(dst, src []float32) {
 	expE1AVX2(dst[:n], src[:n])
 }
 
-// TestExpE1AVX2Direct runs the suite against the AVX2+FMA kernel itself. The
-// public path picks its kernel from cpu.X86 flags directly, so the tier-forcing
-// helper does not steer it; this test calls the kernel directly. It skips
+// TestExpE1AVX2Direct runs the suite against the AVX2+FMA kernel itself. It skips
 // without AVX2 and FMA so the legs below that level never execute a VEX.256
 // integer op or a VFMADD.
 func TestExpE1AVX2Direct(t *testing.T) {

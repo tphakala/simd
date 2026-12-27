@@ -58,7 +58,7 @@ var avxAxis = gateAxis{
 	remedy: "A CPU without AVX (Core 2, Nehalem and Westmere, and Celeron or Pentium " +
 		"parts such as the Celeron 887 in birdnet-go #3353), or an OS that has not " +
 		"enabled YMM state, faults with SIGILL on the first VEX instruction. Add the " +
-		"cpu.X86.AVX conjunct to this branch, or move the kernel behind one.",
+		"hasAVX conjunct to this branch, or move the kernel behind one.",
 	firstLine: func(k asmcheck.X86Kernel) int { return k.AVX.Line },
 	firstText: func(k asmcheck.X86Kernel) string { return k.AVX.Text + "  (" + k.AVX.Reason + ")" },
 }

@@ -13,6 +13,7 @@ func forTiers(t *testing.T, run func(t *testing.T)) {
 	t.Helper()
 	aliastest.ForTiers(t, []aliastest.Tier{
 		{Name: "AVX512", Flag: &hasAVX512},
+		{Name: "AVX2", Flag: &hasAVX2},
 		{Name: "AVXFMA", Flag: &hasAVXFMA},
 		{Name: "AVX", Flag: &hasAVX},
 		{Name: "SSE2", Flag: &hasSSE2},

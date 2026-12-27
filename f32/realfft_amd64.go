@@ -2,8 +2,6 @@
 
 package f32
 
-import "github.com/tphakala/simd/cpu"
-
 // Vector widths of the RealFFT kernels, in float32 lanes.
 const (
 	realFFTLanesAVX2 = 8
@@ -14,9 +12,9 @@ const (
 // the plan out for it, and the dispatchers below pick the kernel by it.
 func realFFTLanes() int {
 	switch {
-	case cpu.X86.AVX2:
+	case hasAVX2:
 		return realFFTLanesAVX2
-	case cpu.X86.SSE2:
+	case hasSSE2:
 		return realFFTLanesSSE2
 	default:
 		return 1
@@ -24,11 +22,11 @@ func realFFTLanes() int {
 }
 
 func realFFTFirst(out, src, window, tw []float32, l, lanes int) {
-	if cpu.X86.AVX2 && lanes == realFFTLanesAVX2 {
+	if hasAVX2 && lanes == realFFTLanesAVX2 {
 		realFFTFirstAVX2(&out[0], &src[0], &window[0], &tw[0], l)
 		return
 	}
-	if cpu.X86.SSE2 && lanes == realFFTLanesSSE2 {
+	if hasSSE2 && lanes == realFFTLanesSSE2 {
 		realFFTFirstSSE2(&out[0], &src[0], &window[0], &tw[0], l)
 		return
 	}
@@ -36,11 +34,11 @@ func realFFTFirst(out, src, window, tw []float32, l, lanes int) {
 }
 
 func realFFTPass(out, in, tw []float32, s, l, lanes int) {
-	if cpu.X86.AVX2 && lanes == realFFTLanesAVX2 {
+	if hasAVX2 && lanes == realFFTLanesAVX2 {
 		realFFTPassAVX2(&out[0], &in[0], &tw[0], s, l)
 		return
 	}
-	if cpu.X86.SSE2 && lanes == realFFTLanesSSE2 {
+	if hasSSE2 && lanes == realFFTLanesSSE2 {
 		realFFTPassSSE2(&out[0], &in[0], &tw[0], s, l)
 		return
 	}
@@ -48,7 +46,7 @@ func realFFTPass(out, in, tw []float32, s, l, lanes int) {
 }
 
 func realFFTLast(outRe, outIm, in []float32, s, radix, lanes int) {
-	if cpu.X86.AVX2 && lanes == realFFTLanesAVX2 {
+	if hasAVX2 && lanes == realFFTLanesAVX2 {
 		switch radix {
 		case realFFTRadix8:
 			realFFTLast8AVX2(&outRe[0], &outIm[0], &in[0], s)
@@ -59,7 +57,7 @@ func realFFTLast(outRe, outIm, in []float32, s, radix, lanes int) {
 		}
 		return
 	}
-	if cpu.X86.SSE2 && lanes == realFFTLanesSSE2 {
+	if hasSSE2 && lanes == realFFTLanesSSE2 {
 		switch radix {
 		case realFFTRadix8:
 			realFFTLast8SSE2(&outRe[0], &outIm[0], &in[0], s)
@@ -74,11 +72,11 @@ func realFFTLast(outRe, outIm, in []float32, s, radix, lanes int) {
 }
 
 func realFFTSplit(re, im, zRe, zIm, tw []float32, lanes int) {
-	if cpu.X86.AVX2 && lanes == realFFTLanesAVX2 {
+	if hasAVX2 && lanes == realFFTLanesAVX2 {
 		realFFTSplitAVX2(&re[0], &im[0], &zRe[0], &zIm[0], &tw[0], len(re)-1)
 		return
 	}
-	if cpu.X86.SSE2 && lanes == realFFTLanesSSE2 {
+	if hasSSE2 && lanes == realFFTLanesSSE2 {
 		realFFTSplitSSE2(&re[0], &im[0], &zRe[0], &zIm[0], &tw[0], len(re)-1)
 		return
 	}

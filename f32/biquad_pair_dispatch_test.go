@@ -163,9 +163,12 @@ func checkBiquadPairRoutes(t *testing.T, name string, fn biquadNFunc, lanes int)
 // TestBiquadKernelLanesMatchesCPU_* pins. It reads package state and must not
 // call t.Parallel().
 func TestBiquadCascadeNRoutesToPair(t *testing.T) {
-	lanes := biquadKernelLanes()
-	t.Logf("biquadKernelLanes() = %d", lanes)
-	checkBiquadPairRoutes(t, "BiquadCascadeN", BiquadCascadeN, lanes)
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		lanes := biquadKernelLanes()
+		t.Logf("biquadKernelLanes() = %d", lanes)
+		checkBiquadPairRoutes(t, "BiquadCascadeN", BiquadCascadeN, lanes)
+	})
 }
 
 // TestBiquadCascadeNBlocksRoutes drives biquadCascadeNBlocks directly at every

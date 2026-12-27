@@ -161,9 +161,12 @@ func biquadBlocksFuncFloor(lanes int) biquadFunc {
 // It reads package state and must not call t.Parallel().
 func TestBiquadCascadeRoutesToKernel(t *testing.T) {
 	public := func(dst, src, coeffs, state []float32) { BiquadCascade(dst, src, coeffs, state) }
-	lanes := biquadKernelLanes()
-	t.Logf("biquadKernelLanes() = %d", lanes)
-	checkBiquadRoutes(t, "BiquadCascade", public, lanes)
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		lanes := biquadKernelLanes()
+		t.Logf("biquadKernelLanes() = %d", lanes)
+		checkBiquadRoutes(t, "BiquadCascade", public, lanes)
+	})
 }
 
 // TestBiquadCascadeBlocksRoutesByLanes drives biquadCascadeBlocks directly at

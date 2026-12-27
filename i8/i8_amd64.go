@@ -9,11 +9,11 @@ import "github.com/tphakala/simd/cpu"
 // and fall back to the pure-Go reference on the (now rare) AVX-less baseline and
 // for slices shorter than one vector block.
 var (
-	hasAVX2 = cpu.X86.AVX2
 	// hasAVXVNNI gates the VPDPBUSD tier above AVX2 for DotProductBatch. The VEX
 	// form of AVX-VNNI runs on YMM state and its dispatch sits above AVX2, so
 	// cpu.clearAVX2 clears it too; AVXVNNI therefore implies AVX2 in this repo.
 	hasAVXVNNI = cpu.X86.AVXVNNI
+	hasAVX2    = cpu.X86.AVX2
 )
 
 // Per-kernel minimum element counts: one full vector iteration's worth of int8
