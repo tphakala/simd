@@ -44,3 +44,17 @@ func Deinterleave2Int16LE(a, b []int32, src []byte) {
 func Deinterleave2Int24LE(a, b []int32, src []byte) {
 	deinterleave2Int24LEI32(a[:min(len(src)/frameInt24LE, len(a), len(b))], b, src)
 }
+
+// Interleave2Int16LESaturate writes a[i] and then b[i] to dst[4*i:], both little-endian, for i in
+// [0, n), n = min(len(a), len(b), len(dst)/4), each one shifted, rounded and limited to the int16
+// range as [PackInt16LESaturate] does it. [Interleave2Int16LE] is the form without a shift that
+// wraps.
+//
+// shift must be in [0, 31]; Interleave2Int16LESaturate panics otherwise. The rules for the byte
+// order, a partial frame, alignment and overlap are those of [Interleave2Int16LE].
+func Interleave2Int16LESaturate(dst []byte, a, b []int32, shift int) {
+	if uint(shift) > gainShiftMax {
+		panic("i32.Interleave2Int16LESaturate: shift must be in [0, 31]")
+	}
+	interleave2Int16LESaturateI32(dst, a[:min(len(dst)/frameInt16LE, len(a), len(b))], b, shift)
+}

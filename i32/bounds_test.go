@@ -48,7 +48,7 @@ func TestPCM_StaysInBounds(t *testing.T) {
 				dst := memtest.Touching(buf, side, op.channels*op.width*n)
 				clear(dst)
 				op.fn(dst, x, y)
-				if want := packLEOracle(op.channels, op.width, x, y); !bytes.Equal(dst, want) {
+				if want := op.want(x, y); !bytes.Equal(dst, want) {
 					t.Fatalf("%s %s the page, n=%d:\n got %x\nwant %x", op.name, side, n, dst, want)
 				}
 			}
@@ -74,7 +74,7 @@ func TestStaysInBounds(t *testing.T) {
 	const maxN = 40
 	for _, side := range memtest.Sides {
 		ints := func() []int32 { return memtest.Guarded[int32](t, side, maxN) }
-		as, bs, dsts, signs := ints(), ints(), ints(), memtest.Guarded[float32](t, side, maxN)
+		as, bs, ws, dsts, signs := ints(), ints(), ints(), ints(), memtest.Guarded[float32](t, side, maxN)
 		copy(as, genI32(maxN, 171))
 		pairs := memtest.Guarded[int16](t, side, len(twoPairs))
 		copy(pairs, twoPairs)
@@ -98,6 +98,7 @@ func TestStaysInBounds(t *testing.T) {
 				GainQ31(dst, a, k, 9, 12)
 			}
 			Butterfly(dst, b)
+			WindowOverlapAddQ31(at(dsts, n/2*2), at(as, n/2), at(bs, n/2), at(ws, n/2*2))
 			Interleave2(dst, at(as, n/2), at(bs, n/2))
 			Deinterleave2(at(bs, n/2), at(dsts, n/2), a)
 			// dst has the length of the result, so it touches the page too.

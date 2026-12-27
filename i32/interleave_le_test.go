@@ -2,6 +2,7 @@ package i32
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -17,16 +18,74 @@ func unpackMono(fn func(dst []int32, src []byte)) func(a, b []int32, src []byte)
 	return func(a, _ []int32, src []byte) { fn(a, src) }
 }
 
-// packLEOps lists the functions that write bytes, width being the bytes per sample.
-var packLEOps = []struct {
+// packLEOp is a function that writes bytes, width being the bytes per sample. sample is what it does
+// to a value before it drops the upper bits.
+type packLEOp struct {
 	name            string
 	channels, width int
+	sample          func(v int32) int32
 	fn              func(dst []byte, a, b []int32)
-}{
-	{"PackInt16LE", 1, 2, packMono(PackInt16LE)},
-	{"PackInt24LE", 1, 3, packMono(PackInt24LE)},
-	{"Interleave2Int16LE", 2, 2, Interleave2Int16LE},
-	{"Interleave2Int24LE", 2, 3, Interleave2Int24LE},
+}
+
+// want returns the frames that op makes of a and b.
+func (op packLEOp) want(a, b []int32) []byte {
+	a, b = slices.Clone(a), slices.Clone(b)
+	for i := range a {
+		a[i], b[i] = op.sample(a[i]), op.sample(b[i])
+	}
+	return packLEOracle(op.channels, op.width, a, b)
+}
+
+func keepSample(v int32) int32 { return v }
+
+// packLEOps lists the functions that write bytes. The ones that take a shift are there with one of
+// 9; TestPackLE_Shifts has the others.
+var packLEOps = append(saturateOps(9),
+	packLEOp{"PackInt16LE", 1, 2, keepSample, packMono(PackInt16LE)},
+	packLEOp{"PackInt24LE", 1, 3, keepSample, packMono(PackInt24LE)},
+	packLEOp{"Interleave2Int16LE", 2, 2, keepSample, Interleave2Int16LE},
+	packLEOp{"Interleave2Int24LE", 2, 3, keepSample, Interleave2Int24LE},
+)
+
+// saturateOps returns the functions that take a shift, bound to one.
+func saturateOps(shift int) []packLEOp {
+	sample := func(v int32) int32 { return shiftRoundSat16Oracle(v, shift) }
+	return []packLEOp{
+		{
+			fmt.Sprintf("PackInt16LESaturate by %d", shift), 1, 2, sample,
+			func(dst []byte, a, _ []int32) { PackInt16LESaturate(dst, a, shift) },
+		},
+		{
+			fmt.Sprintf("Interleave2Int16LESaturate by %d", shift), 2, 2, sample,
+			func(dst []byte, a, b []int32) { Interleave2Int16LESaturate(dst, a, b, shift) },
+		},
+	}
+}
+
+// shiftRoundSat16Oracle computes floor((2*v + 2^shift) / 2^(shift+1)), which is v / 2^shift with
+// ties rounded up, in int64, where nothing overflows, and limits it afterwards.
+func shiftRoundSat16Oracle(v int32, shift int) int32 {
+	q := (2*int64(v) + 1<<shift) >> (shift + 1)
+	return int32(max(min(q, math.MaxInt16), math.MinInt16))
+}
+
+// shiftRoundSat16Edges returns the values at which the result for shift changes in a way that a
+// wrong kernel misses, each one with its two neighbours: the ends of int32, where a sum with the
+// bias overflows, the ties around 0, and the ties and the exact values at both limits of int16.
+func shiftRoundSat16Edges(shift int) []int32 {
+	unit := int64(1) << shift
+	var edges []int32
+	for _, v := range []int64{
+		math.MinInt32, math.MaxInt32, 0, unit / 2, -unit / 2, 3 * unit / 2, -3 * unit / 2,
+		math.MaxInt16 * unit, math.MaxInt16*unit + unit/2, math.MinInt16 * unit, math.MinInt16*unit + unit/2,
+	} {
+		for d := int64(-1); d <= 1; d++ {
+			if x := v + d; x >= math.MinInt32 && x <= math.MaxInt32 {
+				edges = append(edges, int32(x))
+			}
+		}
+	}
+	return edges
 }
 
 // unpackLEOps lists the functions that read them.
@@ -99,7 +158,7 @@ func TestPackLE(t *testing.T) {
 			frame := op.channels * op.width
 			for n := range pcmMaxFrames + 1 {
 				a, b := packLEInput(n+2, 101), packLEInput(n+2, 102)
-				packed := packLEOracle(op.channels, op.width, a[:n], b[:n])
+				packed := op.want(a[:n], b[:n])
 				for off := range 8 {
 					start, part := margin+off, off%frame
 					for _, c := range []struct {
@@ -114,6 +173,25 @@ func TestPackLE(t *testing.T) {
 							t.Fatalf("%s n=%d off=%d, %s is the shortest:\n got %x\nwant %x", op.name, n, off, c.shortest, buf[start:], want[start:])
 						}
 					}
+				}
+			}
+		}
+	})
+}
+
+// TestPackLE_Shifts checks every shift at the values where rounding or a limit can go wrong. The
+// second channel starts at another edge, so a kernel that mixes the channels up shows.
+func TestPackLE_Shifts(t *testing.T) {
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for shift := range gainShiftMax + 1 {
+			a := shiftRoundSat16Edges(shift)
+			b := slices.Concat(a[5:], a[:5])
+			for _, op := range saturateOps(shift) {
+				got := make([]byte, op.channels*op.width*len(a))
+				op.fn(got, a, b)
+				if want := op.want(a, b); !bytes.Equal(got, want) {
+					t.Errorf("%s of %d and %d:\n got %x\nwant %x", op.name, a, b, got, want)
 				}
 			}
 		}
@@ -175,6 +253,8 @@ func TestPCM_AllocFree(t *testing.T) {
 		Interleave2Int24LE(buf[:], a[:], b[:])
 		PackInt16LE(buf[:], a[:])
 		PackInt24LE(buf[:], a[:])
+		Interleave2Int16LESaturate(buf[:], a[:], b[:], 9)
+		PackInt16LESaturate(buf[:], a[:], 9)
 		UnpackInt16LE(a[:], buf[:])
 		UnpackInt24LE(a[:], buf[:])
 		Deinterleave2Int16LE(a[:], b[:], buf[:])

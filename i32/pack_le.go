@@ -37,3 +37,21 @@ func UnpackInt16LE(dst []int32, src []byte) {
 func UnpackInt24LE(dst []int32, src []byte) {
 	unpackInt24LEI32(dst[:min(len(dst), len(src)/sampleInt24LE)], src)
 }
+
+// PackInt16LESaturate rounds a[i] / 2^shift to the nearest integer, a tie toward plus infinity,
+// limits it to the int16 range and writes it to dst[2*i:], little-endian, for i in [0, n),
+// n = min(len(a), len(dst)/2). This is
+//
+//	min(max((a[i] + bias) >> shift, -32768), 32767)
+//
+// with bias = 1<<(shift-1), or 0 at a shift of 0, and a sum that does not overflow, unlike the
+// one of [ShiftRightRound]. [PackInt16LE] is the form without a shift that wraps.
+//
+// shift must be in [0, 31]; PackInt16LESaturate panics otherwise. The rules for the byte order,
+// the rest of dst, alignment and overlap are those of [PackInt16LE].
+func PackInt16LESaturate(dst []byte, a []int32, shift int) {
+	if uint(shift) > gainShiftMax {
+		panic("i32.PackInt16LESaturate: shift must be in [0, 31]")
+	}
+	packInt16LESaturateI32(dst, a[:min(len(dst)/sampleInt16LE, len(a))], shift)
+}

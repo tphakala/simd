@@ -45,7 +45,7 @@ with `unrecognized instruction`. Confirmed for, among others:
 ```
 SMLAL, VSMLAL, VSMLAL2, VSMULL, VSMULL2, VUMULL, VMUL (int vector, .S4 and .H8),
 SQRDMULH, VSQRDMULH, SQDMULH, VSQDMULH, SRSHR, VSRSHR, VSSHR, VXTN, VXTN2,
-VABS, VSMAX, VSMIN, VSADDLP, VSADALP, VUMAXV, VSMAXV
+VABS, VSMAX, VSMIN, VSADDLP, VSADALP, VUMAXV, VSMAXV, VSMLSL, VRADDHN, VRADDHN2, VSQSHL, VSQADD
 ```
 
 The scalar `SMULL` with vector operands fails differently, with `illegal
@@ -63,7 +63,7 @@ one against `golang.org/x/arch/arm64asm` (see the `asmcheck` package and
 ```
 VADD (.S4/.H8), VSHL, VADDV, VEXT, VDUP, VMOV, VEOR, VUMAX, VTBL, VBIT, VREV64,
 VLD1/VLD1.P/VST1/VST1.P (including the multi-register forms), VLD2/VST2 (and .P),
-VZIP1/VZIP2/VUZP1/VUZP2 (any arrangement),
+VZIP1/VZIP2/VUZP1/VUZP2/VTRN1/VTRN2 (any arrangement),
 VFMLA/VFMLS (.S2/.S4/.D2 only, NOT the FP16 .H4/.H8)
 ```
 

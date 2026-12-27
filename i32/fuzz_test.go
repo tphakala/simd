@@ -173,16 +173,21 @@ func FuzzI32Interleave(f *testing.F) {
 	})
 }
 
-// FuzzI32PackLE compares the functions that write PCM bytes with the byte oracle. dst has one
-// more byte than its frames need, which has to keep its value, and a and b one more sample.
+// FuzzI32PackLE compares the functions that write PCM bytes with the byte oracle, the ones that
+// take a shift also with the one from the first byte. dst has one more byte than its frames need,
+// which has to keep its value, and a and b one more sample.
 func FuzzI32PackLE(f *testing.F) {
 	addLenSeeds(f)
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		v := i32sFromBits(raw)
 		h := len(v) / 2
 		a, b := slices.Concat(v[:h], []int32{1}), slices.Concat(v[h:2*h], []int32{1})
-		for _, op := range packLEOps {
-			want := append(packLEOracle(op.channels, op.width, a[:h], b[:h]), 0xA5)
+		ops := packLEOps
+		if len(raw) > 0 {
+			ops = slices.Concat(ops, saturateOps(int(raw[0])&gainShiftMax))
+		}
+		for _, op := range ops {
+			want := append(op.want(a[:h], b[:h]), 0xA5)
 			got := make([]byte, len(want))
 			got[len(got)-1] = 0xA5
 			op.fn(got, a, b)
@@ -190,6 +195,22 @@ func FuzzI32PackLE(f *testing.F) {
 				t.Fatalf("%s (len=%d):\n got %x\nwant %x", op.name, h, got, want)
 			}
 		}
+	})
+}
+
+// FuzzI32WindowOverlapAdd takes both blocks and the window from the input, in this order. dst has one
+// more element, which has to keep its value.
+func FuzzI32WindowOverlapAdd(f *testing.F) {
+	addLenSeeds(f)
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		v := i32sFromBits(raw)
+		n := len(v) / 4
+		a, b, w := v[:n], v[n:2*n], v[2*n:4*n]
+		want := append(windowOracle(a, b, w), 1)
+		got := make([]int32, 2*n+1)
+		got[2*n] = 1
+		WindowOverlapAddQ31(got, a, b, w)
+		equalI32(t, "WindowOverlapAddQ31", got, want)
 	})
 }
 

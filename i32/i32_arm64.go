@@ -347,8 +347,8 @@ func clampI32(dst, a []int32, minVal, maxVal int32) {
 func clampNEON(dst, a []int32, minVal, maxVal int32)
 
 // minNEONPCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
-// frames, so it cannot go below 8. They take 8.8 to 13.4 ns for 8 frames on a Cortex-A76, against
-// 14.6 to 26.1 ns with the kernels turned off.
+// frames, so it cannot go below 8. They take 8.8 to 15.3 ns for 8 frames on a Cortex-A76, against
+// 14.6 to 49.1 ns with the kernels turned off.
 const minNEONPCM = 8
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {
@@ -454,3 +454,41 @@ func deinterleave2Int16LENEON(a, b []int32, src []byte)
 
 //go:noescape
 func deinterleave2Int24LENEON(a, b []int32, src []byte)
+
+func packInt16LESaturateI32(dst []byte, a []int32, shift int) {
+	if hasNEON && len(a) >= minNEONPCM {
+		packInt16LESaturateNEON(dst, a, shift)
+		return
+	}
+	packInt16LESaturateGo(dst, a, shift)
+}
+
+func interleave2Int16LESaturateI32(dst []byte, a, b []int32, shift int) {
+	if hasNEON && len(a) >= minNEONPCM {
+		interleave2Int16LESaturateNEON(dst, a, b, shift)
+		return
+	}
+	interleave2Int16LESaturateGo(dst, a, b, shift)
+}
+
+//go:noescape
+func packInt16LESaturateNEON(dst []byte, a []int32, shift int)
+
+//go:noescape
+func interleave2Int16LESaturateNEON(dst []byte, a, b []int32, shift int)
+
+// minNEONWindow is the 4-wide block of the kernel, which writes nothing for fewer samples, so it
+// cannot go below 4. A Cortex-A76 takes 16.9 ns for 4 samples, against 26 ns with the kernels
+// turned off.
+const minNEONWindow = 4
+
+func windowOverlapAddQ31I32(dst, a, b, w []int32) {
+	if hasNEON && len(a) >= minNEONWindow {
+		windowOverlapAddQ31NEON(dst, a, b, w)
+		return
+	}
+	windowOverlapAddQ31Go(dst, a, b, w)
+}
+
+//go:noescape
+func windowOverlapAddQ31NEON(dst, a, b, w []int32)

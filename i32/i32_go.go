@@ -540,3 +540,44 @@ func deinterleave2Int24LEGo(a, b []int32, src []byte) {
 		a[i], b[i] = int24LE(frame), int24LE(frame[sampleInt24LE:])
 	}
 }
+
+// shiftRoundSat16 is the source of truth for the functions that round and saturate to int16:
+// x / 2^shift rounded, ties up, and limited to the int16 range, for a shift in [0, 31]. The second
+// term is the highest bit that x >> shift drops, and 0 at a shift of 0. The sum cannot overflow.
+func shiftRoundSat16(x int32, shift uint) uint16 {
+	q := x>>shift + int32(uint32(x)<<1<<(gainShiftMax-shift)>>gainShiftMax)
+	return uint16(max(min(q, math.MaxInt16), math.MinInt16))
+}
+
+func packInt16LESaturateGo(dst []byte, a []int32, shift int) {
+	s := uint(shift) & gainShiftMax
+	for i, x := range a {
+		sample := dst[sampleInt16LE*i : sampleInt16LE*i+sampleInt16LE]
+		binary.LittleEndian.PutUint16(sample, shiftRoundSat16(x, s))
+	}
+}
+
+func interleave2Int16LESaturateGo(dst []byte, a, b []int32, shift int) {
+	s := uint(shift) & gainShiftMax
+	b = b[:len(a)]
+	for i, x := range a {
+		frame := dst[frameInt16LE*i : frameInt16LE*i+frameInt16LE]
+		binary.LittleEndian.PutUint32(frame, uint32(shiftRoundSat16(x, s))|uint32(shiftRoundSat16(b[i], s))<<16)
+	}
+}
+
+// windowOverlapAddQ31Go is WindowOverlapAddQ31's source of truth, with n = len(a). b must hold n
+// elements, and dst and w twice as many.
+func windowOverlapAddQ31Go(dst, a, b, w []int32) {
+	const bias = 1 << (scaleQ31Shift - 1)
+	n := len(a)
+	b = b[:n]
+	front, back := dst[:n], dst[n:][:n]
+	wFront, wBack := w[:n], w[n:][:n]
+	for i := range a {
+		j := n - 1 - i
+		x, y, wi, wj := int64(a[i]), int64(b[j]), int64(wFront[i]), int64(wBack[j])
+		front[i] = int32((x*wj - y*wi + bias) >> scaleQ31Shift)
+		back[j] = int32((x*wi + y*wj + bias) >> scaleQ31Shift)
+	}
+}

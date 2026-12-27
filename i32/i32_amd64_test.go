@@ -227,7 +227,7 @@ func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
 	if hasAVX2 != cpu.X86.AVX2 {
 		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
 	}
-	if cut := max(minAVX2Sum, minAVX2Abs, minAVX2Clamp, minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft, minAVX2SumAbsShifted); cut > 16 {
+	if cut := max(minAVX2Sum, minAVX2Abs, minAVX2Clamp, minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft, minAVX2SumAbsShifted, minAVX2Window); cut > 16 {
 		t.Fatalf("an AVX2 dispatch cut is at %d elements, above two vector blocks", cut)
 	}
 	if minAVX2PCM > 8 {
@@ -286,7 +286,9 @@ func TestPCMAVX2_ShortInput(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	checkPackLEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2, packMono(packInt16LEAVX2), packMono(packInt24LEAVX2))
+	checkPackLEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2, packMono(packInt16LEAVX2), packMono(packInt24LEAVX2),
+		func(dst []byte, a, b []int32) { interleave2Int16LESaturateAVX2(dst, a, b, 9) },
+		func(dst []byte, a, _ []int32) { packInt16LESaturateAVX2(dst, a, 9) })
 	checkUnpackLEShort(t, deinterleave2Int16LEAVX2, deinterleave2Int24LEAVX2, unpackMono(unpackInt16LEAVX2), unpackMono(unpackInt24LEAVX2))
 }
 
@@ -302,6 +304,13 @@ func TestSumAbsShiftedAVX2_ParityWithOracle(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	checkSumAbsShifted(t, sumAbsShiftedAVX2)
+}
+
+func TestWindowOverlapAddQ31AVX2_ShortInput(t *testing.T) {
+	if !cpu.X86.AVX2 {
+		t.Skip("AVX2 not available")
+	}
+	checkWindowShort(t, 8, windowOverlapAddQ31AVX2)
 }
 
 // TestClampAVX2_ShortInput calls the kernel with fewer elements than its 8-wide block, which the
