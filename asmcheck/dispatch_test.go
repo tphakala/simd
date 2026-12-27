@@ -43,6 +43,7 @@ const (
 	dispatchPrelude = `package p
 
 import (
+	"example.com/bar"
 	"example.com/foo"
 	"github.com/tphakala/simd/cpu"
 	simdcpu "github.com/tphakala/simd/cpu"
@@ -273,11 +274,24 @@ var ok = kernel()`, ungated},
 var runs = map[string]func() bool{foo.Name: kernel}`, ungated},
 		{"a write to a gate behind an imported key", `
 func D() { ok := cpu.X86.AVX; _ = map[string]*bool{foo.Name: &ok}; if ok { kernel() } }`, ungated},
+		{"a use in a file that imports a path ending in the name of the helper", `
+func bar() { kernel() }
+func D() { if cpu.X86.AVX { bar() } }
+func E() { bar() }`, ungated},
+		{"a gate in a file that imports a path ending in the name of the gate", `
+var bar = cpu.X86.AVX
+func D() { if bar { kernel() } }`, ""},
 
 		// Kernels that never run.
 		{"a use in a function that nothing calls", `
 func d() { if cpu.X86.AVX { kernel() } }`, "[]"},
 		{"no use", "", "[]"},
+		{"other things with the name of the kernel", `
+type T struct { kernel func() bool }
+func D(t T) { kernel := t.kernel; _ = T{kernel: kernel} }`, "[]"},
+		{"a field with the name of the kernel in code that depends on an import", `
+type T struct { kernel func() bool }
+func D() { if cpu.X86.AVX { foo.New().(*T).kernel(); _ = map[string]T{foo.Name: {kernel: nil}} } }`, "[]"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := missing(t, "amd64", avxKernel, dispatchPrelude+tt.src+"\n"); got != tt.want {
@@ -310,8 +324,8 @@ func TestCheckDispatchReadsTheBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 14 {
-		t.Errorf("got %v, want one finding in line 14 of dispatch.go", issues)
+	if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 15 {
+		t.Errorf("got %v, want one finding in line 15 of dispatch.go", issues)
 	}
 }
 

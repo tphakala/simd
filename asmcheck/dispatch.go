@@ -276,6 +276,13 @@ func parseDispatch(dir string, names []string, flags string) (*dispatchPackage, 
 	conf := types.Config{Error: func(error) {}}
 	pkg, _ := conf.Check(dir, p.fset, files, p.info) // the error is the first one of the many
 	p.scope = pkg.Scope()
+	// The name of an import is then a guess from its path. Go does not allow one that the package
+	// declares too, so the guess is wrong there, and the name stands for that declaration.
+	for id, obj := range p.info.Uses {
+		if _, ok := obj.(*types.PkgName); ok && p.scope.Lookup(id.Name) != nil {
+			p.info.Uses[id] = p.scope.Lookup(id.Name)
+		}
+	}
 	for _, f := range files {
 		for _, d := range f.Decls {
 			if fn, ok := d.(*ast.FuncDecl); ok {
@@ -298,7 +305,7 @@ func (p *dispatchPackage) visit(n ast.Node, stack []ast.Node) {
 	switch x := n.(type) {
 	case *ast.Ident:
 		obj := p.info.Uses[x]
-		if p.leftOut(x) {
+		if p.leftOut(x) && !isMember(x, stack[len(stack)-1]) {
 			obj = p.scope.Lookup(x.Name)
 		}
 		if fn, ok := obj.(*types.Func); ok {
@@ -326,6 +333,18 @@ func (p *dispatchPackage) visit(n ast.Node, stack []ast.Node) {
 			p.write(x.X)
 		}
 	}
+}
+
+// isMember reports whether id is the name behind the dot of a selector or the key in a composite
+// literal. Neither can name a function of the package.
+func isMember(id *ast.Ident, parent ast.Node) bool {
+	switch x := parent.(type) {
+	case *ast.SelectorExpr:
+		return x.Sel == id
+	case *ast.KeyValueExpr:
+		return x.Key == id
+	}
+	return false
 }
 
 // write records that the code changes the variable e, if e is one.
