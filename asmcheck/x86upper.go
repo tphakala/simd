@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -53,6 +52,10 @@ type X86UpperKernel struct {
 // maxMacroDepth bounds nested macro expansion, so a recursive macro is an error
 // rather than a hang.
 const maxMacroDepth = 16
+
+// maxMacroText bounds the bytes that the macros of one source expand to. The nesting
+// limit does not: 16 macros that each invoke the next one four times make 4^15 statements.
+const maxMacroText = 1 << 18
 
 // The one hand encoding the scanner decodes: a register-form VEX3 instruction
 // in opcode map 0F38. The C4 prefix is followed by RXBmmmmm, WvvvvLpp, the
@@ -179,6 +182,7 @@ type upperText struct {
 
 type upperParser struct {
 	macros map[string]*upperMacro
+	text   int // bytes that macros have expanded to
 	cur    *upperText
 	out    []X86UpperKernel
 }
@@ -204,9 +208,9 @@ type upperParser struct {
 // returns an error naming the line: a CALL, LOOP, IRET, SYSRET or other exit
 // besides RET and the J branches, a branch to anything but a label of the same
 // TEXT, a preprocessor directive other than #include "textflag.h" and a
-// function-like #define, a block comment, and any hand encoding other than one
-// register-form VEX3 (C4) instruction in opcode map 0F38 spelled as five BYTE
-// directives on one line.
+// function-like #define, macros that nest too deep or expand to more than 256 KiB,
+// a block comment, and any hand encoding other than one register-form VEX3 (C4)
+// instruction in opcode map 0F38 spelled as five BYTE directives on one line.
 func ScanX86UpperState(src string) ([]X86UpperKernel, error) {
 	p := &upperParser{macros: map[string]*upperMacro{}}
 	lines := strings.Split(src, "\n")
@@ -517,6 +521,9 @@ func (p *upperParser) expand(name string, mac *upperMacro, argText string, line 
 			}
 			return tok
 		})
+		if p.text += len(expanded); p.text > maxMacroText {
+			return fmt.Errorf("line %d: macro %s: the source expands to more than %d bytes", line, name, maxMacroText)
+		}
 		if err := p.addStmts(strings.Split(expanded, ";"), line, chain, depth+1); err != nil {
 			return err
 		}
@@ -597,11 +604,9 @@ func decodeVEX3(stmts []string) (wide bool, err error) {
 	}
 	var b [vex3Len]byte
 	for i, stmt := range stmts {
-		op := strings.TrimSpace(strings.TrimPrefix(stmt, mnemBYTE))
-		lit, ok := strings.CutPrefix(op, "$")
-		v, perr := strconv.ParseUint(lit, 0, 8)
-		if !ok || perr != nil {
-			return false, fmt.Errorf("BYTE operand %q is not a byte literal", op)
+		v, err := parseOperand(strings.TrimPrefix(stmt, mnemBYTE), byteBits)
+		if err != nil {
+			return false, err
 		}
 		b[i] = byte(v)
 	}

@@ -1,6 +1,7 @@
 package asmcheck
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -55,6 +56,52 @@ func TestScanSourceEmptyCommentAbove(t *testing.T) {
 	}
 	if got[0].Source != NoComment {
 		t.Errorf("Source = %v, want NoComment (empty comment line must not be used)", got[0].Source)
+	}
+}
+
+func TestScanSourceWordForms(t *testing.T) {
+	const word, comment = 0x4E24CC40, "FMLA V0.4S, V2.4S, V4.4S"
+	for code, words := range map[string][]uint32{
+		"WORD $0X4E24CC40":                   {word},
+		"WORD $1311034432":                   {word},
+		"WORD $0x4E24CC40; WORD $0xD503201F": {word, 0xD503201F},
+		"#define F WORD $0x4E24CC40 \\":      {word},
+		"MYWORD $0x4E24CC40":                 nil,
+		"MOVD WORD_OFF(R0), R1":              nil,
+		"MOVD ·WORD(SB), R1":                 nil,
+	} {
+		want := make([]Directive, len(words))
+		for i, hex := range words {
+			want[i] = Directive{Line: 1, Hex: hex, Comment: comment, Source: InlineComment}
+		}
+		if got := ScanSource(code + " // " + comment); !slices.Equal(got, want) {
+			t.Errorf("%s: got %+v, want %+v", code, got, want)
+		}
+	}
+}
+
+// TestScanSourceUnreadable covers what the scanner cannot read. It gives a Directive without a
+// comment, although the line has one, because a caller that requires a comment then rejects it.
+func TestScanSourceUnreadable(t *testing.T) {
+	for code, reason := range map[string]string{
+		"WORD $0x4E24CC40+1":                "operand ",
+		"WORD $0x14E24CC40":                 "operand ",
+		"#define W(x) WORD x":               "operand ",
+		"DWORD $0x4E24CC40":                 "DWORD is not decoded",
+		"QUAD $0x4E24CC40":                  "QUAD is not decoded",
+		"WORD $0x4E24CC40 /* a */":          "line 1: block comments",
+		"/* a // b */ WORD $0x4E24CC40":     "line 1: block comments",
+		"/* a\n b // c */ WORD $0x4E24CC40": "line 1: block comments",
+	} {
+		got := ScanSource(code + " // FMLA V0.4S, V2.4S, V4.4S")
+		if len(got) != 1 || got[0].Err == nil || got[0] != (Directive{Line: 1, Err: got[0].Err}) {
+			t.Errorf("%s: got %+v, want one Directive with only Line and Err", code, got)
+		} else if !strings.HasPrefix(got[0].Err.Error(), reason) {
+			t.Errorf("%s: got the error %v, want one that starts with %q", code, got[0].Err, reason)
+		}
+		if _, _, ok := ParseWordLine(code); ok {
+			t.Errorf("%s: ParseWordLine accepts it", code)
+		}
 	}
 }
 

@@ -180,6 +180,10 @@ func TestArmWordEncodings(t *testing.T) {
 			t.Fatalf("read %s: %v", file, err)
 		}
 		for _, d := range asmcheck.ScanSource(string(src)) {
+			if d.Err != nil {
+				t.Errorf("%s:%d  %v", file, d.Line, d.Err)
+				continue
+			}
 			decoded, err := asmcheck.DecodeARM(d.Hex)
 			if err != nil {
 				// armasm does not know every valid encoding, so this is not proof of a
@@ -241,6 +245,10 @@ func checkArm64File(t *testing.T, file, tool string) {
 
 	// Pass 2: uncommented directives must reuse a hex proven above.
 	for _, d := range directives {
+		if d.Err != nil {
+			t.Errorf("%s:%d  %v", file, d.Line, d.Err)
+			continue
+		}
 		if d.Source != asmcheck.NoComment {
 			continue
 		}
@@ -292,7 +300,7 @@ func crossCheckObjdump(t *testing.T, file, tool string, deferred []objdumpDirect
 }
 
 // TestNoUncheckedAmd64Encodings is a warn-only tripwire over hand-encoded amd64
-// instructions, which are not covered by a decoder-based check the way the ARM64
+// instructions, which are not compared with their comments the way the ARM64
 // WORDs are. It logs what it finds and does not fail the build.
 //
 // It is not looking at an empty set: i16's AVX-VNNI kernel (VPDPWSSD) and i8's
@@ -318,7 +326,7 @@ func TestNoUncheckedAmd64Encodings(t *testing.T) {
 		}
 	}
 	if len(hits) > 0 {
-		t.Logf("WARNING: %d hand-encoded amd64 directive(s) are not decoder-checked:\n  %s",
+		t.Logf("WARNING: %d hand-encoded amd64 directive(s) are not compared with their comments:\n  %s",
 			len(hits), strings.Join(hits, "\n  "))
 	}
 }
@@ -357,7 +365,8 @@ func TestNoGoroutineRegisterClobber(t *testing.T) {
 		}
 		uses, err := asmcheck.GoroutineRegisterUses(goarch, string(src))
 		if err != nil {
-			t.Fatal(err)
+			t.Errorf("%s: %v", p, err)
+			continue
 		}
 		for _, u := range uses {
 			violations = append(violations, p+":"+strconv.Itoa(u.Line)+
