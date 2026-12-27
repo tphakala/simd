@@ -1313,8 +1313,8 @@ Steamroller) reports the same string while taking the Go path for those
 operations. `f32.BiquadCascade` is the exception: its 8-section kernel (named
 `...AVX2`) needs AVX2, but its 4-section kernel needs only AVX, so an AVX-only
 host runs it in 4-section passes rather than in Go. `f32.RealFFT` is another: a CPU
-without AVX2 runs its SSE2 kernels, not Go. `f32.BiquadCascadeN`'s pair kernel needs only AVX. `TestAmd64KernelISALevel`, `TestAmd64KernelDispatchRequiresAVX2` and
-`TestAmd64KernelDispatchRequiresAVX` are what keep the names and the guards consistent.
+without AVX2 runs its SSE2 kernels, not Go. `f32.BiquadCascadeN`'s pair kernel needs only AVX. `TestAmd64KernelISALevel` and
+`TestKernelDispatch` are what keep the names and the guards consistent.
 
 ARM64 runs NEON kernels throughout, with an FP16 (FEAT_FP16) fast path in `f16`
 and FP16-widened variants elsewhere, plus an SDOT (FEAT_DotProd) fast path for

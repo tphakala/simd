@@ -56,7 +56,7 @@ func objdumpCandidates() []string {
 		c = append(c, env)
 	}
 	c = append(c, "aarch64-linux-gnu-objdump")
-	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+	if runtime.GOOS == "linux" && runtime.GOARCH == goarchARM64 {
 		c = append(c, "objdump")
 	}
 	return c

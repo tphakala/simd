@@ -300,7 +300,7 @@ jobs:
     # VBROADCASTSD execute on both SandyBridge and Opteron_G5 even though they
     # are AVX2-only. So these legs enforce the AVX2 encodings that qemu models
     # and cover numeric divergence on every tier; TestAmd64KernelISALevel and
-    # TestAmd64KernelDispatchRequiresAVX2 are what own the broadcast subclass,
+    # TestKernelDispatch are what own the broadcast subclass,
     # statically and on every platform. The two halves are complementary. Do not
     # read a green leg here as proof that a kernel's encodings match its guard.
     #

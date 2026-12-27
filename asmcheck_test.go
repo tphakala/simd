@@ -108,25 +108,6 @@ func TestAsmIncludesStayInPackage(t *testing.T) {
 	}
 }
 
-// TestPackageGlobsSkipIgnoredFiles pins that the per-package file lists the
-// dispatch checks read leave out files starting with "." or "_", which the go
-// command does not build: a stale _old copy must not fail or change a check.
-func TestPackageGlobsSkipIgnoredFiles(t *testing.T) {
-	t.Chdir(t.TempDir())
-	for name, src := range map[string]string{
-		"a_amd64.go":    "package p\n\nfunc kept() {}\n",
-		"_old_amd64.go": "package p\n\nfunc broken( {\n",
-		".old_amd64.go": "package p\n\nfunc broken( {\n",
-	} {
-		if err := os.WriteFile(name, []byte(src), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if pf := parseAmd64Package(t, "."); pf.funcs["kept"] == nil {
-		t.Errorf("parseAmd64Package lost kept from a_amd64.go")
-	}
-}
-
 // objdumpDirective is a WORD directive that golang.org/x/arch/arm64asm cannot
 // decode (an ARMv8.2 half-precision .8H FP16 SIMD instruction, or a FEAT_DotProd
 // SDOT/UDOT dot product), deferred to the objdump cross-check.

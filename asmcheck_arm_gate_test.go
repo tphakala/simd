@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,9 +18,8 @@ import (
 	"github.com/tphakala/simd/asmcheck"
 )
 
-// armv6GateIdents are the identifiers that establish the ARMv6 tier. A package
-// cache such as `var hasARMv6 = cpu.ARM.ARMv6` is resolved to its initializer.
-var armv6GateIdents = map[string]bool{"ARMv6": true}
+// armKernelText matches the TEXT line of an assembly function and captures its name.
+var armKernelText = regexp.MustCompile(`(?m)^TEXT\s+·(\w+)\(SB\)`)
 
 // armKernel is one ARM assembly function as go tool asm -debug lists it, which is what the parser
 // makes of the source: macros are expanded and every instruction has one spelling.
@@ -124,11 +124,11 @@ func armGateProblems(src string, kernels []armKernel, pf *pkgFuncs, jumps []stri
 			report("%s: is not part of the build, so its gate could not be checked", m[1])
 		}
 	}
-	if !positiveGate(ast.NewIdent("hasARMv6"), pf, armv6GateIdents) {
+	if types.ExprString(pf.varInits["hasARMv6"]) != "cpu.ARM.ARMv6" {
 		report("hasARMv6 does not come from cpu.ARM.ARMv6")
 	}
 
-	exported := slices.DeleteFunc(sortedFuncNames(pf.funcs), func(name string) bool { return !ast.IsExported(name) })
+	exported := slices.DeleteFunc(slices.Sorted(maps.Keys(pf.funcs)), func(name string) bool { return !ast.IsExported(name) })
 	reached := reachableFrom(pf, exported...)
 	for _, k := range kernels {
 		if !reached[k.name] {

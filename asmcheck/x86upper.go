@@ -175,6 +175,7 @@ type upperMacro struct {
 }
 
 type upperText struct {
+	stmt   string         // the TEXT statement
 	kernel X86UpperKernel // Name and Line set at the TEXT, the rest by analyze
 	nodes  []upperNode
 	labels map[string]int
@@ -184,7 +185,7 @@ type upperParser struct {
 	macros map[string]*upperMacro
 	text   int // bytes that macros have expanded to
 	cur    *upperText
-	out    []X86UpperKernel
+	texts  []*upperText
 }
 
 // ScanX86UpperState checks every TEXT symbol in an AMD64 assembly source for
@@ -212,6 +213,20 @@ type upperParser struct {
 // a block comment, and any hand encoding other than one register-form VEX3 (C4)
 // instruction in opcode map 0F38 spelled as five BYTE directives on one line.
 func ScanX86UpperState(src string) ([]X86UpperKernel, error) {
+	texts, err := parseX86Texts(src)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]X86UpperKernel, 0, len(texts))
+	for _, t := range texts {
+		out = append(out, t.kernel)
+	}
+	return out, nil
+}
+
+// parseX86Texts returns the TEXT symbols of an AMD64 assembly source with the statements that
+// their macros expand to, analyzed as ScanX86UpperState describes.
+func parseX86Texts(src string) ([]*upperText, error) {
 	p := &upperParser{macros: map[string]*upperMacro{}}
 	lines := strings.Split(src, "\n")
 	for i := 0; i < len(lines); i++ {
@@ -235,7 +250,7 @@ func ScanX86UpperState(src string) ([]X86UpperKernel, error) {
 	if err := p.finishText(); err != nil {
 		return nil, err
 	}
-	return p.out, nil
+	return p.texts, nil
 }
 
 // upperStripLine removes the // comment and rejects a block comment, which
@@ -410,7 +425,7 @@ func (p *upperParser) startText(stmt string, n int) error {
 	if err := p.finishText(); err != nil {
 		return err
 	}
-	p.cur = &upperText{kernel: X86UpperKernel{Name: m[1], Line: n}, labels: map[string]int{}}
+	p.cur = &upperText{stmt: stmt, kernel: X86UpperKernel{Name: m[1], Line: n}, labels: map[string]int{}}
 	return nil
 }
 
@@ -631,7 +646,8 @@ func (p *upperParser) finishText() error {
 	if err != nil {
 		return err
 	}
-	p.out = append(p.out, k)
+	p.cur.kernel = k
+	p.texts = append(p.texts, p.cur)
 	p.cur = nil
 	return nil
 }

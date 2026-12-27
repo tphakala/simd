@@ -221,7 +221,7 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 // parity test in this package. It must not call t.Parallel(): it reads
 // package-level dispatch state.
 //
-// It does not see a dispatch branch that is deleted outright. TestArm64KernelDispatchRequiresNEON
+// It does not see a dispatch branch that is deleted outright. TestKernelDispatch
 // in the root package does.
 func TestTier3Dispatch_ReachesNEON(t *testing.T) {
 	if !cpu.ARM64.NEON {
