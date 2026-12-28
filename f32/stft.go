@@ -75,10 +75,10 @@ const reImStride = 2
 //   - NoPad: center=false. Frame f is signal[f*hop : f*hop+nfft] with no
 //     padding (the original convention; matches librosa stft(center=False)).
 //   - PadZero: center=true with nfft/2 zero (constant) padding on each side.
-//     This matches librosa's modern default (pad_mode="constant" since 0.8.0).
+//     This matches librosa's modern default (pad_mode="constant" since 0.9.0).
 //   - PadReflect: center=true with nfft/2 reflect padding on each side (numpy
 //     "reflect" semantics, where edge samples are not repeated; this was
-//     librosa's pre-0.8.0 default pad_mode).
+//     librosa's pre-0.9.0 default pad_mode).
 //
 // Padding implies centering: the first centered frame is centered on sample 0.
 // The pad mode is always explicit because librosa's default pad_mode has changed
