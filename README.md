@@ -144,8 +144,8 @@ runtime, because it is read once, when the `cpu` package is initialized.
 import "github.com/tphakala/simd/crc"
 
 // CRC-16 over poly 0x8005 (init 0, MSB-first, no reflection), the unreflected
-// 0x8005 parameterization FLAC uses; folded 16 bytes at a time with PCLMULQDQ
-// (amd64) / PMULL (arm64), scalar slice-by-16 fallback.
+// 0x8005 parameterization FLAC uses. Long inputs are folded word by word in pure
+// Go on every CPU, short ones with PCLMULQDQ (amd64), PMULL (arm64) or tables.
 sum := crc.Checksum16(p) // bit-identical to the scalar reference, zero-alloc
 
 // The same over data that comes in pieces, or with another init than 0.
@@ -154,8 +154,8 @@ sum = crc.Update16(sum, next)
 
 | Function          | Description                              | Acceleration                       |
 | ----------------- | ---------------------------------------- | ---------------------------------- |
-| `Checksum16(p)`   | CRC-16 (poly 0x8005, MSB-first; used by FLAC) | PCLMULQDQ / PMULL carry-less fold |
-| `Update16(crc, p)` | The same, continued from `crc` over `p`      | PCLMULQDQ / PMULL carry-less fold |
+| `Checksum16(p)`   | CRC-16 (poly 0x8005, MSB-first; used by FLAC) | word fold in Go; PCLMULQDQ / PMULL for short inputs |
+| `Update16(crc, p)` | The same, continued from `crc` over `p`      | word fold in Go; PCLMULQDQ / PMULL for short inputs |
 
 ### `f64` - float64 Operations
 
@@ -1291,7 +1291,7 @@ each package's `*_amd64.go` dispatch):
 | `i32`   | AVX (`Interleave2`, `Deinterleave2`), AVX2 (the rest) | -           | pure Go |
 | `i8`    | AVX2                    | -                       | pure Go |
 | `f16`   | F16C (slice conversions only) | -                 | pure Go (all f16 compute is pure Go on amd64) |
-| `crc`   | PCLMULQDQ + SSE4.1      | -                       | scalar slice-by-16 |
+| `crc`   | PCLMULQDQ + SSE4.1 (short inputs) | -             | pure Go (as for long inputs) |
 
 SSE2 is part of the amd64 baseline, so `f32`/`f64`/`c128` always run SIMD on amd64
 (their pure-Go path is effectively a non-amd64 safety net), and so do `i16`'s

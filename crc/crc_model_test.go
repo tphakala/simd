@@ -56,8 +56,8 @@ func crc16FoldGo(acc *[2]uint64, p []byte) {
 }
 
 // foldModelUpdate is the full CRC-16 via the fold model plus scalar reduction,
-// mirroring exactly what the SIMD dispatch does with the assembly kernel, for every
-// p that has a first block to start from.
+// mirroring exactly what update16 does with the assembly kernel, for every p that has
+// a first block to start from.
 func foldModelUpdate(c uint16, p []byte) uint16 {
 	acc := foldStart(c, p)
 	crc16FoldGo(&acc, p[blockBytes:])
