@@ -243,6 +243,7 @@ func TestScanX86SourceSplitsStatements(t *testing.T) {
 		text + "\n#define M \\\n    VPADDD Y1: Y2, Y3 \\\n    RET",
 		text + "\n    NOP; é: a·b.c : _:VPADDD Y1: Y2, Y3\n    RET",
 		text + "; VPADDD Y1: Y2, Y3\n    RET",
+		text + "\n    DATA ·s+0(SB)/8, $\"\\\";TEXT ·g\"; VPADDD Y1: Y2, Y3 // no TEXT ·g\n    RET",
 		"TEXT ·e(SB), NOSPLIT, $0-0\n    RET; l: " + text + "\n    VPADDD Y1: Y2, Y3\n    RET",
 	} {
 		kernels := ScanX86Source(src)

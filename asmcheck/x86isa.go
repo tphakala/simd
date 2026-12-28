@@ -346,8 +346,11 @@ func ScanX86Source(src string) []X86Kernel {
 				stmt = strings.TrimSpace(stmt[len(label):])
 			}
 			if m := textRe.FindStringSubmatch(stmt); m != nil {
-				out = append(out, X86Kernel{Name: m[1], Line: i + 1})
-				cur = len(out) - 1
+				// The semicolon in front of it can be part of a string.
+				if strings.Contains(stripAsmComment(upperQuotedRe.ReplaceAllString(raw, "")), m[0]) {
+					out = append(out, X86Kernel{Name: m[1], Line: i + 1})
+					cur = len(out) - 1
+				}
 				continue
 			}
 			if cur < 0 || stmt == "" {

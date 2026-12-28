@@ -460,7 +460,7 @@ var fusedMnemonicRe = regexp.MustCompile(`^(VFN?M(ADD|SUB)|FN?M(ADD|SUB)|V?FML[A
 
 var (
 	defineHeadRe = regexp.MustCompile(`^#\s*define\s+\w+(\([^)]*\))?`)
-	asmLabelRe   = regexp.MustCompile(`^(?:[^\s:($]+\s*:\s*)+`)
+	asmLabelRe   = regexp.MustCompile(`^(?:[\p{L}_·∕][\p{L}\p{Nd}_·∕]*(?:\s*\.\s*[\p{L}\p{Nd}_·∕]+)*\s*:\s*)+`)
 )
 
 // lineMnemonics returns the mnemonic of each statement on one assembly line, a line of
@@ -494,7 +494,8 @@ func TestLineMnemonics(t *testing.T) {
 	}{
 		{"macro body", `    VFMADD231PS Y0, Y1, Y2 \`, []string{"VFMADD231PS"}},
 		{"one-line macro", "#define MULADD(off, re) VFMADD231PS off(CX), re, re", []string{"VFMADD231PS"}},
-		{"labels", "a.b: é·loop : VFMADD231PS Y1: Y0, Y2", []string{"VFMADD231PS"}},
+		{"labels", "a .b: é·loop : VFMADD231PS Y1: Y0, Y2", []string{"VFMADD231PS"}},
+		{"colon behind an operand without blanks", "VFMADD231PS-8,Y1:Y2", []string{"VFMADD231PS-8,Y1:Y2"}},
 		{"two statements", "VMULPS Y0, Y1, Y2; VADDPS Y2, Y3, Y3", []string{"VMULPS", "VADDPS"}},
 		{"WORD in a macro body", `    WORD $0x4E22CC20 \ // FMLA V0.4S, V1.4S, V2.4S`, []string{"FMLA"}},
 		{"commented out", "// VFMADD231PS Y0, Y1, Y2", nil},
