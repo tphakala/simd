@@ -506,6 +506,9 @@ func convolveDecimate64(dst, signal, kernel []float64, factor, phase int) {
 // that of ConvolveValid, whose sums come from the 8-wide dotProductAVX512 there,
 // and the fused kernel adds in another order because it is 4-wide (#138).
 func convolveValidMaxAbs64(signal, kernel []float64) float64 {
+	if (len(signal)-len(kernel))*len(kernel) > convolveMaxProducts {
+		return convolveValidMaxAbsLong(signal, kernel)
+	}
 	switch {
 	case hasAVX512:
 		return convolveValidMaxAbsGo(signal, kernel)

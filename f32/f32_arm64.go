@@ -330,6 +330,9 @@ func convolveDecimate32(dst, signal, kernel []float32, factor, phase int) {
 }
 
 func convolveValidMaxAbs32(signal, kernel []float32) float32 {
+	if (len(signal)-len(kernel))*len(kernel) > convolveMaxProducts {
+		return convolveValidMaxAbsLong(signal, kernel)
+	}
 	// Mirror dotProduct's NEON threshold (>= 4) so the fused kernel and the
 	// per-window dotProduct in ConvolveValid pick the same backend, keeping the
 	// peak bit-identical.

@@ -5,14 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 )
 
-// Run runs check, which calls [Halfway], in a process of its own. Stopping the world, as the garbage
-// collector does, has to wait until a goroutine reaches a stack check, or until a signal finds it in
-// Go code. A signal can do so between two kernels by chance, so that process has these signals turned
-// off.
+// Run runs check, which calls [Halfway] or [HalfwayMaxAbs], in a process of its own. Stopping the
+// world, as the garbage collector does, has to wait until a goroutine reaches a stack check, or until
+// a signal finds it in Go code. A signal can do so between two kernels by chance, so that process has
+// these signals turned off.
 func Run(t *testing.T, check func()) {
 	t.Helper()
 	const (
@@ -28,9 +29,11 @@ func Run(t *testing.T, check func()) {
 		t.Skip("a process can hang when it exits under Intel SDE, and the split comes before the choice of a tier")
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=2m")
-	// SIMD_DISABLE must not turn off the kernels, which the test is about. A process built with
-	// -race sleeps for a second when it ends unless GORACE says otherwise.
-	cmd.Env = append(os.Environ(), "GODEBUG="+godebug, "SIMD_DISABLE=", "GORACE=atexit_sleep_ms=0")
+	// SIMD_DISABLE must not turn off the kernels, which the test is about. Only AVX-512 is off:
+	// ConvolveValidMaxAbs calls a Go function for each output there, so it can be stopped without the
+	// parts that the other kernels need. A process built with -race sleeps for a second when it ends
+	// unless GORACE says otherwise.
+	cmd.Env = append(os.Environ(), "GODEBUG="+godebug, "SIMD_DISABLE=avx512", "GORACE=atexit_sleep_ms=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -39,13 +42,12 @@ func Run(t *testing.T, check func()) {
 // Halfway fails unless the world stops in the middle of call. The call has to set the n elements of
 // dst to 0, in parts that run from the first element to the last. If there is no stack check between
 // the parts, all elements are 0 when the world stops. It looks only at the first and the last one,
-// because a search of dst can take longer than the call. On a busy machine a call can end before this
-// goroutine runs again, so it tries for ten seconds.
+// because a search of dst can take longer than the call.
 func Halfway[T int32 | float32 | float64](t *testing.T, n int, call func(dst []T)) {
 	t.Helper()
 	const untouched = 1
 	dst := make([]T, n)
-	for start := time.Now(); time.Since(start) < 10*time.Second; {
+	retry(t, n, func() bool {
 		for i := range dst {
 			dst[i] = untouched
 		}
@@ -61,7 +63,39 @@ func Halfway[T int32 | float32 | float64](t *testing.T, n int, call func(dst []T
 		runtime.ReadMemStats(&stats) // stops the world
 		stopped := peek(dst, n-1) == untouched
 		<-done
-		if stopped {
+		return stopped
+	})
+}
+
+// HalfwayMaxAbs is [Halfway] for the largest absolute output of a valid convolution, which has no
+// dst. The kernel is all ones, and signal is 0 until this goroutine changes it during the call. The
+// first output is 2 if the call has not started by then. The last one is 1 if the call has not ended
+// when the world runs again. So the result is 1 only if the world stopped in the middle.
+func HalfwayMaxAbs[T float32 | float64](t *testing.T, maxAbs func(signal, kernel []T) T) {
+	t.Helper()
+	const outputs, taps = 1 << 14, 1 << 9
+	const notStarted, stopped = 2, 1
+	signal, kernel := make([]T, outputs+taps-1), slices.Repeat([]T{1}, taps)
+	retry(t, outputs, func() bool {
+		signal[0], signal[len(signal)-1] = 0, 0
+		result := make(chan T)
+		go func() { result <- maxAbs(signal, kernel) }()
+		runtime.Gosched() // to the call
+		poke(signal, 0, notStarted)
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats) // stops the world
+		poke(signal, len(signal)-1, stopped)
+		return <-result == stopped
+	})
+}
+
+// retry fails unless the world stops in the middle of a call for n results, which stopped reports for
+// one call. On a busy machine a call can end before the goroutine of the test runs again, so it tries
+// for ten seconds.
+func retry(t *testing.T, n int, stopped func() bool) {
+	t.Helper()
+	for start := time.Now(); time.Since(start) < 10*time.Second; {
+		if stopped() {
 			return
 		}
 	}
@@ -73,3 +107,8 @@ func Halfway[T int32 | float32 | float64](t *testing.T, n int, call func(dst []T
 //
 //go:norace
 func peek[T any](s []T, i int) T { return s[i] }
+
+// poke sets s[i] while the call may read it, see peek.
+//
+//go:norace
+func poke[T any](s []T, i int, v T) { s[i] = v }

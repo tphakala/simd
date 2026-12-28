@@ -349,6 +349,55 @@ func convolveValidMaxAbsGo(signal, kernel []float64) float64 {
 	return m
 }
 
+// convolveMaxProducts is the most products that a kernel of ConvolveDecimate or ConvolveValidMaxAbs
+// computes in one call, one output aside. The runtime cannot stop a goroutine in assembly, so a
+// garbage collection has to wait until the kernel returns: about 0.2 ms on a Cortex-A76 for 2 taps, and
+// less for more of them up to 65536. A call for a longer filter computes one output, however long that
+// takes, and steps of ConvolveDecimate that miss the cache take longer too.
+const convolveMaxProducts = 1 << 16
+
+// convolveValidMaxAbsLong splits a call that has more products. convolveValidMaxAbs64 hands it the
+// arguments it was given, and gets the parts back. Its check leaves one output out, so a part never
+// counts as long itself, however many taps there are. Any other part replaces one that is NaN, so a
+// NaN hides no peak outside its own part, and the result is NaN only if every part is.
+func convolveValidMaxAbsLong(signal, kernel []float64) float64 {
+	outputs := len(signal) - len(kernel) + 1
+	part := max(convolveMaxProducts/len(kernel), 1)
+	m := convolveValidMaxAbsPart(signal[:part+len(kernel)-1], kernel)
+	for i := part; i < outputs; i += part {
+		pm := convolveValidMaxAbsPart(signal[i:min(i+part, outputs)+len(kernel)-1], kernel)
+		if pm > m || m != m { // m != m is true for NaN
+			m = pm
+		}
+	}
+	return m
+}
+
+// convolveValidMaxAbsPart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func convolveValidMaxAbsPart(signal, kernel []float64) float64 {
+	return convolveValidMaxAbs64(signal, kernel)
+}
+
+// convolveDecimateLong computes the outputs of a long call in parts. It moves phase and not the
+// start of signal, which can end before the output behind the last one.
+func convolveDecimateLong(dst, signal, kernel []float64, factor, phase int) {
+	part := max(convolveMaxProducts/len(kernel), 1)
+	for len(dst) > 0 {
+		n := min(len(dst), part)
+		convolveDecimatePart(dst[:n], signal, kernel, factor, phase)
+		dst, phase = dst[n:], phase+n*factor
+	}
+}
+
+// convolveDecimatePart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func convolveDecimatePart(dst, signal, kernel []float64, factor, phase int) {
+	convolveDecimate64(dst, signal, kernel, factor, phase)
+}
+
 // convolveDecimate64Go is the pure-Go decimating valid convolution. It is the
 // correctness oracle for the SIMD paths and the fallback on non-asm platforms.
 func convolveDecimate64Go(dst, signal, kernel []float64, factor, phase int) {

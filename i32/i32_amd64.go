@@ -257,7 +257,8 @@ func sumSqShiftedQ31AVX2(a []int32, shift int) int32
 // reference. The kernel is correct at any output length via the scalar-output
 // tail, so this is a performance cut only, never a safety requirement. It gates
 // on AVX2 because VPMULDQ/VPSRLQ/VPSLLQ/VPBLENDD/VPADDD are 256-bit integer ops.
-// len(dst) here is already the clamped output count n from the public FIRValidQ15.
+// len(dst) here is the number of valid outputs, or of one part of them in a long call:
+// the public FIRValidQ15 sees to that.
 const minAVX2FIR = 8
 
 func firValidQ15I32(dst, x []int32, taps []int16) {
