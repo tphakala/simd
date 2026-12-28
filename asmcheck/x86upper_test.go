@@ -299,12 +299,12 @@ func TestScanX86UpperStateLegacyClassification(t *testing.T) {
 		flagged bool
 	}{
 		{"MOVQ X0, AX", true},
-		{"VMOVQ X0, AX", false},        // the V prefix selects the VEX form
-		{"MOVQ AX, BX", false},         // GP only
-		{"SHLXQ CX, AX, BX", false},    // VEX-encoded, but no X operand
-		{"MOVQ X0<>(SB), AX", false},   // a symbol spelled like a register
-		{"L : MOVQ X0, AX", true},      // Go allows a blank before the colon
-		{"DATA.x : MOVQ X0, AX", true}, // and drops a suffix of the label
+		{"VMOVQ X0, AX", false},           // the V prefix selects the VEX form
+		{"MOVQ AX, BX", false},            // GP only
+		{"SHLXQ CX, AX, BX", false},       // VEX-encoded, but no X operand
+		{"MOVQ X0<>(SB), AX", false},      // a symbol spelled like a register
+		{"L : MOVQ X0, AX", true},         // Go allows a blank before the colon
+		{"DATA .x.é : MOVQ X0, AX", true}, // and drops the suffixes of a label
 	}
 	for _, tc := range cases {
 		t.Run(tc.stmt, func(t *testing.T) {
