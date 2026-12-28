@@ -7,8 +7,13 @@ import "github.com/tphakala/simd/cpu"
 // minFoldBytes is the smallest input routed through the PCLMULQDQ fold. Below it
 // the scalar slice-by-16 loop wins, because the fold pays a fixed scalar
 // reduction over the 16 accumulator bytes regardless of input length. Tuned from
-// the benchmarks; FLAC frames are kilobytes, so the hot path always folds.
+// the benchmarks.
 const minFoldBytes = 64
+
+// minWordFoldBytes is the smallest input that goes to foldWords instead. From here up
+// foldWords beats the PCLMULQDQ fold at every length on an i7-1260P. Just below it the
+// winner depends on the length.
+const minWordFoldBytes = 896
 
 // hasFoldISA reports whether every instruction crc16FoldBlocks uses is present,
 // which is more than its name suggests. The kernel folds with PCLMULQDQ, but it
@@ -26,9 +31,13 @@ var hasFoldISA = cpu.X86.PCLMULQDQ && cpu.X86.SSE41
 // foldSupported reports whether the carry-less-multiply kernel is active.
 func foldSupported() bool { return hasFoldISA }
 
-// update16 folds every full block of p with PCLMULQDQ when that is available and p is
-// long enough, and leaves the rest to the scalar path.
+// update16 gives a long p to foldWords. It folds every full block of a shorter one with
+// PCLMULQDQ when that is available and p is long enough, and leaves the rest to the scalar
+// path.
 func update16(c uint16, p []byte) uint16 {
+	if len(p) >= minWordFoldBytes {
+		return foldWords(c, p)
+	}
 	if hasFoldISA && len(p) >= minFoldBytes {
 		acc := foldStart(c, p)
 		crc16FoldBlocks(&acc, p[blockBytes:])

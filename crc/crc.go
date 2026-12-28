@@ -1,4 +1,4 @@
-// Package crc provides SIMD-accelerated cyclic redundancy checks.
+// Package crc provides fast cyclic redundancy checks.
 //
 // Checksum16 computes a CRC-16 over the generator polynomial x^16+x^15+x^2+1 =
 // 0x8005 with init 0, MSB-first and no input/output reflection. The 0x8005
@@ -6,10 +6,13 @@
 // which differ in reflection, init, and xorout); this MSB-first, unreflected
 // parameterization is the one a FLAC encoder computes over every coded frame,
 // but it is not FLAC-specific. Update16 continues such a CRC over more data, and
-// covers the variants that differ from it only in init. Both fold the bulk of the
-// buffer 16 bytes at a time using a carry-less-multiply kernel (PCLMULQDQ on
-// amd64, PMULL on arm64), and take a slice-by-16 table loop for buffers under 64
-// bytes, on CPUs without that instruction and on all other architectures.
+// covers the variants that differ from it only in init.
+//
+// Both fold a long buffer in pure Go, one machine word at a time and with nothing but
+// XORs, because the polynomial has so few terms. The end of it, and all of a shorter
+// buffer, goes through a carry-less-multiply kernel (PCLMULQDQ on amd64, PMULL on arm64),
+// or through a slice-by-16 table loop where there is no such kernel and for less than 64
+// bytes.
 //
 // All functions are bit-identical to the scalar reference and allocation-free.
 //
@@ -21,7 +24,10 @@
 // output slice, so aliasing does not apply.
 package crc
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"math/bits"
+)
 
 // poly16 is the CRC-16 generator polynomial x^16+x^15+x^2+1 (0x8005) without its
 // implicit x^16 term (the full 17-bit form is 0x18005).
@@ -35,6 +41,12 @@ const (
 	// blockBytes is the carry-less-multiply fold stride and the width of the
 	// 128-bit accumulator in bytes.
 	blockBytes = 16
+
+	is32Bit = bits.UintSize == 32
+	// wordBytes is the size of a word in foldWords, the native one.
+	wordBytes = bits.UintSize / bitsPerByte
+	// windowBytes is the size of the 16 words that foldWords folds a word into.
+	windowBytes = 16 * wordBytes
 )
 
 // Fold constants for the carry-less-multiply kernels. Folding a 128-bit
@@ -100,9 +112,86 @@ func Update16(crc uint16, p []byte) uint16 {
 	return update16(crc, p)
 }
 
-// update16Go is the pure-Go slice-by-16 reference. It takes all of p where there is
-// no SIMD kernel to use or p is short, and after a fold it reduces the accumulator
-// and takes the unfolded tail.
+// word returns the first word of b. The fold only XORs words, so any byte order will do,
+// and little-endian is the native one of nearly every CPU.
+func word(b []byte) uint {
+	if is32Bit {
+		return uint(binary.LittleEndian.Uint32(b))
+	}
+	return uint(binary.LittleEndian.Uint64(b))
+}
+
+// xorWord XORs v into the first word of b.
+func xorWord(b []byte, v uint) {
+	if is32Bit {
+		binary.LittleEndian.PutUint32(b, uint32(word(b)^v))
+	} else {
+		binary.LittleEndian.PutUint64(b, uint64(word(b)^v))
+	}
+}
+
+// foldWords adds p, which must have at least windowBytes bytes, to the running CRC c.
+// It folds all but the last one to two windows, which it leaves to update16. That is why
+// minWordFoldBytes must be at least 2*windowBytes: the two would call each other forever.
+//
+// It needs no multiplication, because the polynomial P = x^16+x^15+x^2+1 has few terms.
+// Squaring over GF(2) only doubles the exponents, so for words of n = 2^k bits
+//
+//	P^n = x^(16*n) + x^(15*n) + x^(2*n) + 1
+//
+// is a multiple of P, and x^(16*n) is congruent to the sum of the other three terms. So
+// the CRC stays the same when a word is dropped and XORed into the words 1, 14 and 16
+// places after it.
+func foldWords(c uint16, p []byte) uint16 {
+	// t0 to t15 are the last 16 words with all that was XORed into them, the oldest first.
+	// c starts in t0, which is XORed into the first word only. Each line takes the word
+	// before it last, so that only one XOR has to wait for it.
+	var t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15 uint
+	t0 := uint(bits.ReverseBytes16(c))
+	for ; len(p) >= 2*windowBytes; p = p[windowBytes:] {
+		w := (*[windowBytes]byte)(p)
+		t0 = word(w[:]) ^ t0 ^ t2 ^ t15
+		t1 = word(w[wordBytes:]) ^ t1 ^ t3 ^ t0
+		t2 = word(w[2*wordBytes:]) ^ t2 ^ t4 ^ t1
+		t3 = word(w[3*wordBytes:]) ^ t3 ^ t5 ^ t2
+		t4 = word(w[4*wordBytes:]) ^ t4 ^ t6 ^ t3
+		t5 = word(w[5*wordBytes:]) ^ t5 ^ t7 ^ t4
+		t6 = word(w[6*wordBytes:]) ^ t6 ^ t8 ^ t5
+		t7 = word(w[7*wordBytes:]) ^ t7 ^ t9 ^ t6
+		t8 = word(w[8*wordBytes:]) ^ t8 ^ t10 ^ t7
+		t9 = word(w[9*wordBytes:]) ^ t9 ^ t11 ^ t8
+		t10 = word(w[10*wordBytes:]) ^ t10 ^ t12 ^ t9
+		t11 = word(w[11*wordBytes:]) ^ t11 ^ t13 ^ t10
+		t12 = word(w[12*wordBytes:]) ^ t12 ^ t14 ^ t11
+		t13 = word(w[13*wordBytes:]) ^ t13 ^ t15 ^ t12
+		t14 = word(w[14*wordBytes:]) ^ t14 ^ t0 ^ t13
+		t15 = word(w[15*wordBytes:]) ^ t15 ^ t1 ^ t14
+	}
+
+	// The rest has a full window, which takes all that the 16 words before it leave.
+	var buf [2 * windowBytes]byte
+	n := copy(buf[:], p)
+	xorWord(buf[:], t0^t2^t15)
+	xorWord(buf[wordBytes:], t1^t3)
+	xorWord(buf[2*wordBytes:], t2^t4)
+	xorWord(buf[3*wordBytes:], t3^t5)
+	xorWord(buf[4*wordBytes:], t4^t6)
+	xorWord(buf[5*wordBytes:], t5^t7)
+	xorWord(buf[6*wordBytes:], t6^t8)
+	xorWord(buf[7*wordBytes:], t7^t9)
+	xorWord(buf[8*wordBytes:], t8^t10)
+	xorWord(buf[9*wordBytes:], t9^t11)
+	xorWord(buf[10*wordBytes:], t10^t12)
+	xorWord(buf[11*wordBytes:], t11^t13)
+	xorWord(buf[12*wordBytes:], t12^t14)
+	xorWord(buf[13*wordBytes:], t13^t15)
+	xorWord(buf[14*wordBytes:], t14)
+	xorWord(buf[15*wordBytes:], t15)
+	return update16(0, buf[:n])
+}
+
+// update16Go is the slice-by-16 table loop. It takes a short p where there is no
+// SIMD kernel to use, and after a SIMD fold the accumulator and the bytes left over.
 func update16Go(c uint16, p []byte) uint16 {
 	for len(p) >= blockBytes {
 		c = table16x[15][byte(c>>bitsPerByte)^p[0]] ^

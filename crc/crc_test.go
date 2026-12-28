@@ -49,10 +49,11 @@ func TestUpdate16CheckVectors(t *testing.T) {
 
 // TestUpdate16ParityScalarReference checks Update16, from 0 (which is Checksum16) and
 // from another value, against the independent bit-at-a-time reference across lengths
-// that straddle the 16-byte fold stride, the fold threshold, and odd tails.
+// that straddle the 16-byte fold stride, both fold thresholds, the windows of foldWords,
+// and odd tails.
 func TestUpdate16ParityScalarReference(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
-	for n := 0; n <= 600; n++ {
+	for n := range minWordFoldBytes + 2*windowBytes + 1 {
 		buf := make([]byte, n)
 		r.Read(buf)
 		for _, start := range []uint16{0, uint16(r.Uint32())} {
@@ -63,7 +64,7 @@ func TestUpdate16ParityScalarReference(t *testing.T) {
 	}
 }
 
-// TestChecksum16ParityLargeBuffers exercises the fold path on multi-KB buffers
+// TestChecksum16ParityLargeBuffers exercises foldWords on multi-KB buffers
 // with assorted tail lengths.
 func TestChecksum16ParityLargeBuffers(t *testing.T) {
 	r := rand.New(rand.NewSource(42))
@@ -114,8 +115,8 @@ func BenchmarkChecksum16(b *testing.B) {
 	}
 }
 
-// BenchmarkChecksum16Scalar measures the slice-by-16 fallback directly, so the
-// carry-less-multiply speedup can be read against the scalar baseline.
+// BenchmarkChecksum16Scalar measures the slice-by-16 table loop directly, as the
+// baseline for the folds.
 func BenchmarkChecksum16Scalar(b *testing.B) {
 	buf := make([]byte, 16384)
 	for i := range buf {
@@ -128,7 +129,8 @@ func BenchmarkChecksum16Scalar(b *testing.B) {
 }
 
 func BenchmarkChecksum16Sizes(b *testing.B) {
-	for _, n := range []int{32, 48, 64, 96, 128, 256, 1024, 4096, 8192} {
+	for _, n := range []int{32, 48, 64, 96, 128, 256, minWordFoldBytes - 1, minWordFoldBytes,
+		minWordFoldBytes + windowBytes - 1, 2048, 4096, 8192} {
 		buf := make([]byte, n)
 		for i := range buf {
 			buf[i] = byte(i)

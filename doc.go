@@ -13,7 +13,7 @@
 //   - [github.com/tphakala/simd/c64] - complex64 SIMD operations (FFT-pipeline helpers)
 //   - [github.com/tphakala/simd/c128] - complex128 SIMD operations (FFT-pipeline helpers)
 //   - [github.com/tphakala/simd/cint] - fixed-point complex SIMD operations (int32 data x int16 Q15 twiddle, truncating Q15 complex arithmetic)
-//   - [github.com/tphakala/simd/crc] - CRC checksums (carry-less-multiply folding)
+//   - [github.com/tphakala/simd/crc] - CRC checksums
 //
 // # Architecture Support
 //
@@ -24,8 +24,9 @@
 //   - AMD64: AVX-512 (8x float64, 16x float32) > AVX+FMA (4x float64, 8x float32) >
 //     AVX (no FMA, f64/c128) > SSE2 (f32/f64/c128, i16 interleave/dot/xcorr)
 //     or SSE4.1 (c64) > pure Go.
-//     i32 needs AVX/AVX2, cint and i8 need AVX2, crc needs PCLMULQDQ, and f16 uses F16C
-//     for its slice conversions only (every other f16 op is pure Go on amd64).
+//     i32 needs AVX/AVX2, cint and i8 need AVX2, crc needs PCLMULQDQ
+//     (for short inputs only), and f16 uses F16C for its slice conversions only
+//     (every other f16 op is pure Go on amd64).
 //     SSE2 is part of the amd64 baseline, so f32/f64/c128 always get SIMD on
 //     amd64, as do i16's interleave/dot/xcorr kernels; i16's element-wise ops
 //     (Abs, MulQ15) and its other reductions (DotProductShifted, MaxAbs, Sum,
@@ -123,7 +124,7 @@
 //
 // Fixed-point complex (cint): Add, Sub, Mul, MulConj, MulByScalar (int32 data x int16 Q15 twiddle, truncating C_MUL; the building blocks of an integer FFT)
 //
-// CRC (crc): Checksum16 (CRC-16, poly 0x8005, MSB-first, no reflection; used by FLAC among others, PCLMULQDQ/PMULL carry-less-multiply fold), Update16 (the same, continued from a running CRC)
+// CRC (crc): Checksum16 (CRC-16, poly 0x8005, MSB-first, no reflection; used by FLAC among others; long inputs fold word by word in pure Go, short ones with PCLMULQDQ/PMULL), Update16 (the same, continued from a running CRC)
 //
 // # Design Principles
 //

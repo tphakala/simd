@@ -17,8 +17,8 @@
 // in crc_model_test.go and is pinned against it by the parity tests.
 //
 // A single accumulator means the loop is bound by PCLMULQDQ latency rather than
-// throughput, but that still clears the slice-by-16 table loop several times
-// over. The internal xmm layout keeps logical bit i in xmm bit i: lane0 holds
+// throughput, but that still beats the slice-by-16 table loop at every length that
+// update16 gives to it. The internal xmm layout keeps logical bit i in xmm bit i: lane0 holds
 // the low 64 bits, lane1 the high 64 bits. Input blocks are byte-reversed with
 // PSHUFB so the first (most significant) byte lands in the high lane, matching
 // the MSB-first CRC.

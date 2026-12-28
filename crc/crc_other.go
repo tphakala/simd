@@ -2,5 +2,14 @@
 
 package crc
 
-// update16 uses the scalar slice-by-16 loop on architectures without a fold kernel.
-func update16(c uint16, p []byte) uint16 { return update16Go(c, p) }
+// minWordFoldBytes is the smallest input that goes to foldWords, which beats the table loop
+// from here on an ARM1176 and from fewer bytes on faster CPUs.
+const minWordFoldBytes = 384
+
+// update16 gives a long p to foldWords and a shorter one to the table loop.
+func update16(c uint16, p []byte) uint16 {
+	if len(p) >= minWordFoldBytes {
+		return foldWords(c, p)
+	}
+	return update16Go(c, p)
+}
