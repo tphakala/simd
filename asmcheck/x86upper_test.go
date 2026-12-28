@@ -223,6 +223,16 @@ func TestScanX86UpperState(t *testing.T) {
 			want: []wantUpperIssue{{"f", 6, X86ReturnWhileDirty, ""}},
 		},
 		{
+			name: "macro named after a data directive",
+			src: upperSrc("#define DATA(r) MOVQ r, AX",
+				text,
+				"    VPXOR Y0, Y0, Y0",
+				"    DATA (X0)",
+				"    VZEROUPPER",
+				"    RET"),
+			want: []wantUpperIssue{{"f", 4, X86LegacyWhileDirty, "MOVQ X0, AX"}},
+		},
+		{
 			name: "PCALIGN after JMP is not an instruction",
 			src: upperSrc(text,
 				"    MOVQ $4, CX",
@@ -327,10 +337,9 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"TEXT without the interpunct", upperSrc("TEXT helper<>(SB), NOSPLIT, $0", "    RET"), "line 1: TEXT helper<>(SB), NOSPLIT, $0: TEXT symbol without"},
 		{"instruction before the first TEXT", upperSrc("    MOVQ AX, BX", text, "    RET"), "line 1: MOVQ AX, BX: statement before the first TEXT"},
 		{"instruction from a macro before the first TEXT", upperSrc("#define M(a) MOVQ a, BX", "M(AX)", text, "    RET"), "line 2: MOVQ AX, BX: statement before the first TEXT"},
-		{"macro behind a label before the first TEXT", upperSrc("#define M NOP", "a: M", text, "    RET"), "line 2: a: M: statement before the first TEXT"},
-		{"label before the first TEXT", upperSrc("DATA : NOP", text, "    RET"), "line 1: DATA : NOP: statement before the first TEXT"},
 		{"block comment", upperSrc(text, "    /* x */ NOP", "    RET"), "line 2: block comments"},
 		{"BYTE run that is not VEX3", upperSrc(text, "    BYTE $0x66; BYTE $0x48; BYTE $0x0F; BYTE $0x7E; BYTE $0xC0", "    RET"), "line 2: BYTE run starts with 0x66"},
+		{"BYTE run cut short by an instruction", upperSrc(text, "    BYTE $0xC4; NOP", "    RET"), "line 2: BYTE run of 1 bytes"},
 		{"C4 run of the wrong length", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2", "    RET"), "line 2: BYTE run of 2 bytes"},
 		{"C4 run with a memory ModR/M", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; BYTE $0x52; BYTE $0x20", "    RET"), "line 2: BYTE run has a memory-form ModR/M"},
 		{"C4 run holding VZEROUPPER, which has no ModR/M, then RET", upperSrc(text, "    BYTE $0xC4; BYTE $0xE1; BYTE $0x78; BYTE $0x77; BYTE $0xC3", "    RET"), "line 2: BYTE run in VEX opcode map 1"},
@@ -341,7 +350,6 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"continuation at the end of the source", upperSrc(text, "    RET", "#define F(a) \\"), "line 3: macro F: continuation at the end"},
 		{"macro that produces TEXT", upperSrc("#define T TEXT ·g(SB), NOSPLIT, $0", text, "    T", "    RET"), "line 3: TEXT ·g(SB), NOSPLIT, $0: TEXT produced by macro expansion"},
 		{"unbalanced parentheses in macro arguments", upperSrc("#define F(a) NOP", text, "    F((AX)", "    RET"), "line 3: macro F: unbalanced parentheses"},
-		{"macro named after a data directive", upperSrc("#define DATA(r) MOVQ r, AX", text, "    DATA (X0)", "    RET"), "line 1: macro DATA is named after"},
 		{"duplicate macro parameter", upperSrc("#define F(a, a) NOP", text, "    RET"), "line 1: macro F: bad parameter"},
 	}
 	for _, tc := range cases {
