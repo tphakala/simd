@@ -169,11 +169,17 @@ var (
 	// too so a hand-written or transformed source still parses.
 	textRe = regexp.MustCompile(`^TEXT\s+[·.]([A-Za-z_]\w*)`)
 	// instrRe captures an instruction mnemonic, any EVEX decorator suffix, and
-	// the operand text. Go's assembler spells AVX-512 masking, broadcast and
-	// embedded rounding as a dotted suffix (VADDPD.RN_SAE, VMOVUPS.Z), so the
+	// the operand text; splitX86Instr puts these into one spelling. Go's assembler
+	// spells AVX-512 masking, broadcast and embedded rounding as a dotted suffix
+	// (VADDPD.RN_SAE, VMOVUPS.Z), also with blanks around the dot, so the
 	// suffix has to be part of the pattern; without it those lines match nothing
-	// and are skipped as though they were not instructions at all.
-	instrRe = regexp.MustCompile(`^([A-Z][A-Z0-9]*)((?:\.[A-Z0-9_]+)*)(?:\s+(.*))?$`)
+	// and are skipped as though they were not instructions at all. An operand that
+	// starts with a sign or a parenthesis needs no blank in front, as in VPSRLD$1, Y1, Y2.
+	// NAME(...) with nothing behind it is left out, because it is how a macro is called.
+	instrRe = regexp.MustCompile(`^([A-Z][A-Z0-9]*)((?:\s*\.\s*[A-Z0-9_]+)*)(\s.*|[$*~+'-].*|\([^()]*\)\s*[,:(].*)?$`)
+	// colonPairRe matches two operands with a colon between them. That is an old
+	// spelling with the operands in reverse: MOVQ X1: X0 is MOVQ X0, X1.
+	colonPairRe = regexp.MustCompile(`([^,:]+):([^,:]+)`)
 	// ymmRe matches a YMM register operand.
 	ymmRe = regexp.MustCompile(`\bY\d+\b`)
 	// zmmRe matches a ZMM register operand.
@@ -235,15 +241,27 @@ func hasMaskOperand(operands string) bool {
 	return false
 }
 
+// splitX86Instr splits one AMD64 instruction into its mnemonic, its suffix without blanks, and its
+// operands with commas between them. The mnemonic is empty for a statement that is not an
+// instruction.
+func splitX86Instr(instr string) (mnem, suffix, operands string) {
+	m := instrRe.FindStringSubmatch(instr)
+	if m == nil {
+		return "", "", ""
+	}
+	operands = m[3]
+	if strings.Contains(operands, ":") { // rare, and the replacements are slow
+		operands = upperQuotedRe.ReplaceAllString(operands, `""`) // a quoted character can be a colon
+		operands = colonPairRe.ReplaceAllString(operands, "$2,$1")
+	}
+	return m[1], strings.Join(strings.Fields(m[2]), ""), strings.TrimSpace(operands)
+}
+
 // x86InstrLevel classifies one AMD64 instruction, returning the feature level it
 // needs and a short reason. Anything AVX1-legal, and anything that is not an
 // instruction at all, reports X86LevelAVX with an empty reason.
 func x86InstrLevel(instr string) (level X86Level, reason string) {
-	m := instrRe.FindStringSubmatch(instr)
-	if m == nil {
-		return X86LevelAVX, ""
-	}
-	mnem, decorator, operands := m[1], m[2], m[3]
+	mnem, decorator, operands := splitX86Instr(instr)
 	if noFeatureMnemonics[mnem] {
 		return X86LevelAVX, ""
 	}
@@ -283,11 +301,7 @@ func x86InstrNeedsAVX(instr string) (needs bool, reason string) {
 	if level, lreason := x86InstrLevel(instr); level > X86LevelAVX {
 		return true, lreason
 	}
-	m := instrRe.FindStringSubmatch(instr)
-	if m == nil {
-		return false, ""
-	}
-	mnem, operands := m[1], m[3]
+	mnem, _, operands := splitX86Instr(instr)
 	if isVEXMnemonic(mnem) {
 		return true, "VEX-encoded " + mnem
 	}
@@ -304,11 +318,7 @@ func x86InstrNeedsAVX(instr string) (needs bool, reason string) {
 // because every AVX-512 part implements FMA3. What this catches is the middle
 // case the ladder cannot express, an AVX1 CPU without FMA3.
 func x86InstrFeature(instr string) (feature X86Feature, reason string) {
-	m := instrRe.FindStringSubmatch(instr)
-	if m == nil {
-		return "", ""
-	}
-	if fmaRe.MatchString(m[1]) {
+	if mnem, _, _ := splitX86Instr(instr); fmaRe.MatchString(mnem) {
 		return X86FeatureFMA, "FMA3 multiply-add (a CPUID bit separate from AVX)"
 	}
 	return "", ""
@@ -318,28 +328,32 @@ func x86InstrFeature(instr string) (feature X86Feature, reason string) {
 // each one's required feature level together with the instructions that set it.
 // Kernels are returned in source order. Content before the first TEXT directive
 // (constant pools, includes) is ignored.
+//
+// Macros are not expanded. A statement of the form NAME(...) is taken for a macro
+// call and skipped, so write a blank in front of an operand that starts with a
+// parenthesis, as in VLDMXCSR (AX).
 func ScanX86Source(src string) []X86Kernel {
 	var out []X86Kernel
 	cur := -1
 	for i, raw := range strings.Split(src, "\n") {
-		line := stripAsmComment(raw)
-		if line == "" {
-			continue
-		}
-		if m := textRe.FindStringSubmatch(line); m != nil {
-			out = append(out, X86Kernel{Name: m[1], Line: i + 1})
-			cur = len(out) - 1
-			continue
-		}
-		if cur < 0 {
-			continue
-		}
 		// Go assembly allows several statements on one line separated by ";",
-		// which the hand-encoded byte runs in i16 use. Classifying the raw line
-		// would see only the first statement and treat the rest as operands.
-		for stmt := range strings.SplitSeq(line, ";") {
+		// which the hand-encoded byte runs in i16 use, and labels in front of each.
+		// Classifying the raw line would see only the first statement and treat the
+		// rest as operands. The backslash behind a line of a macro body is not part of it.
+		for stmt := range strings.SplitSeq(strings.TrimSuffix(stripAsmComment(raw), `\`), ";") {
 			stmt = strings.TrimSpace(stmt)
-			if stmt == "" {
+			for label := upperLabelRe.FindString(stmt); label != ""; label = upperLabelRe.FindString(stmt) {
+				stmt = strings.TrimSpace(stmt[len(label):])
+			}
+			if m := textRe.FindStringSubmatch(stmt); m != nil {
+				// The semicolon in front of it can be part of a string.
+				if strings.Contains(stripAsmComment(upperQuotedRe.ReplaceAllString(raw, "")), m[0]) {
+					out = append(out, X86Kernel{Name: m[1], Line: i + 1})
+					cur = len(out) - 1
+				}
+				continue
+			}
+			if cur < 0 || stmt == "" {
 				continue
 			}
 			level, reason := x86InstrLevel(stmt)
