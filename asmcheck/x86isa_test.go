@@ -1,6 +1,9 @@
 package asmcheck
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestX86InstrLevelClassification(t *testing.T) {
 	cases := []struct {
@@ -139,6 +142,111 @@ func TestScanX86Source(t *testing.T) {
 
 	if got := kernels[2]; got.Name != "wideAVX512" || got.Level != X86LevelAVX512 {
 		t.Errorf("kernel 2 = %+v, want wideAVX512 at AVX512", got)
+	}
+}
+
+// TestScanX86SourceShiftEncodings distinguishes the VEX and EVEX forms
+// without assembling or executing the source as part of the test suite.
+func TestScanX86SourceShiftEncodings(t *testing.T) {
+	check := func(instr string, want X86Level) {
+		t.Helper()
+		src := "TEXT ·shift(SB), NOSPLIT, $0-0\n    " + instr + "\n    RET\n"
+		kernels := ScanX86Source(src)
+		if len(kernels) != 1 {
+			t.Fatalf("ScanX86Source(%q) returned %d kernels, want 1", instr, len(kernels))
+		}
+		got := kernels[0]
+		if got.Level != want || !got.NeedsAVX() {
+			t.Errorf("ScanX86Source(%q) = level %v, needs AVX %t; want %v and true", instr, got.Level, got.NeedsAVX(), want)
+		}
+		if want == X86LevelAVX512 && (len(got.Uses) != 1 || got.Uses[0].Text != instr || got.Uses[0].Reason == "") {
+			t.Errorf("ScanX86Source(%q) uses = %+v, want one diagnostic for the instruction", instr, got.Uses)
+		}
+	}
+
+	for _, mnem := range []string{
+		"VPSLLW", "VPSLLD", "VPSLLQ", "VPSRLW", "VPSRLD", "VPSRLQ", "VPSRAW", "VPSRAD", "VPSLLDQ", "VPSRLDQ",
+	} {
+		check(mnem+" $7, (AX), X1", X86LevelAVX512)
+		check(mnem+" $7, 8(AX)(CX*4), Y1", X86LevelAVX512)
+		check(mnem+" $7, X0, X1", X86LevelAVX)
+		check(mnem+" $7, Y0, Y1", X86LevelAVX2)
+	}
+	check("VPSLLD $7, 123, X1", X86LevelAVX512)
+	check("VPSRLDQ $7, literal<>(SB), Y1", X86LevelAVX512)
+	check("VPSLLD (AX), X0, X1", X86LevelAVX)
+	check("VPSLLD (AX), Y0, Y1", X86LevelAVX2)
+
+	for _, mnem := range []string{"VPSRAQ", "VPROLD", "VPROLQ", "VPRORD", "VPRORQ"} {
+		check(mnem+" $7, X0, X1", X86LevelAVX512)
+	}
+	for _, mnem := range []string{"VPROLVD", "VPROLVQ", "VPRORVD", "VPRORVQ"} {
+		check(mnem+" X0, X1, X2", X86LevelAVX512)
+	}
+}
+
+func TestScanX86SourceReviewedShiftForms(t *testing.T) {
+	cases := []struct {
+		instr string
+		want  X86Level
+		line  int
+	}{
+		{"VPSLLD $7, /* source */ X0, X1", X86LevelAVX, 2},
+		{"VPSLLD $7, /* Z1, K2; // source */ Y0, Y1", X86LevelAVX2, 2},
+		{"VPSLLD $7, /* source\n */ X0, X1", X86LevelAVX, 2},
+		{"/* hidden\nVPSRAQ $7, X0, X1\n*/ VPSLLD $7, X0, X1", X86LevelAVX, 4},
+		{"VPSLLD $7, X15, X15", X86LevelAVX, 2},
+		{"VPSLLD $7, Y15, Y15", X86LevelAVX2, 2},
+		{"VPSLLD $7, X16, X1", X86LevelAVX512, 2},
+		{"VPSLLD $7, Y31, Y1", X86LevelAVX512, 2},
+		{"VPSLLD $7, X1, X31", X86LevelAVX512, 2},
+		{"VPSLLD $7, Y1, Y16", X86LevelAVX512, 2},
+		{"/* lead\n*/ VPSLLD $7, /* source */ Y31, Y1", X86LevelAVX512, 3},
+	}
+	for _, c := range cases {
+		t.Run(c.instr, func(t *testing.T) {
+			src := "TEXT ·shift(SB), NOSPLIT, $0-0\n" + c.instr + "\nRET\n"
+			kernels := ScanX86Source(src)
+			if len(kernels) != 1 || kernels[0].AVX == nil {
+				t.Fatalf("got %+v, want one kernel using AVX", kernels)
+			}
+			got := kernels[0]
+			if got.Level != c.want || got.AVX.Line != c.line {
+				t.Errorf("got level %v on line %d, want %v on line %d", got.Level, got.AVX.Line, c.want, c.line)
+			}
+			if strings.Contains(got.AVX.Text, "/*") || strings.Contains(got.AVX.Text, "\n") {
+				t.Errorf("comment remains in diagnostic: %q", got.AVX.Text)
+			}
+		})
+	}
+}
+
+func TestAsmStatementsCommentsAndLiterals(t *testing.T) {
+	src := `DATA marker<>(SB)/4, $"/*; " // trailing
+VPSLLD $7, /* across
+lines */ X1, X2; VPSLLD $7, X16, X2
+RET`
+	want := []struct {
+		line int
+		text string
+	}{
+		{1, `DATA marker<>(SB)/4, $"/*; "`},
+		{2, "VPSLLD $7, X1, X2"},
+		{3, "VPSLLD $7, X16, X2"},
+		{4, "RET"},
+	}
+	var n int
+	for line, stmt := range asmStatements(src) {
+		if n == len(want) {
+			t.Fatalf("extra statement on line %d: %q", line, stmt)
+		}
+		if text := strings.Join(strings.Fields(stmt), " "); line != want[n].line || text != want[n].text {
+			t.Errorf("statement %d: %d %q, want %d %q", n, line, text, want[n].line, want[n].text)
+		}
+		n++
+	}
+	if n != len(want) {
+		t.Errorf("got %d statements, want %d", n, len(want))
 	}
 }
 
