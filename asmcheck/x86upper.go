@@ -72,6 +72,9 @@ const (
 	vex3Map0F38  = 2
 	vex3LByte    = 2    // index of the WvvvvLpp byte
 	vex3LMask    = 0x04 // VEX.L: 1 selects 256-bit operation
+	vex3PPMask   = 0x03 // pp field of the same byte, the implied prefix
+	vex3PP66     = 0x01 // pp for the prefix 66
+	vex3Opcode   = 3    // index of the opcode byte
 	modRMRegForm = 0xC0 // mod field 0b11 in bits 7:6
 )
 
@@ -167,6 +170,7 @@ type upperNode struct {
 	to     int        // node index of target, after resolution
 	effect upperState // the state after this node; upperUnvisited passes the state through
 	legacy bool
+	vex3   [vex3Len]byte // the bytes of a hand-encoded instruction, otherwise 0
 }
 
 type upperMacro struct {
@@ -439,12 +443,12 @@ func (p *upperParser) addStmts(stmts []string, line int, macro string, depth int
 		if len(group) == 0 {
 			return nil
 		}
-		wide, err := decodeVEX3(group)
+		b, err := decodeVEX3(group)
 		if err != nil {
 			return fmt.Errorf("line %d: %w", line, err)
 		}
-		n := upperNode{line: line, text: strings.Join(group, "; "), macro: macro}
-		if wide {
+		n := upperNode{line: line, text: strings.Join(group, "; "), macro: macro, vex3: b}
+		if b[vex3LByte]&vex3LMask != 0 { // 256 bits wide
 			n.effect = upperDirty
 		}
 		t.nodes = append(t.nodes, n)
@@ -612,29 +616,28 @@ func isLegacyXMM(mnem, operands string) bool {
 }
 
 // decodeVEX3 checks that a run of BYTE statements is exactly one register-form
-// VEX3 instruction in opcode map 0F38 and reports whether it is 256 bits wide.
-func decodeVEX3(stmts []string) (wide bool, err error) {
+// VEX3 instruction in opcode map 0F38 and returns its bytes.
+func decodeVEX3(stmts []string) (b [vex3Len]byte, err error) {
 	if len(stmts) != vex3Len {
-		return false, fmt.Errorf("BYTE run of %d bytes: only a %d-byte register-form VEX3 instruction is modeled", len(stmts), vex3Len)
+		return b, fmt.Errorf("BYTE run of %d bytes: only a %d-byte register-form VEX3 instruction is modeled", len(stmts), vex3Len)
 	}
-	var b [vex3Len]byte
 	for i, stmt := range stmts {
 		v, err := parseOperand(strings.TrimPrefix(stmt, mnemBYTE), byteBits)
 		if err != nil {
-			return false, err
+			return b, err
 		}
 		b[i] = byte(v)
 	}
 	if b[0] != vex3Prefix {
-		return false, fmt.Errorf("BYTE run starts with %#x: only VEX3 (0xc4) is decoded", b[0])
+		return b, fmt.Errorf("BYTE run starts with %#x: only VEX3 (0xc4) is decoded", b[0])
 	}
 	if b[1]&vex3MapMask != vex3Map0F38 {
-		return false, fmt.Errorf("BYTE run in VEX opcode map %d: only map 0F38 (2) is decoded", b[1]&vex3MapMask)
+		return b, fmt.Errorf("BYTE run in VEX opcode map %d: only map 0F38 (2) is decoded", b[1]&vex3MapMask)
 	}
 	if b[vex3Len-1]&modRMRegForm != modRMRegForm {
-		return false, errors.New("BYTE run has a memory-form ModR/M: only the register form is modeled")
+		return b, errors.New("BYTE run has a memory-form ModR/M: only the register form is modeled")
 	}
-	return b[vex3LByte]&vex3LMask != 0, nil
+	return b, nil
 }
 
 // finishText analyzes the current TEXT, if any, and appends its result.

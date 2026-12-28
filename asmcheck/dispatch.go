@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -26,8 +27,8 @@ type DispatchIssue struct {
 	// Kernel is the name of the assembly function.
 	Kernel string
 	// Feature is the feature that the kernel needs and the Go code does not test, spelled like the
-	// field of cpu.Features, for example AVX2, FMA or NEON. It is empty if the finding is not about
-	// a feature.
+	// field of cpu.Features if it has one, for example AVX2, FMA or NEON. It is empty if the finding
+	// is not about a feature.
 	Feature string
 	// Message explains the finding.
 	Message string
@@ -38,31 +39,60 @@ const cpuPackage = "github.com/tphakala/simd/cpu"
 
 // The features that a kernel can need, spelled like the fields of cpu.Features.
 const (
-	featureAVX    = "AVX"
-	featureAVX2   = "AVX2"
-	featureAVX512 = "AVX512F"
-	featureFMA    = string(X86FeatureFMA)
-	featureBMI2   = "BMI2"
-	featureNEON   = "NEON"
+	featureSSE3      = "SSE3"
+	featureSSSE3     = "SSSE3"
+	featureSSE41     = "SSE41"
+	featureSSE42     = "SSE42"
+	featureAVX       = "AVX"
+	featureAVX2      = "AVX2"
+	featureAVX512    = "AVX512F"
+	featureFMA       = string(X86FeatureFMA)
+	featureF16C      = "F16C"
+	featureAVXVNNI   = "AVXVNNI"
+	featureBMI2      = "BMI2"
+	featurePOPCNT    = "POPCNT"
+	featurePCLMULQDQ = "PCLMULQDQ"
+	featureNEON      = "NEON"
+	featureFP16      = "FP16"
+	featureDOTPROD   = "DOTPROD"
+	featurePMULL     = "PMULL"
 
-	flagAVX512VL = "AVX512VL"
+	// These have no field in cpu.Features, so no guard proves them.
+	featureVNNIINT8 = "AVXVNNIINT8"
+	featureFCMA     = "FCMA"
 )
 
-// establishedBy lists, for each feature, the flags of package cpu that prove it.
+// x86Tiers orders the flags so that each of the SSE levels, AVX, AVX2 and AVX-512 is proven by its
+// own flag and by every one behind it. F16C and AVXVNNI stand there only for what they prove.
+var x86Tiers = []string{
+	featureSSE3, featureSSSE3, featureSSE41, featureSSE42, featureAVX, featureF16C, featureAVX2, featureAVXVNNI, featureAVX512, "AVX512VL",
+}
+
+// tiersFrom returns the flags of x86Tiers from the given one on.
+func tiersFrom(flag string) []string { return x86Tiers[slices.Index(x86Tiers, flag):] }
+
+// establishedBy lists, for each feature, the flags of package cpu that prove it besides its own. A
+// feature that is not in it has only its own flag.
 //
 // Package cpu sets AVXVNNI only together with AVX2, and F16C only together with AVX. SIMD_DISABLE
-// clears the AVX-512 flags with AVX2, AVX2 with AVX, and every arm64 flag with NEON. Every part
-// with AVX-512 implements FMA3.
+// clears the AVX-512 flags with AVX2, AVX2 with AVX, AVX with any SSE level, and every arm64 flag
+// with NEON. Every part with AVX implements SSE4.2 and POPCNT, and every part with AVX-512 FMA3
+// and F16C.
 //
 // FMA does not prove AVX, although package cpu sets it only together with AVX: a guard then names
 // the vector tier that its kernel needs. AVX2 does not prove FMA, because they are two CPUID bits.
 var establishedBy = map[string][]string{
-	featureAVX:    {featureAVX, featureAVX2, "AVXVNNI", "F16C", featureAVX512, flagAVX512VL},
-	featureAVX2:   {featureAVX2, "AVXVNNI", featureAVX512, flagAVX512VL},
-	featureAVX512: {featureAVX512, flagAVX512VL},
-	featureFMA:    {featureFMA, featureAVX512, flagAVX512VL},
-	featureBMI2:   {featureBMI2},
-	featureNEON:   {featureNEON, "FP16", "PMULL", "DOTPROD", "SVE", "SVE2"},
+	featureSSE3:   tiersFrom(featureSSE3),
+	featureSSSE3:  tiersFrom(featureSSSE3),
+	featureSSE41:  tiersFrom(featureSSE41),
+	featureSSE42:  tiersFrom(featureSSE42),
+	featureAVX:    tiersFrom(featureAVX),
+	featureAVX2:   tiersFrom(featureAVX2),
+	featureAVX512: tiersFrom(featureAVX512),
+	featureFMA:    tiersFrom(featureAVX512),
+	featureF16C:   tiersFrom(featureAVX512),
+	featurePOPCNT: tiersFrom(featureAVX),
+	featureNEON:   {featureFP16, featurePMULL, featureDOTPROD, "SVE", "SVE2"},
 }
 
 // dispatchTargets holds, for each GOARCH, the tag that the go command sets by default, the variable
@@ -90,18 +120,32 @@ type featureUse struct {
 	text    string
 }
 
+// need adds a use, unless an earlier instruction needs the same feature.
+func (k *dispatchKernel) need(use featureUse) {
+	if !slices.ContainsFunc(k.needs, func(u featureUse) bool { return u.feature == use.feature }) {
+		k.needs = append(k.needs, use)
+	}
+}
+
 // CheckDispatch reports where the Go code of the package in dir can run an assembly function (a
 // kernel) on a CPU without a feature that the kernel needs, and which kernels it never runs. It
 // reads the files that go build selects for goos and goarch, without cgo, build tags and
 // goexperiment tags.
 //
-// The features of an amd64 kernel come from its instructions, after macro expansion: AVX, AVX2,
-// AVX512F, FMA and BMI2, each spelled like the field of cpu.Features in
-// github.com/tphakala/simd/cpu. The level of an instruction is the one that ScanX86Source gives it,
-// so a hand-encoded one counts as AVX2, and an AVX-512 instruction without a Z register, a mask
-// register or a suffix such as .Z counts as AVX or AVX2. An arm64 kernel always needs NEON, and a
-// TEXT line in a block comment counts as one. CheckDispatch does not report other features, such as
-// the SSE levels, F16C, AVXVNNI, AVX512VL, DOTPROD and FP16.
+// The features of a kernel come from its instructions. Each is spelled like the field of
+// cpu.Features in github.com/tphakala/simd/cpu. On amd64 they are SSE3, SSSE3, SSE41, SSE42, AVX,
+// AVX2, AVX512F, FMA, F16C, AVXVNNI, BMI2, POPCNT and PCLMULQDQ, after macro expansion. AVX, AVX2
+// and AVX-512 are told apart like in ScanX86Source, so an AVX-512 instruction without a Z register,
+// a mask register or a suffix such as .Z counts as AVX or AVX2. A hand-encoded instruction counts
+// as AVX2, or as AVXVNNI if it belongs to that extension.
+//
+// An arm64 kernel always needs NEON. FP16, DOTPROD and PMULL come from its WORD directives, which
+// are decoded, and from VPMULL. Macros are not expanded there: what the body of a macro needs counts
+// for every kernel of the file.
+//
+// Two features have no field in cpu.Features, so no test proves them: AVXVNNIINT8, for hand-encoded
+// instructions, and FCMA. CheckDispatch reports no other feature, such as BMI1, LZCNT, AVX512VL, SVE,
+// or the VPCLMULQDQ extension for Y and Z registers.
 //
 // A use of a kernel has to be behind a test of a cpu.X86 field of that package, or of a cpu.ARM64
 // field on arm64. The test can be in the condition of an if, for its body but not for an else, in a
@@ -122,10 +166,16 @@ type featureUse struct {
 // leads to it. A function without a Go body whose TEXT line is not found is reported as well.
 //
 // CheckDispatch trusts the flags in package cpu. It does not see what other packages do, a function
-// that go:linkname gives to one of them, or a kernel that assembly runs. It returns an error if the
-// package has no assembly for the target, if a file does not parse, for a goarch other than amd64
-// and arm64, for amd64 assembly that ScanX86UpperState cannot read, such as a CALL or a jump to
-// another function, and for a static amd64 function (TEXT name<>).
+// that go:linkname gives to one of them, or a kernel that arm64 assembly runs through a register or
+// through a macro that stands for the jump or for its target.
+//
+// It returns an error if the package has no assembly for the target, if a file does not parse, and
+// for a goarch other than amd64 and arm64. On amd64 it returns one for assembly that
+// ScanX86UpperState cannot read, such as a CALL or a jump to another function, for a RET with a
+// target, and for a static function. On arm64 it returns one for a block comment, a hand encoding other than a WORD with an
+// integer literal, a header other than textflag.h and go_asm.h, a call or a jump to a function, and
+// a TEXT that stands in a macro, does not start its line, or is not of the form TEXT ·name(SB), such
+// as a static one.
 func CheckDispatch(dir, goos, goarch string) ([]DispatchIssue, error) {
 	target, ok := dispatchTargets[goarch]
 	if !ok {
@@ -187,26 +237,49 @@ func scanAMD64Kernels(src string) ([]dispatchKernel, error) {
 		}
 		k := dispatchKernel{name: t.kernel.Name, line: t.kernel.Line}
 		for _, n := range t.nodes {
+			if n.kind == upperRet && n.text != mnemRET {
+				return nil, fmt.Errorf("line %d: %s: a jump to another function is not modeled", n.line, n.text)
+			}
 			for _, feature := range x86Features(n.text) {
-				if !slices.ContainsFunc(k.needs, func(u featureUse) bool { return u.feature == feature }) {
-					k.needs = append(k.needs, featureUse{feature, n.line, n.text})
+				k.need(featureUse{feature, n.line, n.text})
+			}
+			if op := n.vex3[vex3Opcode]; op >= firstVNNI && op <= lastVNNI {
+				feature := featureAVXVNNI
+				if n.vex3[vex3LByte]&vex3PPMask != vex3PP66 {
+					feature = featureVNNIINT8
 				}
+				k.need(featureUse{feature, n.line, n.text})
 			}
 		}
-		// A gate for AVX2 is a gate for AVX too, so a kernel that needs both needs AVX2.
-		all := slices.Clone(k.needs)
-		k.needs = slices.DeleteFunc(k.needs, func(u featureUse) bool {
-			return slices.ContainsFunc(all, func(other featureUse) bool {
-				return other.feature != u.feature && slices.Contains(establishedBy[u.feature], other.feature)
-			})
-		})
 		kernels = append(kernels, k)
 	}
 	return kernels, nil
 }
 
-// bmi2Re matches the BMI2 instructions, which are VEX-encoded but need no AVX.
-var bmi2Re = regexp.MustCompile(`^(?:BZHI|MULX|PDEP|PEXT|RORX|SARX|SHLX|SHRX)[LQ]\b`)
+// x86Instructions holds the instructions of each feature that x86InstrLevel and x86InstrFeature do
+// not know, by the names of the Go assembler. No other name of it belongs to one of these features.
+var x86Instructions = []struct {
+	feature string
+	re      *regexp.Regexp
+}{
+	{featureSSE3, regexp.MustCompile(`^(?:ADDSUB|HADD|HSUB)P[DS]\b|^(?:LDDQU|MOVDDUP|MOVS[HL]DUP)\b`)},
+	{featureSSSE3, regexp.MustCompile(`^(?:PABS[BDW]|PALIGNR|PH(?:ADD|SUB)(?:D|S?W)|PMADDUBSW|PMULHRSW|PSHUFB|PSIGN[BDW])\b`)},
+	{featureSSE41, regexp.MustCompile(`^(?:BLENDV?P[DS]|DPP[DS]|EXTRACTPS|INSERTPS|MOVNTDQA|MPSADBW|PACKUSDW|PBLENDVB|PBLENDW|` +
+		`PCMPEQQ|P(?:EXT|INS)R[BDQ]|PHMINPOSUW|P(?:MAX|MIN)(?:S[BD]|U[DW])|PMOV[SZ]X[BDWQ]+|PMUL[DL][DQ]|PTEST|ROUND[PS][DS])\b`)},
+	{featureSSE41, regexp.MustCompile(`^PEXTRW\b.*\)$`)}, // to memory; the form with a register is SSE2
+	{featureSSE42, regexp.MustCompile(`^(?:CRC32[BLQW]|PCMP[EI]STR[IM]|PCMPGTQ)\b`)},
+	{featurePOPCNT, regexp.MustCompile(`^POPCNT[LQW]\b`)},
+	{featurePCLMULQDQ, regexp.MustCompile(`^V?PCLMULQDQ\b`)},
+	{featureF16C, regexp.MustCompile(`^VCVTP(?:H2PS|S2PH)\b`)},
+	{featureBMI2, regexp.MustCompile(`^(?:BZHI|MULX|PDEP|PEXT|RORX|SARX|SHLX|SHRX)[LQ]\b`)}, // VEX-encoded, but without AVX
+}
+
+// The opcodes of AVX-VNNI in map 0F38, from VPDPBUSD to VPDPWSSDS, with the prefix 66. With another
+// one, 0x50 and 0x51 are AVX-VNNI-INT8.
+const (
+	firstVNNI = 0x50
+	lastVNNI  = 0x53
+)
 
 // x86Features returns the features that one AMD64 instruction needs.
 func x86Features(instr string) []string {
@@ -224,23 +297,109 @@ func x86Features(instr string) []string {
 	if feature, _ := x86InstrFeature(instr); feature != "" {
 		features = append(features, string(feature))
 	}
-	if bmi2Re.MatchString(instr) {
-		features = append(features, featureBMI2)
+	for _, x := range x86Instructions {
+		if x.re.MatchString(instr) {
+			features = append(features, x.feature)
+		}
 	}
 	return features
 }
 
-// arm64TextRe matches the TEXT line of a function that Go code can call, and captures its name.
+// arm64TextRe matches the TEXT statement of a function that Go code can call, and captures its name.
 var arm64TextRe = regexp.MustCompile(`^TEXT\s+·(\w+)\(SB\)`)
 
+var arm64AnyTextRe = regexp.MustCompile(`\bTEXT\b`)
+
+// arm64JumpRe matches a call or a jump to a function.
+var arm64JumpRe = regexp.MustCompile(`\b(?:B[A-Z]*|JMP|CALL|RET)\s[^;,]*\(\s*SB\s*\)`)
+
+var arm64IncludeRe = regexp.MustCompile(`^#\s*include\b`)
+
+// pmullRe matches a polynomial multiply. The one with .H8 results is part of NEON.
+var pmullRe = regexp.MustCompile(`\bVPMULL2?\b[^;]*`)
+
+// arm64Encodings holds the encodings of the features above NEON. The first match counts. The rows
+// for the vector instructions cover the scalar forms too, see arm64WordFeature. The assembler of
+// Go 1.27 has a name for none of them but PMULL.
+var arm64Encodings = []struct {
+	mask, bits uint32
+	feature    string
+}{
+	{0x9FE0FC00, 0x0E809400, featureDOTPROD}, // SDOT, UDOT
+	{0x9FC0F400, 0x0F80E000, featureDOTPROD}, // SDOT, UDOT by element
+	{0xBFE0FC00, 0x0EE0E000, featurePMULL},   // PMULL, PMULL2 to 1Q
+	{0xFFFF7C00, 0x1EE24000, ""},             // FCVT from half to single and to double precision
+	{0x7EC00000, 0x1EC00000, featureFP16},    // any other scalar instruction on half precision
+	{0x9F60C400, 0x0E400400, featureFP16},    // three registers: FADD, FMLA, FCMGT
+	{0x9F7E0C00, 0x0E780800, featureFP16},    // two registers: FABS, FSQRT, FCMGT with zero, SCVTF
+	{0xBF7FCC00, 0x0E30C800, featureFP16},    // across or pairwise: FMAXV, FMINNMV, scalar FADDP
+	{0x9FC03400, 0x0F001000, featureFP16},    // by element: FMLA, FMLS, FMUL, FMULX
+	{0x9FF0E400, 0x0F10E400, featureFP16},    // fixed point: SCVTF, UCVTF, FCVTZS, FCVTZU
+	{0xBFF8FC00, 0x0F00FC00, featureFP16},    // FMOV of a constant
+	{0xBF20E400, 0x2E00C400, featureFCMA},    // FCMLA, on half precision FP16 too
+	{0xBF20EC00, 0x2E00E400, featureFCMA},    // FCADD, on half precision FP16 too
+	{0xBF009400, 0x2F001000, featureFCMA},    // FCMLA by element, on half precision FP16 too
+}
+
+// arm64WordFeature returns the feature above NEON that an ARM64 instruction word needs, or "".
+func arm64WordFeature(w uint32) string {
+	// The scalar form of a NEON instruction differs from the vector form with Q set in one bit.
+	const vector, scalar = 0x4E000000, 0x5E000000
+	if w&scalar == scalar {
+		w ^= vector ^ scalar
+	}
+	for _, e := range arm64Encodings {
+		if w&e.mask == e.bits {
+			return e.feature
+		}
+	}
+	return ""
+}
+
 // scanARM64Kernels returns the kernels in an ARM64 assembly source. Every one counts as a NEON
-// kernel. It leaves out a static function (TEXT name<>), which only a kernel of the same file runs.
+// kernel. What a macro needs counts for every kernel of the file, because each of them can use it.
 func scanARM64Kernels(src string) ([]dispatchKernel, error) {
-	var kernels []dispatchKernel
-	for i, line := range strings.Split(src, "\n") {
-		line = stripAsmComment(line)
-		if m := arm64TextRe.FindStringSubmatch(line); m != nil {
-			kernels = append(kernels, dispatchKernel{m[1], i + 1, []featureUse{{featureNEON, i + 1, line}}})
+	kernels := []dispatchKernel{{}} // the first one collects what macros need
+	inMacro := false
+	for i, raw := range strings.Split(src, "\n") {
+		line, err := upperStripLine(raw, i+1)
+		if err != nil {
+			return nil, err
+		}
+		if arm64IncludeRe.MatchString(line) && !strings.HasSuffix(line, `"textflag.h"`) && !strings.HasSuffix(line, `"go_asm.h"`) {
+			return nil, fmt.Errorf("line %d: %s: a header could define macros the check cannot see", i+1, line)
+		}
+		inMacro = inMacro || strings.HasPrefix(line, "#")
+		texts, text := len(arm64AnyTextRe.FindAllString(line, -1)), arm64TextRe.FindStringSubmatch(line)
+		switch {
+		case texts > 1, texts == 1 && (text == nil || inMacro):
+			return nil, fmt.Errorf("line %d: %s: only TEXT ·name(SB) at the start of a line, outside a macro, is modeled", i+1, line)
+		case arm64JumpRe.MatchString(line):
+			return nil, fmt.Errorf("line %d: %s: a call or a jump to another function is not modeled", i+1, line)
+		case text != nil:
+			kernels = append(kernels, dispatchKernel{text[1], i + 1, []featureUse{{featureNEON, i + 1, line}}})
+		}
+		k := &kernels[len(kernels)-1]
+		if inMacro {
+			k = &kernels[0]
+		}
+		inMacro = inMacro && strings.HasSuffix(line, `\`)
+		if slices.ContainsFunc(pmullRe.FindAllString(line, -1), func(s string) bool { return !strings.Contains(s, ".H8") }) {
+			k.need(featureUse{featurePMULL, i + 1, line})
+		}
+		for _, d := range ScanSource(line) {
+			if d.Err != nil {
+				return nil, fmt.Errorf("line %d: %w", i+1, d.Err)
+			}
+			if feature := arm64WordFeature(d.Hex); feature != "" {
+				k.need(featureUse{feature, i + 1, line})
+			}
+		}
+	}
+	shared, kernels := kernels[0], kernels[1:]
+	for i := range kernels {
+		for _, use := range shared.needs {
+			kernels[i].need(use)
 		}
 	}
 	return kernels, nil
@@ -286,18 +445,19 @@ func parseDispatch(dir string, names []string, flags string) (*dispatchPackage, 
 		if err != nil {
 			return nil, fmt.Errorf("asmcheck: %w", err)
 		}
+		for _, spec := range f.Imports {
+			// Without an importer the name of a package is a guess from its path. A wrong one could take
+			// the name of the package with the flags, or of a declaration, so only that package gets one.
+			importPath, _ := strconv.Unquote(spec.Path.Value)
+			if spec.Name == nil && importPath != cpuPackage && importPath != "unsafe" {
+				spec.Name = ast.NewIdent("_")
+			}
+		}
 		files = append(files, f)
 	}
 	conf := types.Config{Error: func(error) {}}
 	pkg, _ := conf.Check(dir, p.fset, files, p.info) // the error is the first one of the many
 	p.scope = pkg.Scope()
-	// The name of an import is then a guess from its path. Go does not allow one that the package
-	// declares too, so the guess is wrong there, and the name stands for that declaration.
-	for id, obj := range p.info.Uses {
-		if _, ok := obj.(*types.PkgName); ok && p.scope.Lookup(id.Name) != nil {
-			p.info.Uses[id] = p.scope.Lookup(id.Name)
-		}
-	}
 	for _, f := range files {
 		for _, d := range f.Decls {
 			if fn, ok := d.(*ast.FuncDecl); ok {
@@ -399,13 +559,20 @@ func (p *dispatchPackage) check(file string, k dispatchKernel) []DispatchIssue {
 		report(text, "", "is never run: no exported function, method, init or main function or package variable leads to it")
 	}
 	for _, need := range k.needs {
+		// A gate for AVX2 is a gate for AVX too, so a kernel that needs both needs AVX2.
+		if slices.ContainsFunc(k.needs, func(u featureUse) bool {
+			return u.feature != need.feature && slices.Contains(establishedBy[need.feature], u.feature)
+		}) {
+			continue
+		}
+		flags := append([]string{need.feature}, establishedBy[need.feature]...)
 		needs := fmt.Sprintf("needs %s (%s:%d: %s)", need.feature, filepath.Base(file), need.line, need.text)
 		if fn.Exported() {
 			report(p.fset.Position(fn.Pos()), need.feature, "%s, but it is exported, so another package can call it without a test", needs)
 		}
 		done := map[types.Object]bool{}
 		for _, ref := range p.refs[fn] {
-			if p.gated(ref, establishedBy[need.feature], done) {
+			if p.gated(ref, flags, done) {
 				continue
 			}
 			callers := ""
@@ -518,10 +685,14 @@ func (p *dispatchPackage) earlyOutGuardBefore(list []ast.Stmt, stmt ast.Node, fl
 	return guarded && !slices.ContainsFunc(list, func(s ast.Stmt) bool { return hasBranch(s, token.GOTO) })
 }
 
-// hasBranch reports whether n contains a goto or a fallthrough statement, whichever tok is.
+// hasBranch reports whether n contains a goto or a fallthrough statement, whichever tok is. A
+// fallthrough in a switch inside n belongs to that switch and does not count.
 func hasBranch(n ast.Node, tok token.Token) bool {
 	found := false
 	ast.Inspect(n, func(n ast.Node) bool {
+		if _, ok := n.(*ast.SwitchStmt); ok && tok == token.FALLTHROUGH {
+			return false
+		}
 		br, ok := n.(*ast.BranchStmt)
 		found = found || ok && br.Tok == tok
 		return !found

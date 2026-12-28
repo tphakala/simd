@@ -3,6 +3,7 @@ package asmcheck
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,12 +39,16 @@ func missing(t *testing.T, goarch, asm, src string) string {
 }
 
 const (
+	// VPDPWSSD Y0, Y1, Y2 with the VEX encoding. The assembler gives it the EVEX one.
+	vpdpwssd = "BYTE $0xC4; BYTE $0xE2; BYTE $0x75; BYTE $0x52; BYTE $0xD0"
+
 	avxKernel = "TEXT ·kernel(SB), 4, $0\n\tVADDPS Y0, Y1, Y2\n\tRET\n"
 
 	dispatchPrelude = `package p
 
 import (
 	"example.com/bar"
+	"example.com/cpu"
 	"example.com/foo"
 	"github.com/tphakala/simd/cpu"
 	simdcpu "github.com/tphakala/simd/cpu"
@@ -62,10 +67,12 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "VMOVD AX, X0", "cpu.X86.SSE42", "[AVX]"},
 		{"amd64", "VMOVD AX, X0", "cpu.X86.FMA", "[AVX]"},
 		{"amd64", "VMOVD AX, X0", "cpu.X86.F16C", ""},
+		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.X86.F16C", "[AVX2]"},
 		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.X86.AVX", "[AVX2]"},
 		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.X86.AVX2", ""},
 		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.X86.AVXVNNI", ""},
 		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.X86.AVX512F", ""},
+		{"amd64", "VPADDD Z0, Z1, Z2", "cpu.X86.AVXVNNI", "[AVX512F]"},
 		{"amd64", "VFMADD231PS Y0, Y1, Y2", "cpu.X86.AVX2", "[FMA]"},
 		{"amd64", "VFMADD231PS Y0, Y1, Y2", "cpu.X86.AVX && cpu.X86.FMA", ""},
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX2 && cpu.X86.FMA", "[AVX512F]"},
@@ -73,9 +80,48 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.ARM64.AVX2", "[AVX2]"}, // never set on amd64
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.AVX2", "[BMI2]"},
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.BMI2", ""},
-		{"amd64", "PEXTRQ $1, X0, AX", "true", ""}, // SSE4.1, not the BMI2 instruction PEXTQ
+		{"amd64", "PEXTRQ $1, X0, AX", "cpu.X86.SSE41", ""}, // not the BMI2 instruction PEXTQ
 		{"arm64", "WORD $0x4E228420", "true", "[NEON]"},
 		{"arm64", "WORD $0x4E228420", "cpu.ARM64.DOTPROD", ""},
+
+		// The SSE levels.
+		{"amd64", "MOVSHDUP X0, X1", "cpu.X86.SSE2", "[SSE3]"},
+		{"amd64", "MOVSHDUP X0, X1", "cpu.X86.SSE3", ""},
+		{"amd64", "PSHUFB X0, X1", "cpu.X86.SSE3", "[SSSE3]"},
+		{"amd64", "PSHUFB X0, X1", "cpu.X86.SSSE3", ""},
+		{"amd64", "BLENDPS $1, X0, X1", "cpu.X86.SSSE3", "[SSE41]"},
+		{"amd64", "BLENDPS $1, X0, X1", "cpu.X86.SSE42", ""},
+		{"amd64", "PCMPGTQ X0, X1", "cpu.X86.SSE41", "[SSE42]"},
+		{"amd64", "PCMPGTQ X0, X1", "cpu.X86.AVX", ""},
+		{"amd64", "PEXTRW $1, X0, (AX)", "true", "[SSE41]"},
+		{"amd64", "PEXTRW $1, X0, AX", "true", ""},
+		{"amd64", "POPCNTQ AX, BX", "cpu.X86.SSE42", "[POPCNT]"},
+		{"amd64", "POPCNTQ AX, BX", "cpu.X86.POPCNT", ""},
+		{"amd64", "POPCNTQ AX, BX", "cpu.X86.AVX", ""},
+
+		// Features with only their own flag.
+		{"amd64", "PCLMULQDQ $0, X0, X1", "cpu.X86.AVX512F", "[PCLMULQDQ]"},
+		{"amd64", "PCLMULQDQ $0, X0, X1", "cpu.X86.PCLMULQDQ", ""},
+		{"amd64", "VPCLMULQDQ $0, X0, X1, X2", "cpu.X86.PCLMULQDQ", "[AVX]"},
+		{"amd64", "VCVTPH2PS X0, Y0", "cpu.X86.AVX2", "[F16C]"},
+		{"amd64", "VCVTPH2PS X0, Y0", "cpu.X86.F16C", ""},
+		{"amd64", "VCVTPH2PS X0, Y0", "cpu.X86.AVX512F", ""},
+		{"amd64", "VPCLMULQDQ $0, Z0, Z1, Z2", "cpu.X86.AVX512F", "[PCLMULQDQ]"},
+		{"amd64", vpdpwssd, "cpu.X86.AVX2", "[AVXVNNI]"},
+		{"amd64", vpdpwssd, "cpu.X86.AVXVNNI", ""},
+		{"amd64", strings.Replace(vpdpwssd, "0x52", "0x50", 1), "cpu.X86.AVX2", "[AVXVNNI]"},                                            // VPDPBUSD
+		{"amd64", strings.Replace(vpdpwssd, "0x52", "0x53", 1), "cpu.X86.AVX2", "[AVXVNNI]"},                                            // VPDPWSSDS
+		{"amd64", strings.Replace(vpdpwssd, "0x52", "0x04", 1), "cpu.X86.AVX2", ""},                                                     // VPMADDUBSW
+		{"amd64", strings.Replace(strings.Replace(vpdpwssd, "0x52", "0x50", 1), "0x75", "0x77", 1), "cpu.X86.AVXVNNI", "[AVXVNNIINT8]"}, // VPDPBSSD
+		{"arm64", "VPMULL V0.D1, V1.D1, V2.Q1", "cpu.ARM64.PMULL", ""},
+		{"arm64", "VPMULL2 V0.D2, V1.D2, V2.Q1", "cpu.ARM64.NEON", "[PMULL]"},
+		{"arm64", "VPMULL V0.B8, V1.B8, V2.H8", "cpu.ARM64.NEON", ""},
+		{"arm64", "VPMULL a, b, c", "cpu.ARM64.NEON", "[PMULL]"},     // in a macro
+		{"arm64", "WORD $0x4E829420", "cpu.ARM64.FP16", "[DOTPROD]"}, // SDOT V0.4S, V1.16B, V2.16B
+		{"arm64", "WORD $0x4E829420", "cpu.ARM64.DOTPROD", ""},
+		{"arm64", "WORD $0x4E421420", "true", "[FP16]"}, // FADD V0.8H, V1.8H, V2.8H, one finding without NEON
+		{"arm64", "WORD $0x4E421420", "cpu.ARM64.FP16", ""},
+		{"arm64", "WORD $0x6E42C420", "cpu.ARM64.FP16", "[FCMA]"}, // FCMLA V0.8H, V1.8H, V2.8H, #0
 	} {
 		asm := "TEXT ·kernel(SB), 4, $0\n\t" + tt.instr + "\n\tRET\n"
 		if got := missing(t, tt.goarch, asm, dispatchPrelude+"func D() { if "+tt.gate+" { kernel() } }\n"); got != tt.want {
@@ -86,6 +132,111 @@ func TestCheckDispatchFeatures(t *testing.T) {
 	asm := "#define ADD(a) VPADDD a, a, a\nTEXT ·kernel(SB), 4, $0\n\tVMOVD AX, X0\n\tADD(Y0)\n\tADD(Y1)\n\tRET\n"
 	if got := missing(t, "amd64", asm, dispatchPrelude+"func D() { kernel() }\n"); got != "[AVX2]" {
 		t.Errorf("instruction in a macro: missing %q, want [AVX2]", got)
+	}
+}
+
+// TestInstructionNames pins the names that belong to a feature. One that its pattern loses would pass
+// behind any gate.
+func TestInstructionNames(t *testing.T) {
+	for _, tt := range []struct{ feature, names string }{
+		{"SSE3", "ADDSUBPD ADDSUBPS HADDPD HADDPS HSUBPD HSUBPS LDDQU MOVDDUP MOVSHDUP MOVSLDUP"},
+		{"SSSE3", "PABSB PABSD PABSW PALIGNR PHADDD PHADDSW PHADDW PHSUBD PHSUBSW PHSUBW PMADDUBSW PMULHRSW " +
+			"PSHUFB PSIGNB PSIGND PSIGNW"},
+		{"SSE41", "BLENDPD BLENDPS BLENDVPD BLENDVPS DPPD DPPS EXTRACTPS INSERTPS MOVNTDQA MPSADBW PACKUSDW " +
+			"PBLENDVB PBLENDW PCMPEQQ PEXTRB PEXTRD PEXTRQ PHMINPOSUW PINSRB PINSRD PINSRQ PMAXSB PMAXSD PMAXUD " +
+			"PMAXUW PMINSB PMINSD PMINUD PMINUW PMOVSXBD PMOVSXBQ PMOVSXBW PMOVSXDQ PMOVSXWD PMOVSXWQ PMOVZXBD " +
+			"PMOVZXBQ PMOVZXBW PMOVZXDQ PMOVZXWD PMOVZXWQ PMULDQ PMULLD PTEST ROUNDPD ROUNDPS ROUNDSD ROUNDSS"},
+		{"SSE42", "CRC32B CRC32L CRC32Q CRC32W PCMPESTRI PCMPESTRM PCMPGTQ PCMPISTRI PCMPISTRM"},
+		{"POPCNT", "POPCNTL POPCNTQ POPCNTW"},
+		{"PCLMULQDQ", "PCLMULQDQ VPCLMULQDQ"},
+		{"F16C", "VCVTPH2PS VCVTPS2PH"},
+		{"BMI2", "BZHIL BZHIQ MULXL MULXQ PDEPL PDEPQ PEXTL PEXTQ RORXL RORXQ SARXL SARXQ SHLXL SHLXQ SHRXL SHRXQ"},
+		// Neighbours of the names above that every amd64 CPU has.
+		{"", "MOVNTO MOVSD MOVSS PACKSSLW PACKUSWB PCMPEQL PCMPGTL PEXTRW PINSRW PMADDWL PMAXSW PMAXUB PMINSW " +
+			"PMINUB PMOVMSKB PMULHW PMULLW PMULULQ PSHUFD PSHUFHW PSHUFLW SHUFPS"},
+	} {
+		for name := range strings.FieldsSeq(tt.names) {
+			got := slices.DeleteFunc(x86Features(name+" X0, X1"), func(f string) bool { return f == "AVX" })
+			if strings.Join(got, " ") != tt.feature {
+				t.Errorf("%s needs %q, want %q", name, got, tt.feature)
+			}
+		}
+	}
+}
+
+// TestARM64WordFeature pins what a WORD needs, with words for the variants that the rows of
+// arm64Encodings stand for, and for neighbours of these that need NEON or an extension that is not
+// reported. The comments are the disassembly of objdump.
+func TestARM64WordFeature(t *testing.T) {
+	for _, tt := range []struct {
+		word    uint32
+		feature string
+	}{
+		{0x0E829420, "DOTPROD"}, // SDOT V0.2S, V1.8B, V2.8B
+		{0x6E829420, "DOTPROD"}, // UDOT V0.4S, V1.16B, V2.16B
+		{0x0FA2E020, "DOTPROD"}, // SDOT V0.2S, V1.8B, V2.4B[1]
+		{0x4F82E020, "DOTPROD"}, // SDOT V0.4S, V1.16B, V2.4B[0]
+		{0x6FA2E820, "DOTPROD"}, // UDOT V0.4S, V1.16B, V2.4B[3]
+		{0x0EE0E022, "PMULL"},   // PMULL V2.1Q, V1.1D, V0.1D
+		{0x4EE0E022, "PMULL"},   // PMULL2 V2.1Q, V1.2D, V0.2D
+		{0x0E421420, "FP16"},    // FADD V0.4H, V1.4H, V2.4H
+		{0x4E420C20, "FP16"},    // FMLA V0.8H, V1.8H, V2.8H
+		{0x2EC22420, "FP16"},    // FCMGT V0.4H, V1.4H, V2.4H
+		{0x7EC21420, "FP16"},    // FABD H0, H1, H2
+		{0x0EF8F820, "FP16"},    // FABS V0.4H, V1.4H
+		{0x6EF9F820, "FP16"},    // FSQRT V0.8H, V1.8H
+		{0x0E79D820, "FP16"},    // SCVTF V0.4H, V1.4H
+		{0x4EF9B820, "FP16"},    // FCVTZS V0.8H, V1.8H
+		{0x0EF8C820, "FP16"},    // FCMGT V0.4H, V1.4H, #0.0
+		{0x4E30F820, "FP16"},    // FMAXV H0, V1.8H
+		{0x0EB0C820, "FP16"},    // FMINNMV H0, V1.4H
+		{0x5E30D820, "FP16"},    // FADDP H0, V1.2H
+		{0x0F021020, "FP16"},    // FMLA V0.4H, V1.4H, V2.H[0]
+		{0x4F025020, "FP16"},    // FMLS V0.8H, V1.8H, V2.H[0]
+		{0x4F329820, "FP16"},    // FMUL V0.8H, V1.8H, V2.H[7]
+		{0x7F129020, "FP16"},    // FMULX H0, H1, V2.H[1]
+		{0x4F1FE420, "FP16"},    // SCVTF V0.8H, V1.8H, #1
+		{0x6F1FE420, "FP16"},    // UCVTF V0.8H, V1.8H, #1
+		{0x0F10FC20, "FP16"},    // FCVTZS V0.4H, V1.4H, #16
+		{0x6F1FFC20, "FP16"},    // FCVTZU V0.8H, V1.8H, #1
+		{0x0F03FE00, "FP16"},    // FMOV V0.4H, #1.0
+		{0x4F03FE00, "FP16"},    // FMOV V0.8H, #1.0
+		{0x2E42CC20, "FCMA"},    // FCMLA V0.4H, V1.4H, V2.4H, #90
+		{0x6E42C420, "FCMA"},    // FCMLA V0.8H, V1.8H, V2.8H, #0
+		{0x2E42E420, "FCMA"},    // FCADD V0.4H, V1.4H, V2.4H, #90
+		{0x6E42F420, "FCMA"},    // FCADD V0.8H, V1.8H, V2.8H, #270
+		{0x2F623020, "FCMA"},    // FCMLA V0.4H, V1.4H, V2.H[1], #90
+		{0x6F627820, "FCMA"},    // FCMLA V0.8H, V1.8H, V2.H[3], #270
+		{0x6E82CC20, "FCMA"},    // FCMLA V0.4S, V1.4S, V2.4S, #90
+		{0x6E82D420, "FCMA"},    // FCMLA V0.4S, V1.4S, V2.4S, #180
+		{0x6F821020, "FCMA"},    // FCMLA V0.4S, V1.4S, V2.S[0], #0
+		{0x6E82E420, "FCMA"},    // FCADD V0.4S, V1.4S, V2.4S, #90
+		{0x6EC2E420, "FCMA"},    // FCADD V0.2D, V1.2D, V2.2D, #90
+		{0x1EE22820, "FP16"},    // FADD H0, H1, H2
+		{0x1FC20C20, "FP16"},    // FMADD H0, H1, H2, H3
+		{0x1EE24820, "FP16"},    // FMAX H0, H1, H2
+		{0x1EE04020, "FP16"},    // FMOV H0, H1
+		{0x1EE20020, "FP16"},    // SCVTF H0, W1
+		{0x9EF80020, "FP16"},    // FCVTZS X0, H1
+		{0x1EE70020, "FP16"},    // FMOV H0, W1
+		{0x1E23C020, ""},        // FCVT H0, S1
+		{0x1EE24020, ""},        // FCVT S0, H1
+		{0x1EE2C020, ""},        // FCVT D0, H1
+		{0x0E217820, ""},        // FCVTL V0.4S, V1.4H
+		{0x4E217820, ""},        // FCVTL2 V0.4S, V1.8H
+		{0x0E216820, ""},        // FCVTN V0.4H, V1.4S
+		{0x0E22E020, ""},        // PMULL V0.8H, V1.8B, V2.8B
+		{0x4E22D420, ""},        // FADD V0.4S, V1.4S, V2.4S
+		{0x4E62D420, ""},        // FADD V0.2D, V1.2D, V2.2D
+		{0x4E62B420, ""},        // SQDMULH V0.8H, V1.8H, V2.8H
+		{0x6E428420, ""},        // SQRDMLAH V0.8H, V1.8H, V2.8H, of RDM, which is not reported
+		{0x6E42FC20, ""},        // BFDOT V0.4S, V1.8H, V2.8H, of BF16, which is not reported
+		{0x6F520020, ""},        // MLA V0.8H, V1.8H, V2.H[1]
+		{0x4F008420, ""},        // MOVI V0.8H, #1
+	} {
+		if got := arm64WordFeature(tt.word); got != tt.feature {
+			t.Errorf("%#08x needs %q, want %q", tt.word, got, tt.feature)
+		}
 	}
 }
 
@@ -165,6 +316,10 @@ func D(n int) { if ok && n > 8 { kernel() } }`, ""},
 func D(v bool) { switch v { case cpu.X86.AVX: kernel() } }`, ungated},
 		{"a case entered by fallthrough", `
 func D(n int) { switch { case n > 8: goto next; next: fallthrough; case cpu.X86.AVX: kernel() } }`, ungated},
+		{"a case entered by fallthrough behind a switch", `
+func D(n int) { switch { case n > 8: switch { case n > 9: fallthrough; default: }; next: fallthrough; case cpu.X86.AVX: kernel() } }`, ungated},
+		{"a case behind one with a fallthrough inside a switch", `
+func D(n int) { switch { case n > 8: switch { case n > 9: fallthrough; default: }; case cpu.X86.AVX: kernel() } }`, ""},
 		{"a case list where every expression is a gate", `
 func D(n int) { switch { case cpu.X86.AVX && n > 8, cpu.X86.AVX: kernel() } }`, ""},
 		{"a case list with one ungated expression", `
@@ -206,6 +361,8 @@ func D() { kernel(); if !cpu.X86.AVX { return } }`, ungated},
 func D() { if !cpu.X86.AVX { panic("no AVX") }; kernel() }`, ""},
 		{"a goto over an early return", `
 func D(n int) { if n > 8 { goto run }; if !cpu.X86.AVX { return }; run: kernel() }`, ungated},
+		{"a goto in a switch over an early return", `
+func D(n int) { switch { case n > 8: goto run }; if !cpu.X86.AVX { return }; run: kernel() }`, ungated},
 
 		{"the kernel as its own condition", `
 func D() { if kernel() { kernel() } }`, ungated + ungated},
@@ -346,8 +503,8 @@ func TestCheckDispatchReadsTheBuild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 15 {
-			t.Errorf("%s: got %v, want one finding in line 15 of dispatch.go", goarch, issues)
+		if len(issues) != 1 || filepath.Base(issues[0].Pos.Filename) != "dispatch.go" || issues[0].Pos.Line != 16 {
+			t.Errorf("%s: got %v, want one finding in line 16 of dispatch.go", goarch, issues)
 		}
 	}
 }
@@ -360,9 +517,25 @@ func TestCheckDispatchUnreadable(t *testing.T) {
 		{"static function with a middle dot", "amd64", avxKernel + "\tRET; TEXT ·help<>(SB), 4, $0\n\tRET\n", src, "static functions"},
 		{"call", "amd64", "TEXT ·kernel(SB), 4, $0\n\tCALL ·other(SB)\n\tRET\n", src, "CALL"},
 		{"jump to another function", "amd64", "TEXT ·kernel(SB), 4, $0\n\tJMP ·other(SB)\n", src, "not a label"},
+		{"return into another function", "amd64", "TEXT ·kernel(SB), 4, $0\n\tRET ·other(SB)\n", src, "line 2"},
 		{"no assembly for the target", "amd64", "//go:build arm64\n\n" + avxKernel, src, "no assembly file"},
 		{"syntax error", "amd64", avxKernel, src + "}", "p.go:"},
 		{"another architecture", "riscv64", avxKernel, src, "riscv64"},
+		{"hand encoding from an expression", "arm64", "TEXT ·kernel(SB), 4, $0\n\tWORD $(1<<8)\n\tRET\n", src, "line 2"},
+		{"header with unknown macros", "arm64", "#include \"m_arm64.h\"\n" + avxKernel, src, "line 1"},
+		{"static function", "arm64", avxKernel + "TEXT help<>(SB), 4, $0\n\tRET\n", src, "line 4"},
+		{"static function behind a kernel in its line", "arm64", "TEXT ·kernel(SB), 4, $0; RET; TEXT ·help<>(SB), 4, $0\n\tRET\n", src, "line 1"},
+		{"function behind another statement", "arm64", "\tNOP; TEXT ·kernel(SB), 4, $0\n\tRET\n", src, "line 1"},
+		{"function from a macro", "arm64", "#define KERNEL(name) TEXT name(SB), 4, $0; RET\nKERNEL(·kernel)\n", src, "line 1"},
+		{"function in the body of a macro", "arm64", "#define KERNEL \\\nTEXT ·kernel(SB), 4, $0; RET\nKERNEL\n", src, "line 2"},
+		{"macro that stands for TEXT", "arm64", "#define FN TEXT\nFN ·kernel(SB), 4, $0\n\tRET\n", src, "line 1"},
+		{"jump to another kernel", "arm64", "TEXT ·kernel(SB), 4, $0\n\tB ·other(SB)\n", src, "line 2"},
+		{"jump with blanks", "arm64", "TEXT ·kernel(SB), 4, $0\n\tNOP; JMP ·other + 0 ( SB )\n", src, "line 2"},
+		{"return into another kernel", "arm64", "TEXT ·kernel(SB), 4, $0\n\tRET ·other(SB)\n", src, "line 2"},
+		{"call of another kernel", "arm64", "TEXT ·kernel(SB), 4, $0\n\tBL ·other(SB)\n\tRET\n", src, "line 2"},
+		{"jump in the line of the TEXT", "arm64", "TEXT ·kernel(SB), 4, $0; B ·other(SB)\n", src, "line 1"},
+		{"call in a macro", "arm64", "#define HELP NOP; CALL ·other(SB)\n" + avxKernel, src, "line 1"},
+		{"block comment", "arm64", "TEXT ·kernel(SB), 4, $0\n\tWORD $1 /* a */\n\tRET\n", src, "line 2"},
 	} {
 		_, err := checkFiles(t, "linux", tt.goarch, map[string]string{"p.s": tt.asm, "p.go": tt.src})
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -372,14 +545,19 @@ func TestCheckDispatchUnreadable(t *testing.T) {
 	if got := missing(t, "amd64", avxKernel, "package p\n"); got != "[]" {
 		t.Errorf("kernel without a Go declaration: missing %q, want a finding without a feature", got)
 	}
-	// Only a kernel of the same file runs a static function, so the check leaves it out on arm64.
-	static := "TEXT ·kernel(SB), 4, $0\n\tRET\nTEXT ·help<>(SB), 4, $0\n\tRET\n"
-	if got := missing(t, "arm64", static, src); got != "[NEON]" {
-		t.Errorf("static function on arm64: missing %q, want only [NEON] for the kernel beside it", got)
-	}
-	// The arm64 scan does not expand macros, so it does not see that this one makes a TEXT line.
-	asm := "#define KERNEL(name) TEXT name(SB), 4, $0; RET\nKERNEL(·kernel)\n"
-	if got := missing(t, "arm64", asm, src); got != "[]" {
-		t.Errorf("TEXT line from a macro: missing %q, want a finding without a feature", got)
+	// The check does not expand macros on arm64, so what one needs counts for every kernel. What another
+	// kernel needs does not.
+	const macro = "#define SDOT \\ // a comment\n\tVMOV V0.B16, V1.B16 \\\n\tWORD $0x4E829420\n"
+	other := src + "func other()\nfunc E() { if cpu.ARM64.DOTPROD { other() } }\n"
+	for _, tt := range []struct{ between, want string }{
+		{macro, "[DOTPROD]"},
+		{strings.Replace(macro, "WORD $0x4E829420", "RET", 1), "[NEON]"},
+		{"TEXT_loop:\n\tWORD $0x4E829420\n\tB TEXT_loop\n", "[NEON]"},
+	} {
+		asm := "#include \"textflag.h\"\n#include \"go_asm.h\"\n#define NOP2 NOP; \\\n\tNOP\n" +
+			"TEXT ·other(SB), 4, $0\n\tWORD $0x4E829420\n\tRET\n" + tt.between + "TEXT ·kernel(SB), 4, $0\n\tRET\n"
+		if got := missing(t, "arm64", asm, other); got != tt.want {
+			t.Errorf("%q before the kernel: missing %q, want %q", tt.between, got, tt.want)
+		}
 	}
 }
