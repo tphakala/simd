@@ -48,14 +48,14 @@ type vecMatCase struct{ r, c, pad, off int }
 // vecMatShapes returns the consumer shapes plus a ladder across every block
 // boundary of every path.
 func vecMatShapes() []vecMatCase {
-	shapes := make([]vecMatCase, 0, 128)
+	shapes := make([]vecMatCase, 0, 160)
 	shapes = append(shapes,
 		vecMatCase{64, 32, 0, 0}, vecMatCase{36, 32, 0, 0}, vecMatCase{36, 18, 0, 0}, vecMatCase{62, 62, 0, 0},
 		vecMatCase{59, 59, 3, 0}, vecMatCase{41, 41, 3, 0}, vecMatCase{39, 39, 5, 0}, vecMatCase{44, 44, 0, 0},
 		vecMatCase{36, 32, 0, 1}, vecMatCase{59, 59, 3, 1}, vecMatCase{39, 39, 5, 1},
 	)
 	for _, c := range []int{1, 2, 3, 4, 5, 8, 12, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 128, 129} {
-		for _, r := range []int{1, 7} {
+		for _, r := range []int{1, 2, 7} {
 			for _, pad := range []int{0, 3} {
 				shapes = append(shapes, vecMatCase{r, c, pad, 0})
 			}
