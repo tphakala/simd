@@ -68,6 +68,20 @@ func TestX86InstrLevelClassification(t *testing.T) {
 		{"VMOVUPS.Z (SI), K1, Y0", X86LevelAVX512},
 		{"VADDPS.BCST (SI), Y1, Y2", X86LevelAVX512},
 
+		// Other spellings that the assembler takes: A: B for B, A, blanks around the dot
+		// of a suffix, and no blank in front of an operand that starts with a sign.
+		{"VBROADCASTSS Y1: X0", X86LevelAVX2},
+		{"VBROADCASTSS Y1 : (X0)", X86LevelAVX},
+		{"KMOVW K1: K2", X86LevelAVX512},
+		{"VADDSS . RN_SAE X0, X1, X2", X86LevelAVX512},
+		{"VPADDD(DI), Y1, Y2", X86LevelAVX2},
+		{"VPSRLD$1, Y1, Y2", X86LevelAVX2},
+		{"VPADDD-8(DI), Y1, Y2", X86LevelAVX2},
+		{"VMOVUPS K1: ':'(SI), X0", X86LevelAVX512}, // the quoted colon is a number
+		// Not an instruction: another name, and the call of a macro.
+		{"VPADDDfoo(DI), Y1, Y2", X86LevelAVX},
+		{"VPSTEP(Y0, Y1)", X86LevelAVX},
+
 		// A symbol that merely happens to be named K1 is not an opmask operand.
 		{"MOVOU K1<>(SB), X1", X86LevelAVX},
 		{"VMOVUPS zmm_const<>(SB), Y1", X86LevelAVX},
@@ -218,21 +232,24 @@ func TestScanX86SourceTakesLevelMaximum(t *testing.T) {
 }
 
 // TestScanX86SourceSplitsStatements pins that several statements on one line,
-// separated by ";", are each classified. i16 writes its hand-encoded AVX-VNNI
-// instruction that way, so classifying only the first statement would hide the
-// rest as though they were operands.
+// separated by ";", are each classified, also behind labels and next to a TEXT.
+// i16 writes its hand-encoded AVX-VNNI instruction that way, so classifying only
+// the first statement would hide the rest as though they were operands.
 func TestScanX86SourceSplitsStatements(t *testing.T) {
-	const src = `TEXT ·joinedAVX(SB), NOSPLIT, $0-0
-    MOVQ AX, BX; VPADDD Y1, Y2, Y3
-    RET
-`
-	kernels := ScanX86Source(src)
-	if len(kernels) != 1 {
-		t.Fatalf("got %d kernels, want 1", len(kernels))
-	}
-	if kernels[0].Level != X86LevelAVX2 {
-		t.Errorf("Level = %v, want %v; the second statement on the line was not "+
-			"classified", kernels[0].Level, X86LevelAVX2)
+	const text = "TEXT ·f(SB), NOSPLIT, $0-0"
+	for _, src := range []string{
+		text + "\n    MOVQ AX, BX; VPADDD Y1: Y2, Y3\n    RET",
+		text + "\nloop: VPADDD Y1: Y2, Y3\n    RET",
+		text + "\n#define M \\\n    VPADDD Y1: Y2, Y3 \\\n    RET",
+		text + "\n    NOP; é: a·b.c : _:VPADDD Y1: Y2, Y3\n    RET",
+		text + "; VPADDD Y1: Y2, Y3\n    RET",
+		"TEXT ·e(SB), NOSPLIT, $0-0\n    RET; l: " + text + "\n    VPADDD Y1: Y2, Y3\n    RET",
+	} {
+		kernels := ScanX86Source(src)
+		f := kernels[len(kernels)-1]
+		if f.Name != "f" || f.Level != X86LevelAVX2 || !f.NeedsAVX() || len(f.Uses) != 1 || f.Uses[0].Text != "VPADDD Y1: Y2, Y3" {
+			t.Errorf("%s\ngot %+v for the last kernel, want f at AVX2 with the VPADDD as it is written", src, f)
+		}
 	}
 }
 

@@ -303,8 +303,10 @@ func x86Features(instr string) []string {
 	if feature, _ := x86InstrFeature(instr); feature != "" {
 		features = append(features, string(feature))
 	}
+	mnem, _, operands := splitX86Instr(instr)
+	canonical := mnem + " " + operands
 	for _, x := range x86Instructions {
-		if x.re.MatchString(instr) {
+		if x.re.MatchString(canonical) {
 			features = append(features, x.feature)
 		}
 	}

@@ -80,7 +80,7 @@ func TestScanX86UpperState(t *testing.T) {
 			// (the 0xC4 prefix has bit 2 set too) or ignores the bit.
 			name: "wide C4 run with no textual Y operand",
 			src: upperSrc(text,
-				"    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; BYTE $0x52; BYTE $0xE0",
+				"    BYTE $0xC4; BYTE$0xE2; BYTE $0x75; BYTE $0x52; BYTE $0xE0",
 				"    MOVQ X4, AX",
 				"    VZEROUPPER",
 				"    RET"),
@@ -317,6 +317,9 @@ func TestScanX86UpperStateLegacyClassification(t *testing.T) {
 		{"MOVQ X0<>(SB), AX", false},      // a symbol spelled like a register
 		{"L : MOVQ X0, AX", true},         // Go allows a blank before the colon
 		{"DATA .x.é : MOVQ X0, AX", true}, // and drops the suffixes of a label
+		{"é: a·b: MOVQ X0, AX", true},
+		{"MOVQ (DI): X0", true}, // MOVQ X0, (DI)
+		{"MOVQ(DI), X0", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.stmt, func(t *testing.T) {
@@ -366,6 +369,7 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"macro used inside a statement with a carriage return", upperSrc("#define OFF(x) 8", text, "    MOVQ OFF\r(SI), AX", "    RET"), "line 3: MOVQ OFF\r(SI), AX: macro OFF used inside"},
 		{"self-recursive macro", upperSrc("#define R(a) R(a)", text, "    R(X0)", "    RET"), "line 3: macro R nests deeper"},
 		{"macros that expand to too much text", upperSrc("#define G(a) NOP;"+strings.Repeat(" ", maxMacroText/2)+"NOP", "#define F(a) G(a); G(a)", text, "    F(AX)", "    RET"), "line 4: macro G: the source expands to more"},
+		{"name that starts like an instruction", upperSrc(text, "    MOVQfoo(SB), AX", "    RET"), "line 2: MOVQfoo(SB), AX: not an instruction"},
 		{"undefined macro-like statement", upperSrc(text, "    FOO(X0)", "    RET"), "line 2: FOO(X0): not an instruction"},
 		{"duplicate label", upperSrc(text, "a: NOP", "a: RET"), "line 3: duplicate label a"},
 		{"TEXT without the interpunct", upperSrc("TEXT helper<>(SB), NOSPLIT, $0", "    RET"), "line 1: TEXT helper<>(SB), NOSPLIT, $0: TEXT symbol without"},

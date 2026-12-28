@@ -127,7 +127,7 @@ var (
 	// upperLabelRe matches a label at the start of a statement. Go allows blanks before
 	// the colon and drops suffixes, so DATA.x : is the label DATA. With an operand in
 	// front of the colon it is an instruction.
-	upperLabelRe = regexp.MustCompile(`^([A-Za-z_]\w*)(?:\s*\.\s*[\p{L}\p{Nd}_·∕]+)*\s*:`)
+	upperLabelRe = regexp.MustCompile(`^([\p{L}_·∕][\p{L}\p{Nd}_·∕]*)(?:\s*\.\s*[\p{L}\p{Nd}_·∕]+)*\s*:`)
 	// upperIdentRe matches a whole identifier.
 	upperIdentRe = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 	// upperTokenRe splits text into identifier and number tokens the way Go's
@@ -449,7 +449,7 @@ func (p *upperParser) addStmts(text string, line int, macro string, depth int) e
 		if stmt == "" {
 			continue
 		}
-		first := strings.Fields(stmt)[0]
+		mnem, _, _ := splitX86Instr(stmt)
 		name, args := "", ""
 		if m := upperInvocationRe.FindStringSubmatch(stmt); m != nil {
 			name, args = m[1], m[3]
@@ -458,7 +458,7 @@ func (p *upperParser) addStmts(text string, line int, macro string, depth int) e
 			if err := p.rejectMacros(stmt, line); err != nil {
 				return err
 			}
-			if first == mnemBYTE {
+			if mnem == mnemBYTE {
 				group = append(group, stmt)
 				continue
 			}
@@ -470,7 +470,7 @@ func (p *upperParser) addStmts(text string, line int, macro string, depth int) e
 		switch {
 		case p.macros[name] != nil:
 			err = p.expand(name, args, line, macro, depth)
-		case first == mnemTEXT && macro == "":
+		case mnem == mnemTEXT && macro == "":
 			err = p.startText(stmt, line)
 		default:
 			err = p.statement(stmt, line, macro)
@@ -538,11 +538,10 @@ func (p *upperParser) expand(name, argText string, line int, outer string, depth
 // statement that places no instruction, or an error for one the check does not
 // model.
 func classifyUpperStmt(stmt string) (n upperNode, emit bool, err error) {
-	m := instrRe.FindStringSubmatch(stmt)
-	if m == nil {
+	mnem, _, operands := splitX86Instr(stmt)
+	if mnem == "" {
 		return n, false, errors.New("not an instruction the check recognizes")
 	}
-	mnem, operands := m[1], strings.TrimSpace(m[3])
 	if upperNoNodeMnemonics[mnem] {
 		return n, false, nil
 	}

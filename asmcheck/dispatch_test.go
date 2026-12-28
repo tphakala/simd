@@ -95,6 +95,7 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "PCMPGTQ X0, X1", "cpu.X86.SSE41", "[SSE42]"},
 		{"amd64", "PCMPGTQ X0, X1", "cpu.X86.AVX", ""},
 		{"amd64", "PEXTRW $1, X0, (AX)", "true", "[SSE41]"},
+		{"amd64", "PEXTRW $1, (AX): X0", "true", "[SSE41]"},
 		{"amd64", "PEXTRW $1, X0, AX", "true", ""},
 		{"amd64", "POPCNTQ AX, BX", "cpu.X86.SSE42", "[POPCNT]"},
 		{"amd64", "POPCNTQ AX, BX", "cpu.X86.POPCNT", ""},
