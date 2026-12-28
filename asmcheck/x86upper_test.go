@@ -361,6 +361,7 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"instruction from a macro before the first TEXT", upperSrc("#define M(a) MOVQ a, BX", "M(AX)", text, "    RET"), "line 2: MOVQ AX, BX: statement before the first TEXT"},
 		{"block comment", upperSrc(text, "    /* x */ NOP", "    RET"), "line 2: block comments"},
 		{"BYTE run that is not VEX3", upperSrc(text, "    BYTE $0x66; BYTE $0x48; BYTE $0x0F; BYTE $0x7E; BYTE $0xC0", "    RET"), "line 2: BYTE run starts with 0x66"},
+		{"BYTE run with a label in the middle", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; a: BYTE $0x52; BYTE $0xE0", "    RET"), "line 2: BYTE run of 3 bytes"},
 		{"BYTE run with an instruction in the middle", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; NOP; BYTE $0x52; BYTE $0xE0", "    RET"), "line 2: BYTE run of 3 bytes"},
 		{"C4 run of the wrong length", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2", "    RET"), "line 2: BYTE run of 2 bytes"},
 		{"C4 run with a memory ModR/M", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; BYTE $0x52; BYTE $0x20", "    RET"), "line 2: BYTE run has a memory-form ModR/M"},
