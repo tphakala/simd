@@ -136,10 +136,10 @@ var (
 	// upperInvocationRe matches a statement that is exactly NAME or NAME(args).
 	// Go's lexer allows whitespace before the parenthesis.
 	upperInvocationRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(\((.*)\))?$`)
-	// upperDefineRe matches a #define and captures the name, the parenthesized
-	// parameter list (empty for an object-like macro) and the rest of the line. The
-	// rest is set apart, or N·x would define N, and N(a without the end of the list too.
-	upperDefineRe = regexp.MustCompile(`^#define\s+([A-Za-z_]\w*)(\(([^)]*)\))?([\s\\].*)?$`)
+	// upperDefineRe matches a #define and captures the name, the parameters and the
+	// rest of the line behind the list, or behind the name of a macro without one. That
+	// name has to be set apart from the rest, or N·x and N(a would define N.
+	upperDefineRe = regexp.MustCompile(`^#define\s+([A-Za-z_]\w*)(?:\(([^)]*)\)(.*)|([\s\\].*)?)$`)
 )
 
 type upperState uint8
@@ -295,12 +295,12 @@ func (p *upperParser) define(lines []string, i int, line string) (int, error) {
 	if p.macros[name] != nil {
 		return i, fmt.Errorf("line %d: macro %s is defined twice", i+1, name)
 	}
-	params, err := parseMacroParams(m[3])
+	params, err := parseMacroParams(m[2])
 	if err != nil {
 		return i, fmt.Errorf("line %d: macro %s: %w", i+1, name, err)
 	}
 	mac := &upperMacro{params: params}
-	rest := strings.TrimSpace(m[4])
+	rest := strings.TrimSpace(m[3] + m[4]) // one of them is empty
 	for {
 		cont := strings.HasSuffix(rest, `\`)
 		if cont {
