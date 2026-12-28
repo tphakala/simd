@@ -27,7 +27,8 @@ type X86UpperIssue struct {
 	// line of the outermost invocation in the TEXT. The end of the TEXT takes the
 	// line of its last instruction.
 	Line int
-	// Text is the statement as expanded, or "(end of TEXT)".
+	// Text is the statement as expanded, with "" for any text in quotes, or
+	// "(end of TEXT)".
 	Text string
 	// Kind classifies the finding.
 	Kind X86UpperIssueKind
@@ -134,6 +135,8 @@ var (
 	// and the division slash, so ·foo, pkg·foo and a∕b·foo are single tokens,
 	// and a number such as 0xF5 is one token.
 	upperTokenRe = regexp.MustCompile(`\p{Nd}[\p{L}\p{Nd}_·∕]*|[\p{L}_·∕][\p{L}\p{Nd}_·∕]*`)
+	// upperQuotedRe matches a string or a character with its quotes.
+	upperQuotedRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
 	// upperInvocationRe matches a statement that is exactly NAME or NAME(args).
 	// Go's lexer allows whitespace before the parenthesis.
 	upperInvocationRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(\((.*)\))?$`)
@@ -234,6 +237,12 @@ func ScanX86UpperState(src string) ([]X86UpperKernel, error) {
 func parseX86Texts(src string) ([]*upperText, error) {
 	p := &upperParser{macros: map[string]*upperMacro{}, cur: &upperText{labels: map[string]int{}}}
 	lines := strings.Split(src, "\n")
+	for i, line := range lines {
+		// Text in quotes can hold a semicolon, a // or the name of a macro.
+		if !strings.HasPrefix(strings.TrimSpace(line), "#include") {
+			lines[i] = upperQuotedRe.ReplaceAllString(line, `""`)
+		}
+	}
 	for i := 0; i < len(lines); i++ {
 		line, err := upperStripLine(lines[i], i+1)
 		if err != nil {
