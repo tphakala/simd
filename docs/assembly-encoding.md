@@ -143,8 +143,7 @@ rationale:
 - **Dispatch versus body** (`TestKernelDispatch`, `asmcheck.CheckDispatch`, #200, #201).
   The Go guard selecting a kernel must actually require every feature in its body, checked
   by dominance over the dispatch rather than by the word appearing somewhere in the
-  function. On amd64 those are AVX, AVX2, AVX-512 with a ZMM or mask operand or a suffix
-  such as `.Z`, FMA3 and BMI2, and on arm64 it is NEON for every kernel. FMA3 needs its own
+  function. The doc comment of `CheckDispatch` lists the features. FMA3 needs its own
   conjunct, and it does not stand in for AVX (#350). A kernel that never runs fails as well.
 - **Upper state** (`TestAmd64KernelUpperState`, `asmcheck_amd64_upper_test.go`,
   #327). No legacy-encoded XMM instruction (`MOVQ X0, AX`, `PXOR X1, X1`) may run
@@ -164,7 +163,8 @@ same test flagged in the ARM64 FMA caveat above).
   `TEXT` above it. Keep the loads of arguments out of macros.
 - `TestAmd64KernelISALevel` does not expand macros. A kernel named `...AVX` whose AVX2
   instructions all sit in macros passes it. The dispatch and upper-state checks do expand
-  them, labels and jumps included.
+  them on amd64, labels and jumps included. On arm64 the dispatch check counts what a macro
+  needs for every kernel of the file.
 - `TestNoFMAContract` does not expand macros either, so a fused instruction inside one
   escapes it. List a file whose arithmetic sits in macros in `singleRoundingFiles`, where
   `TestNoFMAInSingleRoundingFiles` reads every line, `#define` bodies included.
