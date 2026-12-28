@@ -465,7 +465,12 @@ func ConvolveDecimate(dst, signal, kernel []float32, factor, phase int) {
 	if n == 0 {
 		return
 	}
-	convolveDecimate32(dst[:n], signal, kernel, factor, phase)
+	dst = dst[:n]
+	if (n-1)*kLen > convolveMaxProducts {
+		convolveDecimateLong(dst, signal, kernel, factor, phase)
+		return
+	}
+	convolveDecimate32(dst, signal, kernel, factor, phase)
 }
 
 // AccumulateAdd adds src to dst starting at offset: dst[offset:offset+len(src)] += src.
@@ -864,8 +869,13 @@ func ConvolveValidMulti(dsts [][]float32, signal []float32, kernels [][]float32)
 //
 // Each output element is a SIMD dot product; the abs-max is fused into the pass,
 // so there is no scratch buffer and no second scan over an output array. This is
-// the peak-detection / true-peak primitive. a is read-only; the call allocates
-// nothing.
+// the peak-detection / true-peak primitive. signal and kernel are read-only; the
+// call allocates nothing.
+//
+// NaN handling: a NaN among the outputs, which infinite or very large input can also
+// give, makes the result depend on the CPU and on the length of signal. It can be NaN,
+// or a peak that misses some of the other outputs. Callers needing strict NaN semantics
+// should check the output of [ConvolveValid].
 func ConvolveValidMaxAbs(signal, kernel []float32) float32 {
 	if len(kernel) == 0 || len(signal) < len(kernel) {
 		return 0
@@ -879,6 +889,8 @@ func ConvolveValidMaxAbs(signal, kernel []float32) float32 {
 // get back the peak of the reconstructed signal in one call. Returns 0 when
 // kernels is empty, the first kernel is empty, or len(signal) is shorter than the
 // kernel length. The call allocates nothing.
+//
+// NaN handling: see [ConvolveValidMaxAbs]. A kernel whose maximum is NaN is skipped.
 //
 // Panics if the kernels do not all share one length, matching [ConvolveValidMulti].
 func ConvolveValidMaxAbsMulti(signal []float32, kernels [][]float32) float32 {

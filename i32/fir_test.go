@@ -2,6 +2,7 @@ package i32
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -508,6 +509,22 @@ func TestFIRSymValidQ15_TwoPairs(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// TestFIRValidQ15_OutputsAroundParts does for firValidQ15Long what the next test does for
+// firSymValidQ15Long. dst has room for more outputs, and the rest of it has to stay as it was.
+func TestFIRValidQ15_OutputsAroundParts(t *testing.T) {
+	for _, c := range []struct{ taps, part int }{{3, 21840}, {4, 1 << 14}, {1 << 13, 128}} {
+		x, taps := genI32(2*c.part+7+c.taps-1, 166), genI16(c.taps, 167)
+		all := make([]int32, 2*c.part+7)
+		firValidQ15Oracle(all, x, taps)
+		for _, n := range []int{c.part - 1, c.part, c.part + 1, 2 * c.part, 2*c.part + 7} {
+			dst := slices.Repeat([]int32{-31337}, n+3)
+			want := slices.Concat(all[:n], dst[n:])
+			FIRValidQ15(dst, x[:n+c.taps-1], taps)
+			equalI32(t, fmt.Sprintf("%d taps, %d outputs", c.taps, n), dst, want)
 		}
 	}
 }

@@ -234,6 +234,10 @@ VEX form is `VMOVQ`; `VMOVD` moves 32 bits.
 - Zero allocations: every operation writes into caller-provided slices.
 - Public `XxxScale`/`Xxx` functions validate inputs and clamp `n := min(len(dst), ...)`;
   the `Unsafe` variants skip bounds reconciliation.
+- The runtime cannot stop a goroutine inside a kernel, so a garbage collection waits for it. A new
+  function whose work is the product of two lengths needs a stack check between the parts of a
+  long call, as in `convolveValidMaxAbsLong`, and a `LongCallCanBeStopped` test
+  (`internal/stoptest`). Some older functions, such as `f64.VecMat`, have neither yet.
 - `golangci-lint run ./...` runs with `new: false` (lints the whole tree), so
   dupl/goconst/mnd/modernize all apply to new code.
 - Issues are tracked on GitHub (this repo), not elsewhere.

@@ -1121,8 +1121,9 @@ each window's reduce, so it removes the per-output dispatch and slice-header
 overhead, the per-output store to a scratch buffer, and the separate scalar
 abs-max scan a consumer writes today. The inner dot replicates `dotProduct`
 exactly, so the peak is bit-identical to `ConvolveValid` into a temporary slice
-followed by a `MaxAbs` over it. Versus that materialized baseline (and the
-Go-level fusion that just loops over `dotProduct`), the fused kernel runs roughly
+followed by a `MaxAbs` over it, as long as no output is NaN. Versus that
+materialized baseline (and the Go-level fusion that just loops over
+`dotProduct`), the fused kernel runs roughly
 1.4x-2.2x faster for 16-64 tap kernels, the largest win at short kernels where
 the per-output overhead dominates the MAC work (AVX2; FMA-less CPUs use the SSE
 kernel, ARM64 uses NEON). `ConvolveValidMaxAbsMulti` takes the N phase kernels of

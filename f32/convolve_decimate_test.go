@@ -3,6 +3,7 @@ package f32
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 )
 
@@ -251,6 +252,33 @@ func TestConvolveDecimate_MatchesDotProductUnsafe(t *testing.T) {
 							kLen, factor, phase, sigLen, dst[last], last)
 					}
 				}
+			}
+		}
+	}
+}
+
+// TestConvolveDecimate_OutputsAroundParts covers calls around one and two parts of
+// convolveDecimateLong. The first tap is 1 and the others are 0, so each output is one element of
+// signal. dst has room for more outputs, and the rest of it has to stay as it was. The second filter
+// is so long that a part has one output.
+func TestConvolveDecimate_OutputsAroundParts(t *testing.T) {
+	const factor, phase, untouched = 3, 1, -1
+	for _, c := range []struct{ taps, part int }{{32, convolveMaxProducts / 32}, {convolveMaxProducts + 1, 1}} {
+		kernel := make([]float32, c.taps)
+		kernel[0] = 1
+		for _, n := range []int{c.part, c.part + 1, c.part + 2, 2 * c.part, 2*c.part + 7} {
+			signal := make([]float32, phase+(n-1)*factor+c.taps)
+			for i := range signal {
+				signal[i] = float32(i)
+			}
+			dst := slices.Repeat([]float32{untouched}, n+3)
+			want := slices.Clone(dst)
+			for i := range n {
+				want[i] = signal[phase+i*factor]
+			}
+			ConvolveDecimate(dst, signal, kernel, factor, phase)
+			if !slices.Equal(dst, want) {
+				t.Errorf("%d taps, %d outputs: wrong output", c.taps, n)
 			}
 		}
 	}

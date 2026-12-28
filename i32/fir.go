@@ -49,7 +49,12 @@ func FIRValidQ15(dst, x []int32, taps []int16) {
 	}
 	// x and taps are passed whole: the kernel reads the sliding window x[i+j] up
 	// to index n-1+len(taps)-1 <= len(x)-1, so x must not be pre-sliced to n.
-	firValidQ15I32(dst[:n], x, taps)
+	dst = dst[:n]
+	if hi, products := bits.Mul(uint(n), uint(len(taps))); hi != 0 || products > firMaxProducts {
+		firValidQ15Long(dst, x, taps)
+		return
+	}
+	firValidQ15I32(dst, x, taps)
 }
 
 // FIRSymValidQ15 writes the int32 valid convolution of x with a SYMMETRIC Q15 tap
@@ -110,18 +115,39 @@ func FIRSymValidQ15(dst, x []int32, center int16, pairs []int16) {
 
 const (
 	// firMaxProducts is the work of one kernel call. The runtime cannot stop a goroutine in
-	// assembly, so a garbage collection has to wait until the kernel returns.
+	// assembly, so a garbage collection has to wait until the kernel returns. For FIRValidQ15 that
+	// is about 15 us on a Cortex-A76, and 0.1 ms with a tap of -32768, which NEON runs in a scalar
+	// loop.
 	firMaxProducts = 1 << 16
 	// firMinPart is the least number of outputs in such a call, also for a filter whose length
-	// makes that more work. The NEON kernel reads all pairs once before its first output: 4096
-	// pairs take 45% longer on a Cortex-A76 in parts of 8 outputs, and 3% longer in parts of 128.
+	// makes that more work. The NEON kernels read all taps or pairs once before the first output:
+	// 4096 of them take about 50% longer on a Cortex-A76 in parts of 8 outputs, and 3% longer in
+	// parts of 128. Such a part takes 0.1 ms, or 0.7 ms in the scalar loop of FIRValidQ15, and the
+	// time grows with the length of the filter.
 	firMinPart = 128
+	firVector  = 8 // the outputs of an AVX2 block, the widest
 )
+
+// firValidQ15Long computes the outputs of a long call in parts, each a whole number of vectors.
+func firValidQ15Long(dst, x []int32, taps []int16) {
+	part := max(firMaxProducts/len(taps)&^(firVector-1), firMinPart)
+	for len(dst) > 0 {
+		n := min(len(dst), part)
+		firValidQ15Part(dst[:n], x, taps)
+		dst, x = dst[n:], x[n:]
+	}
+}
+
+// firValidQ15Part has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func firValidQ15Part(dst, x []int32, taps []int16) {
+	firValidQ15I32(dst, x, taps)
+}
 
 // firSymValidQ15Long computes the outputs of a long call in parts, each a whole number of vectors.
 func firSymValidQ15Long(dst, x []int32, center int16, pairs []int16) {
-	const vector = 8 // the outputs of an AVX2 block, the widest
-	part := max(firMaxProducts/(len(pairs)+1)&^(vector-1), firMinPart)
+	part := max(firMaxProducts/(len(pairs)+1)&^(firVector-1), firMinPart)
 	for len(dst) > 0 {
 		n := min(len(dst), part)
 		firSymValidQ15Part(dst[:n], x, center, pairs)

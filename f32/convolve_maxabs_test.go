@@ -40,6 +40,71 @@ func TestConvolveValidMaxAbs(t *testing.T) {
 	}
 }
 
+// TestConvolveValidMaxAbs_OutputsAroundParts covers calls around one and two parts of
+// convolveValidMaxAbsLong. With 32 taps the first call that it splits has part+2 outputs. The only
+// output that is not 0 is the first or the last one of a part or of the call, so a part that is too
+// short loses it. The second filter is so long that a part has one output, which must not be split
+// again.
+func TestConvolveValidMaxAbs_OutputsAroundParts(t *testing.T) {
+	for _, c := range []struct{ taps, part int }{{32, convolveMaxProducts / 32}, {convolveMaxProducts + 1, 1}} {
+		kernel := make([]float32, c.taps)
+		kernel[0] = 1
+		for _, n := range []int{c.part, c.part + 1, c.part + 2, 2 * c.part, 2*c.part + 7} {
+			signal := make([]float32, n+c.taps-1)
+			for _, peak := range []int{0, c.part - 1, c.part, 2*c.part - 1, 2 * c.part, n - 1} {
+				if peak >= n {
+					continue
+				}
+				signal[peak] = 1
+				if got := ConvolveValidMaxAbs(signal, kernel); got != 1 {
+					t.Errorf("%d taps, %d outputs, output %d is 1: got %v", c.taps, n, peak, got)
+				}
+				signal[peak] = 0
+			}
+		}
+	}
+}
+
+// TestConvolveValidMaxAbs_NaNInOnePart covers a call in three parts. The last output of the first or
+// the second part is NaN, and the peak is in a part in front of it or behind it.
+func TestConvolveValidMaxAbs_NaNInOnePart(t *testing.T) {
+	const taps, part = 32, convolveMaxProducts / 32
+	kernel := make([]float32, taps)
+	kernel[0] = 1
+	for _, c := range []struct{ nan, peak int }{{part - 1, 3*part - 1}, {2*part - 1, 3*part - 1}, {2*part - 1, 0}} {
+		signal := make([]float32, 3*part+taps-1)
+		signal[c.nan], signal[c.peak] = float32(math.NaN()), 1
+		if got := ConvolveValidMaxAbs(signal, kernel); got != 1 {
+			t.Errorf("ConvolveValidMaxAbs, output %d is NaN and output %d is 1: got %v, want 1", c.nan, c.peak, got)
+		}
+		if got := ConvolveValidMaxAbsMulti(signal, [][]float32{kernel}); got != 1 {
+			t.Errorf("ConvolveValidMaxAbsMulti, output %d is NaN and output %d is 1: got %v, want 1", c.nan, c.peak, got)
+		}
+	}
+}
+
+// TestConvolveValidMaxAbs_AllNaN covers a call in three parts whose outputs are all NaN. That gives NaN
+// if a short call does. The Go loop, which skips NaN, gives 0 for both.
+func TestConvolveValidMaxAbs_AllNaN(t *testing.T) {
+	const taps, part = 32, convolveMaxProducts / 32
+	kernel, signal := make([]float32, taps), make([]float32, 3*part+taps-1)
+	kernel[0] = float32(math.NaN())
+	long, short := ConvolveValidMaxAbs(signal, kernel), ConvolveValidMaxAbs(signal[:2*taps], kernel)
+	if math.IsNaN(float64(long)) != math.IsNaN(float64(short)) {
+		t.Errorf("got %v for a long call and %v for a short one", long, short)
+	}
+}
+
+// TestConvolveValidMaxAbsMulti_SkipsNaNKernel pins that a kernel whose maximum is NaN does not hide the
+// peak of the others.
+func TestConvolveValidMaxAbsMulti_SkipsNaNKernel(t *testing.T) {
+	signal, good, bad := make([]float32, 40), make([]float32, 8), make([]float32, 8)
+	signal[10], good[0], bad[0] = 1, 1, float32(math.NaN())
+	if got := ConvolveValidMaxAbsMulti(signal, [][]float32{bad, good, bad}); got != 1 {
+		t.Errorf("got %v, want 1", got)
+	}
+}
+
 func TestConvolveValidMaxAbsEdge(t *testing.T) {
 	if got := ConvolveValidMaxAbs(nil, nil); got != 0 {
 		t.Errorf("nil/nil = %v want 0", got)
@@ -98,16 +163,16 @@ func TestConvolveValidMaxAbsMultiPanic(t *testing.T) {
 }
 
 func TestConvolveValidMaxAbsNoAlloc(t *testing.T) {
-	signal := make([]float32, 256)
+	signal := make([]float32, 1<<15) // enough for a call in parts
 	for i := range signal {
 		signal[i] = float32(i%9) - 4
 	}
 	kernel := []float32{0.1, -0.2, 0.3, -0.4}
-	if n := testing.AllocsPerRun(100, func() { _ = ConvolveValidMaxAbs(signal, kernel) }); n != 0 {
+	if n := testing.AllocsPerRun(10, func() { _ = ConvolveValidMaxAbs(signal, kernel) }); n != 0 {
 		t.Errorf("ConvolveValidMaxAbs allocated %v, want 0", n)
 	}
 	kernels := [][]float32{{0.1, -0.2, 0.3, -0.4}, {0.2, 0.2, 0.2, 0.2}}
-	if n := testing.AllocsPerRun(100, func() { _ = ConvolveValidMaxAbsMulti(signal, kernels) }); n != 0 {
+	if n := testing.AllocsPerRun(10, func() { _ = ConvolveValidMaxAbsMulti(signal, kernels) }); n != 0 {
 		t.Errorf("ConvolveValidMaxAbsMulti allocated %v, want 0", n)
 	}
 }
