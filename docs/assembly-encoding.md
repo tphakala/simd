@@ -163,8 +163,9 @@ same test flagged in the ARM64 FMA caveat above).
   `TEXT` above it. Keep the loads of arguments out of macros.
 - `TestAmd64KernelISALevel` does not expand macros. A kernel named `...AVX` whose AVX2
   instructions all sit in macros passes it. The dispatch and upper-state checks do expand
-  them on amd64, labels and jumps included. On arm64 the dispatch check counts what a macro
-  needs for every kernel of the file.
+  them on amd64, labels and jumps included. There a macro has to be a whole statement,
+  behind labels at most. One that stands for an operand (`#define ptr DI`) is an error. On
+  arm64 the dispatch check counts what a macro needs for every kernel of the file.
 - `TestNoFMAContract` does not expand macros either, so a fused instruction inside one
   escapes it. List a file whose arithmetic sits in macros in `singleRoundingFiles`, where
   `TestNoFMAInSingleRoundingFiles` reads every line, `#define` bodies included.

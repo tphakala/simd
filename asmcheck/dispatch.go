@@ -49,7 +49,9 @@ const (
 	featureFMA       = string(X86FeatureFMA)
 	featureF16C      = "F16C"
 	featureAVXVNNI   = "AVXVNNI"
+	featureBMI1      = "BMI1"
 	featureBMI2      = "BMI2"
+	featureLZCNT     = "LZCNT"
 	featurePOPCNT    = "POPCNT"
 	featurePCLMULQDQ = "PCLMULQDQ"
 	featureNEON      = "NEON"
@@ -134,18 +136,18 @@ func (k *dispatchKernel) need(use featureUse) {
 //
 // The features of a kernel come from its instructions. Each is spelled like the field of
 // cpu.Features in github.com/tphakala/simd/cpu. On amd64 they are SSE3, SSSE3, SSE41, SSE42, AVX,
-// AVX2, AVX512F, FMA, F16C, AVXVNNI, BMI2, POPCNT and PCLMULQDQ, after macro expansion. AVX, AVX2
-// and AVX-512 are told apart like in ScanX86Source, so an AVX-512 instruction without a Z register,
-// a mask register or a suffix such as .Z counts as AVX or AVX2. A hand-encoded instruction counts
-// as AVX2, or as AVXVNNI if it belongs to that extension.
+// AVX2, AVX512F, FMA, F16C, AVXVNNI, BMI1, BMI2, LZCNT, POPCNT and PCLMULQDQ, after macro
+// expansion. AVX, AVX2 and AVX-512 are told apart like in ScanX86Source, so an AVX-512 instruction
+// without a Z register, a mask register or a suffix such as .Z counts as AVX or AVX2. A
+// hand-encoded instruction counts as AVX2, or as AVXVNNI if it belongs to that extension.
 //
 // An arm64 kernel always needs NEON. FP16, DOTPROD and PMULL come from its WORD directives, which
 // are decoded, and from VPMULL. Macros are not expanded there: what the body of a macro needs counts
 // for every kernel of the file.
 //
 // Two features have no field in cpu.Features, so no test proves them: AVXVNNIINT8, for hand-encoded
-// instructions, and FCMA. CheckDispatch reports no other feature, such as BMI1, LZCNT, AVX512VL, SVE,
-// or the VPCLMULQDQ extension for Y and Z registers.
+// instructions, and FCMA. CheckDispatch reports no other feature, such as AVX512VL, SVE, or the
+// VPCLMULQDQ extension for Y and Z registers.
 //
 // A use of a kernel has to be behind a test of a cpu.X86 field of that package, or of a cpu.ARM64
 // field on arm64. The test can be in the condition of an if, for its body but not for an else, in a
@@ -271,7 +273,11 @@ var x86Instructions = []struct {
 	{featurePOPCNT, regexp.MustCompile(`^POPCNT[LQW]\b`)},
 	{featurePCLMULQDQ, regexp.MustCompile(`^V?PCLMULQDQ\b`)},
 	{featureF16C, regexp.MustCompile(`^VCVTP(?:H2PS|S2PH)\b`)},
-	{featureBMI2, regexp.MustCompile(`^(?:BZHI|MULX|PDEP|PEXT|RORX|SARX|SHLX|SHRX)[LQ]\b`)}, // VEX-encoded, but without AVX
+	// Without its feature, TZCNT runs as BSF and LZCNT as BSR, which give other results. The other
+	// instructions of BMI1 and BMI2 are VEX-encoded, but need no AVX.
+	{featureBMI1, regexp.MustCompile(`^(?:(?:ANDN|BEXTR|BLSI|BLSMSK|BLSR)[LQ]|TZCNT[LQW])\b`)},
+	{featureBMI2, regexp.MustCompile(`^(?:BZHI|MULX|PDEP|PEXT|RORX|SARX|SHLX|SHRX)[LQ]\b`)},
+	{featureLZCNT, regexp.MustCompile(`^LZCNT[LQW]\b`)},
 }
 
 // The opcodes of AVX-VNNI in map 0F38, from VPDPBUSD to VPDPWSSDS, with the prefix 66. With another

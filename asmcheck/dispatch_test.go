@@ -77,7 +77,8 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "VFMADD231PS Y0, Y1, Y2", "cpu.X86.AVX && cpu.X86.FMA", ""},
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX2 && cpu.X86.FMA", "[AVX512F]"},
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX512VL", ""},
-		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.ARM64.AVX2", "[AVX2]"}, // never set on amd64
+		{"amd64", "VSQRTPS.RN_SAE Z1: Z0", "cpu.X86.AVX2", "[AVX512F]"}, // the old way to write Z0, Z1, not a label
+		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.ARM64.AVX2", "[AVX2]"},      // never set on amd64
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.AVX2", "[BMI2]"},
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.BMI2", ""},
 		{"amd64", "PEXTRQ $1, X0, AX", "cpu.X86.SSE41", ""}, // not the BMI2 instruction PEXTQ
@@ -100,6 +101,10 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "POPCNTQ AX, BX", "cpu.X86.AVX", ""},
 
 		// Features with only their own flag.
+		{"amd64", "BLSRQ AX, BX", "cpu.X86.BMI2", "[BMI1]"},
+		{"amd64", "BLSRQ AX, BX", "cpu.X86.BMI1", ""},
+		{"amd64", "LZCNTQ AX, BX", "cpu.X86.AVX512F", "[LZCNT]"},
+		{"amd64", "LZCNTQ AX, BX", "cpu.X86.LZCNT", ""},
 		{"amd64", "PCLMULQDQ $0, X0, X1", "cpu.X86.AVX512F", "[PCLMULQDQ]"},
 		{"amd64", "PCLMULQDQ $0, X0, X1", "cpu.X86.PCLMULQDQ", ""},
 		{"amd64", "VPCLMULQDQ $0, X0, X1, X2", "cpu.X86.PCLMULQDQ", "[AVX]"},
@@ -150,10 +155,12 @@ func TestInstructionNames(t *testing.T) {
 		{"POPCNT", "POPCNTL POPCNTQ POPCNTW"},
 		{"PCLMULQDQ", "PCLMULQDQ VPCLMULQDQ"},
 		{"F16C", "VCVTPH2PS VCVTPS2PH"},
+		{"BMI1", "ANDNL ANDNQ BEXTRL BEXTRQ BLSIL BLSIQ BLSMSKL BLSMSKQ BLSRL BLSRQ TZCNTL TZCNTQ TZCNTW"},
 		{"BMI2", "BZHIL BZHIQ MULXL MULXQ PDEPL PDEPQ PEXTL PEXTQ RORXL RORXQ SARXL SARXQ SHLXL SHLXQ SHRXL SHRXQ"},
+		{"LZCNT", "LZCNTL LZCNTQ LZCNTW"},
 		// Neighbours of the names above that every amd64 CPU has.
-		{"", "MOVNTO MOVSD MOVSS PACKSSLW PACKUSWB PCMPEQL PCMPGTL PEXTRW PINSRW PMADDWL PMAXSW PMAXUB PMINSW " +
-			"PMINUB PMOVMSKB PMULHW PMULLW PMULULQ PSHUFD PSHUFHW PSHUFLW SHUFPS"},
+		{"", "ANDNPD ANDNPS BSFQ BSRQ MOVNTO MOVSD MOVSS PACKSSLW PACKUSWB PANDN PCMPEQL PCMPGTL PEXTRW PINSRW " +
+			"PMADDWL PMAXSW PMAXUB PMINSW PMINUB PMOVMSKB PMULHW PMULLW PMULULQ PSHUFD PSHUFHW PSHUFLW SHUFPS"},
 	} {
 		for name := range strings.FieldsSeq(tt.names) {
 			got := slices.DeleteFunc(x86Features(name+" X0, X1"), func(f string) bool { return f == "AVX" })
