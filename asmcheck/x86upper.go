@@ -94,8 +94,7 @@ var upperCleanMnemonics = map[string]bool{"VZEROUPPER": true, "VZEROALL": true}
 // part in the control-flow graph.
 var upperNoNodeMnemonics = map[string]bool{"PCALIGN": true, "FUNCDATA": true, "PCDATA": true}
 
-// upperDataMnemonics declare data and are skipped wherever they appear outside a
-// macro.
+// upperDataMnemonics declare data and are skipped wherever they appear.
 var upperDataMnemonics = map[string]bool{"DATA": true, "GLOBL": true}
 
 const (
@@ -127,21 +126,26 @@ var upperUnmodeled = map[string]string{
 }
 
 var (
-	// upperLabelRe matches a label at the start of a statement.
-	upperLabelRe = regexp.MustCompile(`^([A-Za-z_]\w*):`)
+	// upperLabelRe matches a label at the start of a statement. Go allows blanks before
+	// the colon and drops a suffix, so DATA.x : is the label DATA.
+	upperLabelRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?:\.[^:,]*)?:`)
 	// upperIdentRe matches a whole identifier.
 	upperIdentRe = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+	// upperTopRe matches a statement that can stand before the first TEXT, and not a label
+	// that is spelled like one.
+	upperTopRe = regexp.MustCompile(`^(?:TEXT|DATA|GLOBL)\s+[^\s:.]`)
 	// upperTokenRe splits text into identifier and number tokens the way Go's
 	// asm lexer does: an identifier takes letters, digits, '_', the interpunct
 	// and the division slash, so ·foo, pkg·foo and a∕b·foo are single tokens,
 	// and a number such as 0xF5 is one token.
 	upperTokenRe = regexp.MustCompile(`\p{Nd}[\p{L}\p{Nd}_·∕]*|[\p{L}_·∕][\p{L}\p{Nd}_·∕]*`)
-	// upperInvocationRe matches a statement that is exactly NAME(args). Go's
-	// lexer allows whitespace before the parenthesis.
-	upperInvocationRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*\((.*)\)$`)
+	// upperInvocationRe matches a statement that is exactly NAME or NAME(args)
+	// behind any labels. Go's lexer allows whitespace before the parenthesis.
+	upperInvocationRe = regexp.MustCompile(`^((?:[A-Za-z_]\w*\s*:\s*)*)([A-Za-z_]\w*)\s*(\((.*)\))?$`)
 	// upperDefineRe matches a #define and captures the name, the parenthesized
-	// parameter list (empty for an object-like macro) and the rest of the line.
-	upperDefineRe = regexp.MustCompile(`^#define\s+([A-Za-z_]\w*)(\(([^)]*)\))?(.*)$`)
+	// parameter list (empty for an object-like macro) and the rest of the line. The
+	// rest is set apart, or N·x would define N, and N(a without the end of the list too.
+	upperDefineRe = regexp.MustCompile(`^#define\s+([A-Za-z_]\w*)(\(([^)]*)\))?([\s\\].*)?$`)
 )
 
 type upperState uint8
@@ -174,6 +178,7 @@ type upperNode struct {
 }
 
 type upperMacro struct {
+	object bool // defined without a parameter list, so invoked without arguments
 	params []string
 	body   []string
 }
@@ -204,18 +209,20 @@ type upperParser struct {
 // promise it, but a function that leaves them dirty already slows the caller's
 // own SSE code. A legacy instruction
 // is a mnemonic without the V prefix of the VEX forms (VERR and VERW count as
-// legacy) that has an XMM register operand. Unlike ScanX86Source, function-like
-// macros are expanded at their invocation, so labels and jumps inside them are
-// part of the graph.
+// legacy) that has an XMM register operand. Unlike in ScanX86Source, macros are
+// expanded at their invocation, so labels and jumps inside them are part of the
+// graph.
 //
 // The check fails closed. Every instruction no path reaches is reported, so a
 // branch the graph got wrong cannot hide code from it. Anything it does not model
 // returns an error naming the line: a CALL, LOOP, IRET, SYSRET or other exit
 // besides RET and the J branches, a branch to anything but a label of the same
-// TEXT, a preprocessor directive other than #include "textflag.h" and a
-// function-like #define, macros that nest too deep or expand to more than 256 KiB,
-// a block comment, and any hand encoding other than one register-form VEX3 (C4)
-// instruction in opcode map 0F38 spelled as five BYTE directives on one line.
+// TEXT, a preprocessor directive other than #define and an #include of textflag.h
+// or go_asm.h, a macro that is not a whole statement behind any labels, such as one
+// that stands for an operand, macros that nest too deep or expand to more than
+// 256 KiB, a statement other than DATA and GLOBL before the first TEXT, a block
+// comment, and any hand encoding other than one register-form VEX3 (C4) instruction
+// in opcode map 0F38 spelled as five BYTE directives on one line.
 func ScanX86UpperState(src string) ([]X86UpperKernel, error) {
 	texts, err := parseX86Texts(src)
 	if err != nil {
@@ -247,7 +254,7 @@ func parseX86Texts(src string) ([]*upperText, error) {
 			}
 			continue
 		}
-		if err := p.topLine(line, i+1); err != nil {
+		if err := p.addStmts(line, i+1, "", 0); err != nil {
 			return nil, err
 		}
 	}
@@ -273,7 +280,8 @@ func (p *upperParser) directive(lines []string, i int, line string) (int, error)
 	fields := strings.Fields(line)
 	switch fields[0] {
 	case "#include":
-		if len(fields) == 2 && fields[1] == `"textflag.h"` {
+		// Every macro of go_asm.h, which the go command generates, stands for a value.
+		if len(fields) == 2 && (fields[1] == `"textflag.h"` || fields[1] == `"go_asm.h"`) {
 			return i, nil
 		}
 		return i, fmt.Errorf("line %d: %s: a header could define macros the check cannot see", i+1, line)
@@ -283,19 +291,16 @@ func (p *upperParser) directive(lines []string, i int, line string) (int, error)
 	return i, fmt.Errorf("line %d: preprocessor directive %s is not modeled", i+1, fields[0])
 }
 
-// define records a function-like macro whose body continues over following lines
-// while each one ends in a backslash.
+// define records a macro whose body continues over following lines while each one
+// ends in a backslash.
 func (p *upperParser) define(lines []string, i int, line string) (int, error) {
 	m := upperDefineRe.FindStringSubmatch(line)
 	if m == nil {
 		return i, fmt.Errorf("line %d: %s: malformed #define", i+1, line)
 	}
-	if m[2] == "" {
-		return i, fmt.Errorf("line %d: %s: only function-like macros are modeled", i+1, line)
-	}
 	name := m[1]
 	if name == mnemTEXT || upperDataMnemonics[name] {
-		// topLine reads these as directives before any macro lookup.
+		// The check knows these by name.
 		return i, fmt.Errorf("line %d: macro %s is named after a directive the check handles itself", i+1, name)
 	}
 	if p.macros[name] != nil {
@@ -305,7 +310,7 @@ func (p *upperParser) define(lines []string, i int, line string) (int, error) {
 	if err != nil {
 		return i, fmt.Errorf("line %d: macro %s: %w", i+1, name, err)
 	}
-	mac := &upperMacro{params: params}
+	mac := &upperMacro{object: m[2] == "", params: params}
 	rest := strings.TrimSpace(m[4])
 	for {
 		cont := strings.HasSuffix(rest, `\`)
@@ -381,45 +386,6 @@ func splitMacroArgs(s string) ([]string, error) {
 	return append(args, strings.TrimSpace(s[start:])), nil
 }
 
-// topLine handles one line outside a macro definition: TEXT, DATA and GLOBL
-// statements, and the statements of the current TEXT.
-func (p *upperParser) topLine(line string, n int) error {
-	var pending []string
-	flush := func() error {
-		if len(pending) == 0 {
-			return nil
-		}
-		err := p.addStmts(pending, n, "", 0)
-		pending = nil
-		return err
-	}
-	for stmt := range strings.SplitSeq(line, ";") {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" {
-			continue
-		}
-		first := strings.Fields(stmt)[0]
-		switch {
-		case first == mnemTEXT:
-			if err := flush(); err != nil {
-				return err
-			}
-			if err := p.startText(stmt, n); err != nil {
-				return err
-			}
-		case upperDataMnemonics[first]:
-			if err := flush(); err != nil {
-				return err
-			}
-		case p.cur == nil:
-			return fmt.Errorf("line %d: %s: statement before the first TEXT", n, stmt)
-		default:
-			pending = append(pending, stmt)
-		}
-	}
-	return flush()
-}
-
 // startText closes the current TEXT and opens the one stmt declares.
 func (p *upperParser) startText(stmt string, n int) error {
 	m := textRe.FindStringSubmatch(stmt)
@@ -433,11 +399,34 @@ func (p *upperParser) startText(stmt string, n int) error {
 	return nil
 }
 
-// addStmts adds the statements of one line, or of one expanded macro body line,
-// to the current TEXT. Leading labels are stripped first; consecutive BYTE
+// invocation finds the macro that stmt invokes as a whole. It returns what stands
+// before it, which is all of stmt if there is none.
+func (p *upperParser) invocation(stmt string) (before, name, args string) {
+	if m := upperInvocationRe.FindStringSubmatch(stmt); m != nil {
+		if mac := p.macros[m[2]]; mac != nil && mac.object == (m[3] == "") {
+			return strings.TrimSpace(m[1]), m[2], m[4]
+		}
+	}
+	return stmt, "", ""
+}
+
+// rejectMacros returns an error if Go would expand a macro in text: one without
+// parameters anywhere, another one where a parenthesis follows. Whitespace (space,
+// tab or carriage return, as Go's tokenizer skips) may sit before the parenthesis.
+func (p *upperParser) rejectMacros(text string, line int) error {
+	for _, loc := range upperTokenRe.FindAllStringIndex(text, -1) {
+		name := text[loc[0]:loc[1]]
+		if mac := p.macros[name]; mac != nil && (mac.object || strings.HasPrefix(strings.TrimLeft(text[loc[1]:], " \t\r"), "(")) {
+			return fmt.Errorf("line %d: %s: macro %s used inside a statement is not modeled", line, text, name)
+		}
+	}
+	return nil
+}
+
+// addStmts adds the statements of one source line, or of one line that the macros
+// named in macro expand to. Leading labels are stripped first; consecutive BYTE
 // statements then form one hand-encoded instruction.
-func (p *upperParser) addStmts(stmts []string, line int, macro string, depth int) error {
-	t := p.cur
+func (p *upperParser) addStmts(text string, line int, macro string, depth int) error {
 	var group []string
 	flush := func() error {
 		if len(group) == 0 {
@@ -451,56 +440,58 @@ func (p *upperParser) addStmts(stmts []string, line int, macro string, depth int
 		if b[vex3LByte]&vex3LMask != 0 { // 256 bits wide
 			n.effect = upperDirty
 		}
-		t.nodes = append(t.nodes, n)
+		p.cur.nodes = append(p.cur.nodes, n)
 		group = nil
 		return nil
 	}
-	for _, stmt := range stmts {
+	for stmt := range strings.SplitSeq(text, ";") {
 		stmt = strings.TrimSpace(stmt)
+		before, name, args := p.invocation(stmt)
+		if err := p.rejectMacros(before, line); err != nil {
+			return err
+		}
+		if p.cur == nil && before != "" && !upperTopRe.MatchString(before) {
+			return fmt.Errorf("line %d: %s: statement before the first TEXT", line, stmt)
+		}
 		for m := upperLabelRe.FindStringSubmatch(stmt); m != nil; m = upperLabelRe.FindStringSubmatch(stmt) {
 			if err := flush(); err != nil {
 				return err
 			}
-			if _, dup := t.labels[m[1]]; dup {
-				return fmt.Errorf("line %d: duplicate label %s in %s", line, m[1], t.kernel.Name)
+			if _, dup := p.cur.labels[m[1]]; dup {
+				return fmt.Errorf("line %d: duplicate label %s in %s", line, m[1], p.cur.kernel.Name)
 			}
-			t.labels[m[1]] = len(t.nodes)
+			p.cur.labels[m[1]] = len(p.cur.nodes)
 			stmt = strings.TrimSpace(stmt[len(m[0]):])
 		}
 		if stmt == "" {
 			continue
 		}
-		if f := strings.Fields(stmt); f[0] == mnemBYTE {
+		first := strings.Fields(stmt)[0]
+		if name == "" && first == mnemBYTE {
 			group = append(group, stmt)
 			continue
 		}
-		if err := flush(); err != nil {
+		err := flush()
+		if err != nil {
 			return err
 		}
-		if err := p.statement(stmt, line, macro, depth); err != nil {
+		switch {
+		case name != "":
+			err = p.expand(name, args, line, macro, depth)
+		case first == mnemTEXT && macro == "":
+			err = p.startText(stmt, line)
+		default:
+			err = p.statement(stmt, line, macro)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return flush()
 }
 
-// statement expands a macro invocation or adds one instruction to the current
-// TEXT.
-func (p *upperParser) statement(stmt string, line int, macro string, depth int) error {
-	if m := upperInvocationRe.FindStringSubmatch(stmt); m != nil {
-		if mac := p.macros[m[1]]; mac != nil {
-			return p.expand(m[1], mac, m[2], line, macro, depth)
-		}
-	}
-	// A defined macro name followed by '(' anywhere else is an invocation Go
-	// would expand mid-statement. Whitespace (space, tab or carriage return, as
-	// Go's tokenizer skips) may sit before the parenthesis.
-	for _, loc := range upperTokenRe.FindAllStringIndex(stmt, -1) {
-		name := stmt[loc[0]:loc[1]]
-		if p.macros[name] != nil && strings.HasPrefix(strings.TrimLeft(stmt[loc[1]:], " \t\r"), "(") {
-			return fmt.Errorf("line %d: %s: macro %s used inside a statement is not modeled", line, stmt, name)
-		}
-	}
+// statement adds one instruction to the current TEXT.
+func (p *upperParser) statement(stmt string, line int, macro string) error {
 	n, emit, err := classifyUpperStmt(stmt)
 	if err != nil {
 		return fmt.Errorf("line %d: %s: %w", line, stmt, err)
@@ -514,7 +505,8 @@ func (p *upperParser) statement(stmt string, line int, macro string, depth int) 
 
 // expand substitutes the arguments into each body line of a macro, in one pass
 // over its identifier tokens, and adds the result at the invocation's line.
-func (p *upperParser) expand(name string, mac *upperMacro, argText string, line int, outer string, depth int) error {
+func (p *upperParser) expand(name, argText string, line int, outer string, depth int) error {
+	mac := p.macros[name]
 	if depth >= maxMacroDepth {
 		return fmt.Errorf("line %d: macro %s nests deeper than %d", line, name, maxMacroDepth)
 	}
@@ -543,7 +535,7 @@ func (p *upperParser) expand(name string, mac *upperMacro, argText string, line 
 		if p.text += len(expanded); p.text > maxMacroText {
 			return fmt.Errorf("line %d: macro %s: the source expands to more than %d bytes", line, name, maxMacroText)
 		}
-		if err := p.addStmts(strings.Split(expanded, ";"), line, chain, depth+1); err != nil {
+		if err := p.addStmts(expanded, line, chain, depth+1); err != nil {
 			return err
 		}
 	}
@@ -559,7 +551,7 @@ func classifyUpperStmt(stmt string) (n upperNode, emit bool, err error) {
 		return n, false, errors.New("not an instruction the check recognizes")
 	}
 	mnem, operands := m[1], strings.TrimSpace(m[3])
-	if upperNoNodeMnemonics[mnem] {
+	if upperNoNodeMnemonics[mnem] || upperDataMnemonics[mnem] {
 		return n, false, nil
 	}
 	if why, ok := upperUnmodeled[mnem]; ok {
@@ -569,8 +561,8 @@ func classifyUpperStmt(stmt string) (n upperNode, emit bool, err error) {
 		// BYTE never gets here: addStmts groups it into a VEX3 run.
 		return n, false, fmt.Errorf("%s is not modeled (hand-encoded bytes other than a BYTE run)", mnem)
 	}
-	if mnem == mnemTEXT || upperDataMnemonics[mnem] {
-		// Outside a macro, topLine handles these before they get here.
+	if mnem == mnemTEXT {
+		// Outside a macro, addStmts handles it before it gets here.
 		return n, false, fmt.Errorf("%s produced by macro expansion is not modeled", mnem)
 	}
 	n.text = stmt

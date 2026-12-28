@@ -167,7 +167,8 @@ compares the name of an amd64 kernel with its body. `TestKernelDispatch` calls
   how the cpu package derives FMA. A hand-encoded byte run counts as AVX2, or as AVX-VNNI.
   One of AVX-VNNI-INT8 is always reported, because package cpu has no flag for it.
 - **AVX-512** (a ZMM operand, a mask or a suffix such as `.Z`) needs `AVX512F` or
-  `AVX512VL`, and **BMI2** (`SHLXQ`, `MULXQ`) needs `BMI2`.
+  `AVX512VL`. **BMI1** (`BLSRQ`, `TZCNTQ`), **BMI2** (`SHLXQ`, `MULXQ`) and **LZCNT** each
+  need their own flag.
 - **SSE3, SSSE3, SSE4.1, SSE4.2 and POPCNT** each need their own flag, or `AVX` or a flag
   implying it. A higher SSE level proves the lower ones. **F16C** needs its own flag or an AVX-512
   one, **AVX-VNNI** and **PCLMULQDQ** need their own.
@@ -175,8 +176,7 @@ compares the name of an amd64 kernel with its body. `TestKernelDispatch` calls
   **FP16**, **DOTPROD** or **PMULL** instruction needs that flag. FCMLA and FCADD are always
   reported, because package cpu has no flag for FCMA. What a macro needs counts for every kernel of
   the file: keep a macro with such an instruction out of a file with plain NEON kernels.
-- BMI1, LZCNT and AVX-512 instructions with only XMM or YMM operands (#386) are not told from
-  the tier below.
+- AVX-512 instructions with only XMM or YMM operands (#386) are not told from the tier below.
 
 `CheckDispatch` is pure source analysis, so it runs on any host. It reads what the go
 command builds for the target, files without an architecture in their name included, and

@@ -199,6 +199,30 @@ func TestScanX86UpperState(t *testing.T) {
 			want: []wantUpperIssue{{"f", 2, X86ReturnWhileDirty, "(end of TEXT)"}},
 		},
 		{
+			name: "macros with an empty and without a parameter list",
+			src: upperSrc(`#include "go_asm.h"`,
+				"#define DIRTY() VPXOR Y0, Y0, Y0",
+				"#define STEP \\",
+				"    DIRTY() \\",
+				"    MOVQ X0, AX",
+				text,
+				"a: STEP",
+				"    VZEROUPPER",
+				"    RET"),
+			want: []wantUpperIssue{{"f", 7, X86LegacyWhileDirty, "MOVQ X0, AX"}},
+		},
+		{
+			name: "data from a macro before and inside a TEXT",
+			src: upperSrc("#define C(off, v) DATA c<>+off(SB)/8, v",
+				"C(0, $1)",
+				text,
+				"    VPXOR Y0, Y0, Y0",
+				"    C(8, $1)",
+				"    RET",
+				"GLOBL c<>(SB), RODATA, $16"),
+			want: []wantUpperIssue{{"f", 6, X86ReturnWhileDirty, ""}},
+		},
+		{
 			name: "PCALIGN after JMP is not an instruction",
 			src: upperSrc(text,
 				"    MOVQ $4, CX",
@@ -243,10 +267,12 @@ func TestScanX86UpperStateLegacyClassification(t *testing.T) {
 		flagged bool
 	}{
 		{"MOVQ X0, AX", true},
-		{"VMOVQ X0, AX", false},      // the V prefix selects the VEX form
-		{"MOVQ AX, BX", false},       // GP only
-		{"SHLXQ CX, AX, BX", false},  // VEX-encoded, but no X operand
-		{"MOVQ X0<>(SB), AX", false}, // a symbol spelled like a register
+		{"VMOVQ X0, AX", false},        // the V prefix selects the VEX form
+		{"MOVQ AX, BX", false},         // GP only
+		{"SHLXQ CX, AX, BX", false},    // VEX-encoded, but no X operand
+		{"MOVQ X0<>(SB), AX", false},   // a symbol spelled like a register
+		{"L : MOVQ X0, AX", true},      // Go allows a blank before the colon
+		{"DATA.x : MOVQ X0, AX", true}, // and drops a suffix of the label
 	}
 	for _, tc := range cases {
 		t.Run(tc.stmt, func(t *testing.T) {
@@ -282,8 +308,13 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"CALL", upperSrc(text, "    CALL ·g(SB)", "    RET"), "line 2: CALL ·g(SB): CALL is not modeled"},
 		{"LOOP", upperSrc(text, "top: LOOP top", "    RET"), "line 2: LOOP top: LOOP is not modeled"},
 		{"#ifdef", upperSrc("#ifdef X", text, "    RET"), "line 1: preprocessor directive #ifdef"},
-		{"#include of another header", upperSrc(`#include "go_asm.h"`, text, "    RET"), "line 1: #include"},
-		{"object-like #define", upperSrc("#define N 4", text, "    RET"), "line 1: #define N 4: only function-like"},
+		{"#include of another header", upperSrc(`#include "m_amd64.h"`, text, "    RET"), "line 1: #include"},
+		{"macro with a name that is not modeled", upperSrc("#define N·x NOP", text, "    RET"), "line 1: #define N·x NOP: malformed"},
+		{"macro as an operand", upperSrc("#define ACC Y0", text, "    VPXOR ACC, ACC, ACC", "    RET"), "line 3: VPXOR ACC, ACC, ACC: macro ACC used inside"},
+		{"macro as a label", upperSrc("#define N a: NOP; b", "#define M NOP", text, "N: M", "    RET"), "line 4: N:: macro N used inside"},
+		{"macro as the BYTE directive", upperSrc("#define BYTE LONG", text, "    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; BYTE $0x52; BYTE $0xE0", "    RET"), "line 3: BYTE $0xC4: macro BYTE used inside"},
+		{"macro in a TEXT line", upperSrc("#define SIZE $0; NOP", "TEXT ·f(SB), NOSPLIT, SIZE", "    RET"), "line 2: TEXT ·f(SB), NOSPLIT, SIZE: macro SIZE used inside"},
+		{"macro in a DATA line", upperSrc("#define V(a) $a; NOP", text, "    DATA c<>+0(SB)/8, V(1)", "    RET"), "line 3: DATA c<>+0(SB)/8, V(1): macro V used inside"},
 		{"macro defined twice", upperSrc("#define F(a) NOP", "#define F(a) NOP", text, "    RET"), "line 2: macro F is defined twice"},
 		{"macro arity mismatch", upperSrc("#define F(a, b) MOVQ a, b", text, "    F(AX)", "    RET"), "line 3: macro F takes 2 arguments"},
 		{"macro used inside a statement", upperSrc("#define OFF(x) 8", text, "    MOVQ OFF(x), AX", "    RET"), "line 3: MOVQ OFF(x), AX: macro OFF used inside"},
@@ -295,6 +326,9 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"duplicate label", upperSrc(text, "a: NOP", "a: RET"), "line 3: duplicate label a"},
 		{"TEXT without the interpunct", upperSrc("TEXT helper<>(SB), NOSPLIT, $0", "    RET"), "line 1: TEXT helper<>(SB), NOSPLIT, $0: TEXT symbol without"},
 		{"instruction before the first TEXT", upperSrc("    MOVQ AX, BX", text, "    RET"), "line 1: MOVQ AX, BX: statement before the first TEXT"},
+		{"instruction from a macro before the first TEXT", upperSrc("#define M(a) MOVQ a, BX", "M(AX)", text, "    RET"), "line 2: MOVQ AX, BX: statement before the first TEXT"},
+		{"macro behind a label before the first TEXT", upperSrc("#define M NOP", "a: M", text, "    RET"), "line 2: a: M: statement before the first TEXT"},
+		{"label before the first TEXT", upperSrc("DATA : NOP", text, "    RET"), "line 1: DATA : NOP: statement before the first TEXT"},
 		{"block comment", upperSrc(text, "    /* x */ NOP", "    RET"), "line 2: block comments"},
 		{"BYTE run that is not VEX3", upperSrc(text, "    BYTE $0x66; BYTE $0x48; BYTE $0x0F; BYTE $0x7E; BYTE $0xC0", "    RET"), "line 2: BYTE run starts with 0x66"},
 		{"C4 run of the wrong length", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2", "    RET"), "line 2: BYTE run of 2 bytes"},
@@ -305,7 +339,7 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"BYTE immediate out of range", upperSrc(text, "    BYTE $0xC4; BYTE $0x1E2; BYTE $0x75; BYTE $0x52; BYTE $0xE0", "    RET"), "line 2: operand \"$0x1E2\" is not"},
 		{"LONG directive", upperSrc(text, "    LONG $0x5275E2C4", "    RET"), "line 2: LONG $0x5275E2C4: LONG is not modeled"},
 		{"continuation at the end of the source", upperSrc(text, "    RET", "#define F(a) \\"), "line 3: macro F: continuation at the end"},
-		{"macro that produces DATA", upperSrc("#define D(x) DATA x+0(SB)/8, $0", text, "    D(·c)", "    RET"), "line 3: DATA ·c+0(SB)/8, $0: DATA produced by macro expansion"},
+		{"macro that produces TEXT", upperSrc("#define T TEXT ·g(SB), NOSPLIT, $0", text, "    T", "    RET"), "line 3: TEXT ·g(SB), NOSPLIT, $0: TEXT produced by macro expansion"},
 		{"unbalanced parentheses in macro arguments", upperSrc("#define F(a) NOP", text, "    F((AX)", "    RET"), "line 3: macro F: unbalanced parentheses"},
 		{"macro named after a data directive", upperSrc("#define DATA(r) MOVQ r, AX", text, "    DATA (X0)", "    RET"), "line 1: macro DATA is named after"},
 		{"duplicate macro parameter", upperSrc("#define F(a, a) NOP", text, "    RET"), "line 1: macro F: bad parameter"},
