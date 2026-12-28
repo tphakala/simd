@@ -77,7 +77,8 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "VFMADD231PS Y0, Y1, Y2", "cpu.X86.AVX && cpu.X86.FMA", ""},
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX2 && cpu.X86.FMA", "[AVX512F]"},
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX512VL", ""},
-		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.ARM64.AVX2", "[AVX2]"}, // never set on amd64
+		{"amd64", "VSQRTPS.RN_SAE Z1: Z0", "cpu.X86.AVX2", "[AVX512F]"}, // the old way to write Z0, Z1, not a label
+		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.ARM64.AVX2", "[AVX2]"},      // never set on amd64
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.AVX2", "[BMI2]"},
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.BMI2", ""},
 		{"amd64", "PEXTRQ $1, X0, AX", "cpu.X86.SSE41", ""}, // not the BMI2 instruction PEXTQ

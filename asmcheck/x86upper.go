@@ -124,8 +124,9 @@ var upperUnmodeled = map[string]string{
 
 var (
 	// upperLabelRe matches a label at the start of a statement. Go allows blanks before
-	// the colon and drops a suffix, so DATA.x : is the label DATA.
-	upperLabelRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(?:\.[^:,]*)?:`)
+	// the colon and drops suffixes, so DATA.x : is the label DATA. With an operand in
+	// front of the colon it is an instruction.
+	upperLabelRe = regexp.MustCompile(`^([A-Za-z_]\w*)(?:\s*\.\s*[\p{L}\p{Nd}_·∕]+)*\s*:`)
 	// upperIdentRe matches a whole identifier.
 	upperIdentRe = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 	// upperTokenRe splits text into identifier and number tokens the way Go's
