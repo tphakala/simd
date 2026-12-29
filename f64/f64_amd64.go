@@ -1282,17 +1282,31 @@ func vecMat(dst, x, m []float64, stride int) {
 	vecMatGo(dst, x, m, stride)
 }
 
-// vecMatAVX covers [0, len(dst)) with blocks of w columns, the last one starting
-// at len(dst)-w so it overlaps its predecessor; exactly ceil(len(dst)/w) kernel
-// calls. A column covered twice is recomputed to the same bits. It requires
+// vecMatAVX covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one
+// starting at len(dst)-w so it overlaps its predecessor. A short tail takes one narrower
+// block instead, which costs less, and leaves a multiple of w columns for the others. A
+// column covered twice is recomputed to the same bits. It requires
 // len(dst) >= vecMatBlock4 and len(x) >= 1.
 func vecMatAVX(dst, x, m []float64, stride int) {
 	w := vecMatBlock4
 	switch c := len(dst); {
 	case c >= vecMatBlock32:
 		w = vecMatBlock32
+		switch tail := c % vecMatBlock32; {
+		case tail == 0:
+		case tail <= vecMatBlock4:
+			vecMatBlock4AVX(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
+			dst = dst[:c-tail]
+		case tail <= vecMatBlock16:
+			vecMatBlock16AVX(dst[c-vecMatBlock16:], x, m[c-vecMatBlock16:], stride)
+			dst = dst[:c-tail]
+		}
 	case c >= vecMatBlock16:
 		w = vecMatBlock16
+		if tail := c % vecMatBlock16; tail > 0 && tail <= vecMatBlock4 {
+			vecMatBlock4AVX(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
+			dst = dst[:c-tail]
+		}
 	}
 	last := len(dst) - w
 	for c0 := 0; ; c0 += w {
