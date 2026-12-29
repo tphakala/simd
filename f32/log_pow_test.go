@@ -161,8 +161,8 @@ func TestLogAccuracy(t *testing.T) {
 }
 
 // TestLogLengths runs Log over every length from 1 to 40 so the scalar
-// remainder loop is exercised alongside the SIMD body (the AVX body consumes
-// 8 elements at a time, the NEON body 4).
+// remainder loop is exercised alongside the SIMD loops (16 elements per pass,
+// then 8 on AVX or 4 on NEON).
 func TestLogLengths(t *testing.T) {
 	for n := 1; n <= 40; n++ {
 		src := make([]float32, n)
