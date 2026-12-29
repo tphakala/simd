@@ -8577,6 +8577,7 @@ TEXT ·logAVX(SB), NOSPLIT, $0-60
     VBROADCASTSS k1lo+52(FP), Y14      // Y14 = k1lo
     VBROADCASTSS k1hi+48(FP), Y15      // Y15 = k1hi
 
+log32_next:
     CMPQ CX, $16
     JLT  log32_rest
 
@@ -8656,11 +8657,6 @@ log32_rest:
     SHRQ $3, R8                        // len / 8
     JZ   log32_remainder
     ANDQ $7, CX
-    JMP  log32_blocks
-
-log32_special16:
-    MOVQ $2, R8
-    SUBQ $16, CX
 
 log32_blocks:                          // R8 blocks of 8 lanes, CX elements behind them
     VMOVUPS log32_negsc<>(SB), Y7      // Y7 = -32.0 (subnormal exponent bias)
@@ -8735,11 +8731,8 @@ log32_loop8:
     DECQ R8
     JNZ  log32_loop8
 
-    // Only a block of the wide loop leaves 8 or more elements behind it.
-    CMPQ CX, $16
-    JGE  log32_loop16
-    CMPQ CX, $8
-    JGE  log32_rest
+    CMPQ CX, $8                        // true only behind a block of the wide loop
+    JGE  log32_next
 
 log32_remainder:
     TESTQ CX, CX
@@ -8827,6 +8820,11 @@ log32_scalar_next:
 log32_done:
     VZEROUPPER
     RET
+
+log32_special16:
+    MOVQ $2, R8
+    SUBQ $16, CX
+    JMP  log32_blocks
 
 // func powAVX(dst, src []float32, exp float32)
 // Fused pow(x, p) = exp(p*ln(x)) for slices whose elements are all positive

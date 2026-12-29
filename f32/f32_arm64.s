@@ -4816,6 +4816,7 @@ TEXT ·logNEON32(SB), NOSPLIT, $0-60
     VMOV R10, V25.S[0]
     VDUP V25.S[0], V25.S4             // V25 = p0 = +7.0376836292e-2
 
+log32_neon_next:
     CMP $16, R3
     BLT log32_neon_rest
 
@@ -4975,11 +4976,6 @@ log32_neon_loop16:
 log32_neon_rest:
     LSR $2, R3, R4
     AND $3, R3
-    B log32_neon_blocks
-
-log32_neon_special16:
-    MOVD $4, R4
-    SUB $16, R3
 
 log32_neon_blocks:                    // R4 blocks of 4 lanes, R3 elements behind them
     VLD1 (R11), [V12.S4, V13.S4, V14.S4] // V12 = +Inf, V13 = -Inf, V14 = quiet NaN
@@ -5056,11 +5052,8 @@ log32_neon_loop4:
     VST1.P [V11.S4], 16(R0)
     SUB $1, R4
     CBNZ R4, log32_neon_loop4
-    // Only a block of the wide loop leaves 4 or more elements behind it.
-    CMP $16, R3
-    BGE log32_neon_loop16
-    CMP $4, R3
-    BGE log32_neon_rest
+    CMP $4, R3                        // true only behind a block of the wide loop
+    BGE log32_neon_next
 
 log32_neon_scalar:
     CBZ R3, log32_neon_done
@@ -5148,6 +5141,11 @@ log32_neon_scalar_next:
 
 log32_neon_done:
     RET
+
+log32_neon_special16:
+    MOVD $4, R4
+    SUB $16, R3
+    B log32_neon_blocks
 
 // func posFiniteNEON(a []float32) bool
 // Reports whether every element is positive and finite, for len(a) >= 4. Such a float32
