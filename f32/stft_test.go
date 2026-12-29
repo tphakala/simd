@@ -474,8 +474,9 @@ func TestSTFTRowPrefixF32(t *testing.T) {
 	})
 }
 
-// TestSTFTForwardCoreF32 pins which sizes run on RealFFT, which no output shows, and compares
-// both cores with the DFT on either side of each switch.
+// TestSTFTForwardCoreF32 compares RFFT with the DFT on either side of both size limits of
+// RealFFT, and pins that a size within them runs on RealFFT where it has a vector kernel: only
+// then do both give the same bits.
 func TestSTFTForwardCoreF32(t *testing.T) {
 	for _, nfft := range []int{64, 128, 2048, 8192, 16384} {
 		signal, window := testSignalF32(nfft), hannF32(nfft)
@@ -496,31 +497,47 @@ func TestSTFTForwardCoreF32(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := plan.fwd != nil, nfft >= 128 && nfft <= 8192 && realFFTLanes() > 1; got != want {
-				t.Errorf("nfft=%d: RealFFT runs the forward transform: %v, want %v", nfft, got, want)
-			}
 			row := make([]complex64, plan.NumBins())
 			plan.RFFT(row, signal, window)
 			for k, w := range want {
 				cmplxCloseF32(t, fmt.Sprintf("nfft=%d bin=%d", nfft, k), row[k], w, stftTolF32(nfft, scale))
 			}
+
+			fft, err := NewRealFFT(nfft)
+			if err != nil {
+				return // a size that only the radix-4 core takes
+			}
+			re, im := make([]float32, len(row)), make([]float32, len(row))
+			fft.Forward(re, im, signal, window)
+			same := true
+			for k, x := range row {
+				same = same && bitsEqF32(real(x), re[k]) && bitsEqF32(imag(x), im[k])
+			}
+			if want := realFFTLanes() > 1; same != want {
+				t.Errorf("nfft=%d: RFFT gives the bits of RealFFT: %v, want %v", nfft, same, want)
+			}
 		})
 	}
 }
 
-// TestSTFTRowOverWindowF32 pins that a row may overlap the window: every frame gets the window
-// as it was when the call began.
+// TestSTFTRowOverWindowF32 pins that a power row may overlap the window: every frame gets the
+// window as it was when the call began. Two frames are the fewest that can tell.
 func TestSTFTRowOverWindowF32(t *testing.T) {
-	const frames = 3
+	const frames = 2
 	for _, nfft := range []int{64, 256} {
 		plan, _ := NewSTFTPlan(nfft)
 		signal, window := testSignalF32(frames*nfft), hannF32(nfft)
 		bins := plan.NumBins()
 		want, got := make([]float32, frames*bins), make([]float32, frames*bins)
 		plan.STFTPowerInto(want, signal, window, nfft, NoPad)
+
 		copy(got, window)
 		plan.STFTPowerInto(got, signal, got[:nfft], nfft, NoPad)
-		assertBitsEqualF32(t, got, want, fmt.Sprintf("row over the window, nfft=%d", nfft))
+		assertBitsEqualF32(t, got, want, fmt.Sprintf("STFTPowerInto over the window, nfft=%d", nfft))
+
+		copy(got, window)
+		plan.STFTPower([][]float32{got[:bins], got[bins:]}, signal, got[:nfft], nfft, NoPad)
+		assertBitsEqualF32(t, got, want, fmt.Sprintf("STFTPower over the window, nfft=%d", nfft))
 	}
 }
 
@@ -1247,6 +1264,7 @@ func testRFFTShortInputsF32(t *testing.T, nfft int) {
 	padded := make([]float32, nfft)
 	copy(padded, signal[:40])
 	p.RFFT(full, padded, nil)
+	p.RFFT(short, signal[:nfft-1], nil) // leaves samples in the scratch that must not come back
 	p.RFFT(short, signal[:40], nil)
 	for k := range full {
 		if full[k] != short[k] {
@@ -1320,7 +1338,8 @@ func randomSpectrumF32(bins int, seed float64) []complex64 {
 }
 
 func TestIRFFTAgainstNaiveF32(t *testing.T) {
-	for _, nfft := range []int{2, 4, 8, 16, 64, 256, 1024, 4096} {
+	// 128 and 2048 run no trailing radix-2 stage, the other sizes from 64 up run one.
+	for _, nfft := range []int{2, 4, 8, 16, 64, 128, 256, 1024, 2048, 4096} {
 		p, _ := NewSTFTPlan(nfft)
 		spec := randomSpectrumF32(p.NumBins(), 0.5)
 		want := naiveIRFFTF32(spec, nfft)
