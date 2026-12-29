@@ -813,8 +813,8 @@ func BenchmarkSummary(b *testing.B) {
 }
 
 // BenchmarkVecMat measures VecMat at the shapes of its consumers (filterbank,
-// MDCT, psychoacoustic spreading). ScaleAdd is the same result composed from
-// existing ops: clear, then Scale and Add per row.
+// MDCT, psychoacoustic spreading) and in two long calls. ScaleAdd is the same
+// result composed from existing ops: clear, then Scale and Add per row.
 func BenchmarkVecMat(b *testing.B) {
 	shapes := []struct {
 		name         string
@@ -829,6 +829,8 @@ func BenchmarkVecMat(b *testing.B) {
 		{"psyshort_41x41s44", 41, 41, 44},
 		{"psyshort_39x39s44", 39, 39, 44},
 		{"fixed_1x32", 1, 32, 32},
+		{"long_512x512", 512, 512, 512},
+		{"long_1024x1024", 1024, 1024, 1024},
 	}
 	for _, s := range shapes {
 		x := make([]float64, s.r)

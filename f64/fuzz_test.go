@@ -513,7 +513,7 @@ func FuzzF64Int32ToFloat64Mul(f *testing.F) {
 	})
 }
 
-// FuzzF64VecMat checks VecMat against the column-outer scalar oracle bit for bit
+// FuzzF64VecMat checks VecMat and its direct paths against the column-outer scalar oracle bit for bit
 // (any NaN equals any NaN). Bytes 0..2 pick R, C and the stride padding; the rest
 // is raw float64 bits cycled to fill x and m.
 func FuzzF64VecMat(f *testing.F) {
@@ -552,17 +552,13 @@ func FuzzF64VecMat(f *testing.F) {
 		if r > 0 {
 			m = fill((r-1)*stride + c)
 		}
-		dbuf := make([]float64, c+1)
-		dbuf[c] = vecMatSentinel
-		VecMat(dbuf[:c], x, m, stride)
-		for j := range c {
-			if want := vecMatNaive(x, m, stride, j); !bitsEqF64(dbuf[j], want) {
-				t.Fatalf("R=%d C=%d stride=%d: dst[%d] = %x, want %x", r, c, stride, j, math.Float64bits(dbuf[j]), math.Float64bits(want))
+		vecMatRun(t, c, x, m, stride, func(name string, dst []float64) {
+			for j := range dst {
+				if want := vecMatNaive(x, m, stride, j); !bitsEqF64(dst[j], want) {
+					t.Fatalf("%s R=%d C=%d stride=%d: dst[%d] = %x, want %x", name, r, c, stride, j, math.Float64bits(dst[j]), math.Float64bits(want))
+				}
 			}
-		}
-		if dbuf[c] != vecMatSentinel {
-			t.Fatal("store past len(dst)")
-		}
+		})
 	})
 }
 

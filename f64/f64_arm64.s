@@ -4284,6 +4284,82 @@ vecMatBlock2NEON_row:
     VST1 [V0.D2], (R0)
     RET
 
+// func vecMatRowPairNEON(dst, a, b []float64, xa, xb float64)
+// dst[j] = (dst[j] + xa*a[j]) + xb*b[j] for j in [0, len(dst)): adds two rows of VecMat to the sums
+// in dst. Requires a and b of at least len(dst) elements. Separate multiplies and adds, never
+// FMLA, to keep the double rounding of the scalar sum. FPCR is not touched.
+TEXT ·vecMatRowPairNEON(SB), NOSPLIT, $0-88
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R3
+    MOVD a_base+24(FP), R1
+    MOVD b_base+48(FP), R2
+    FMOVD xa+72(FP), F0
+    FMOVD xb+80(FP), F1
+    SUBS $8, R3
+    BLT vecMatRowPairNEON_pairs
+    PCALIGN $16
+
+vecMatRowPairNEON_loop8:
+    FLDPQ (R1), (F16, F17)
+    FLDPQ 32(R1), (F18, F19)
+    FLDPQ (R2), (F20, F21)
+    FLDPQ 32(R2), (F22, F23)
+    FLDPQ (R0), (F4, F5)
+    FLDPQ 32(R0), (F6, F7)
+    ADD $64, R1, R1
+    ADD $64, R2, R2
+    WORD $0x4FC09210           // FMUL V16.2D, V16.2D, V0.D[0]
+    WORD $0x4FC09231           // FMUL V17.2D, V17.2D, V0.D[0]
+    WORD $0x4FC09252           // FMUL V18.2D, V18.2D, V0.D[0]
+    WORD $0x4FC09273           // FMUL V19.2D, V19.2D, V0.D[0]
+    WORD $0x4FC19294           // FMUL V20.2D, V20.2D, V1.D[0]
+    WORD $0x4FC192B5           // FMUL V21.2D, V21.2D, V1.D[0]
+    WORD $0x4FC192D6           // FMUL V22.2D, V22.2D, V1.D[0]
+    WORD $0x4FC192F7           // FMUL V23.2D, V23.2D, V1.D[0]
+    WORD $0x4E70D484           // FADD V4.2D, V4.2D, V16.2D
+    WORD $0x4E71D4A5           // FADD V5.2D, V5.2D, V17.2D
+    WORD $0x4E72D4C6           // FADD V6.2D, V6.2D, V18.2D
+    WORD $0x4E73D4E7           // FADD V7.2D, V7.2D, V19.2D
+    WORD $0x4E74D484           // FADD V4.2D, V4.2D, V20.2D
+    WORD $0x4E75D4A5           // FADD V5.2D, V5.2D, V21.2D
+    WORD $0x4E76D4C6           // FADD V6.2D, V6.2D, V22.2D
+    WORD $0x4E77D4E7           // FADD V7.2D, V7.2D, V23.2D
+    FSTPQ (F4, F5), (R0)
+    FSTPQ (F6, F7), 32(R0)
+    ADD $64, R0, R0
+    SUBS $8, R3
+    BGE vecMatRowPairNEON_loop8
+
+vecMatRowPairNEON_pairs:
+    ADDS $6, R3, R3            // len(dst) % 8 - 2
+    BLT vecMatRowPairNEON_one
+
+vecMatRowPairNEON_loop2:
+    FMOVQ.P 16(R1), F16
+    FMOVQ.P 16(R2), F20
+    FMOVQ (R0), F4
+    WORD $0x4FC09210           // FMUL V16.2D, V16.2D, V0.D[0]
+    WORD $0x4FC19294           // FMUL V20.2D, V20.2D, V1.D[0]
+    WORD $0x4E70D484           // FADD V4.2D, V4.2D, V16.2D
+    WORD $0x4E74D484           // FADD V4.2D, V4.2D, V20.2D
+    FMOVQ.P F4, 16(R0)
+    SUBS $2, R3
+    BGE vecMatRowPairNEON_loop2
+
+vecMatRowPairNEON_one:
+    TBZ $0, R3, vecMatRowPairNEON_done
+    FMOVD (R1), F16
+    FMOVD (R2), F20
+    FMOVD (R0), F4
+    FMULD F0, F16, F16
+    FMULD F1, F20, F20
+    FADDD F16, F4, F4
+    FADDD F20, F4, F4
+    FMOVD F4, (R0)
+
+vecMatRowPairNEON_done:
+    RET
+
 // ---------------------------------------------------------------------------
 // QuantizePow34Bands: banded power-law quantizer to int32 (see f64.go).
 //

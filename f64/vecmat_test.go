@@ -3,6 +3,7 @@ package f64
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -47,7 +48,8 @@ type vecMatCase struct{ r, c, pad, off int }
 
 // vecMatShapes returns the consumer shapes plus every width up to maxC, past two of the
 // widest blocks, because the width decides which blocks cover the columns. The last ones are around
-// the sizes that VecMat computes in parts, with parts of 128 columns and of one 32 column block.
+// the sizes that VecMat computes in parts. On amd64 a part has 128 columns with rows128 rows, and 32 with
+// rows32. The last shape gives arm64 two full parts and one of a single column, too narrow for vecMatNEON.
 func vecMatShapes() []vecMatCase {
 	const maxC = 70
 	shapes := make([]vecMatCase, 0, 512)
@@ -68,6 +70,7 @@ func vecMatShapes() []vecMatCase {
 	return append(shapes,
 		vecMatCase{rows128, 160, 0, 0}, vecMatCase{rows128, 161, 3, 1}, vecMatCase{rows128, 2*128 + 31, 0, 0},
 		vecMatCase{rows32, 64, 0, 0}, vecMatCase{rows32, 127, 3, 1},
+		vecMatCase{4, vecMatMaxProducts + 1, 3, 1},
 	)
 }
 
@@ -146,11 +149,16 @@ func vecMatRun(t *testing.T, c int, x, m []float64, stride int, check func(name 
 		}
 	}
 	for _, r := range runs {
-		dst := make([]float64, c)
+		dbuf := make([]float64, c+1)
+		dst := dbuf[:c]
 		for i := range dst {
 			dst[i] = math.Copysign(0, -1)
 		}
+		dbuf[c] = vecMatSentinel
 		r.fn(dst, x, m, stride)
+		if dbuf[c] != vecMatSentinel {
+			t.Fatalf("%s R=%d C=%d: store past len(dst)", r.name, len(x), c)
+		}
 		check(r.name, dst)
 	}
 }
@@ -170,15 +178,21 @@ func TestVecMatSpecialValues(t *testing.T) {
 	same := func(v float64) func(int) float64 { return func(int) float64 { return v } }
 	negZero := math.Copysign(0, -1)
 	for _, c := range []int{1, 2, 3, 5, 17, 33, 62} {
+		// A row of zeros does not change a sum. The rows in front and behind bring the values into the
+		// row pairs of arm64, which start behind the first one or two rows, as either row of a pair.
 		expect := func(t *testing.T, label string, x, m []float64, want func(col int) float64) {
 			t.Helper()
-			vecMatRun(t, c, x, m, c, func(name string, dst []float64) {
-				for j := range dst {
-					if w := want(j); !bitsEqF64(dst[j], w) {
-						t.Errorf("%s C=%d %s: dst[%d] = %x, want %x", name, c, label, j, math.Float64bits(dst[j]), math.Float64bits(w))
+			for _, zeros := range []struct{ front, behind int }{{0, 0}, {2, 0}, {1, 1}} {
+				px := slices.Concat(make([]float64, zeros.front), x, make([]float64, zeros.behind))
+				pm := slices.Concat(make([]float64, zeros.front*c), m, make([]float64, zeros.behind*c))
+				vecMatRun(t, c, px, pm, c, func(name string, dst []float64) {
+					for j := range dst {
+						if w := want(j); !bitsEqF64(dst[j], w) {
+							t.Errorf("%s C=%d %s %+v: dst[%d] = %x, want %x", name, c, label, zeros, j, math.Float64bits(dst[j]), math.Float64bits(w))
+						}
 					}
-				}
-			})
+				})
+			}
 		}
 
 		// Unfused the sum is exactly +0.0; fused it would be 2^-60.

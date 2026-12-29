@@ -409,6 +409,7 @@ var singleRoundingKernels = []singleRoundingKernel{
 	{"f64/f64_arm64.s", "vecMatBlock16NEON", "FMUL", "FADD"},
 	{"f64/f64_arm64.s", "vecMatBlock4NEON", "FMUL", "FADD"},
 	{"f64/f64_arm64.s", "vecMatBlock2NEON", "FMUL", "FADD"},
+	{"f64/f64_arm64.s", "vecMatRowPairNEON", "FMUL", "FADD"},
 	{"f64/f64_amd64.s", "autocorrStep4AVX", "VMULPD", "VADDPD"},
 	{"f64/f64_amd64.s", "autocorrStep16AVX", "VMULPD", "VADDPD"},
 	{"f64/f64_arm64.s", "autocorrStepNEON", "FMUL", "FADD"},

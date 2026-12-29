@@ -7,7 +7,10 @@ package f64
 func vecMatPaths() []vecMatPath {
 	paths := []vecMatPath{{"Go", vecMatGo, 1}}
 	if hasNEON {
-		paths = append(paths, vecMatPath{"NEON", vecMatNEON, vecMatBlock2})
+		paths = append(paths,
+			vecMatPath{"NEON", vecMatNEON, vecMatBlock2},
+			vecMatPath{"NEON row pairs", vecMatLong, 1},
+		)
 	}
 	return paths
 }

@@ -811,9 +811,15 @@ const (
 	vecMatBlock16 = 16
 )
 
+// vecMatPairsFrom is the size of a matrix, in elements, from which vecMat takes row pairs. Every block goes
+// down all rows again, which is slow once the matrix does not fit the cache. The value is a compromise
+// between a Cortex-A53, A72 and A76. On these, blocks are the better choice at any size for 16 columns,
+// which take one block, and about as good on average for up to 8 columns, which take at most two.
+const vecMatPairsFrom = 3 << 15
+
 func vecMat(dst, x, m []float64, stride int) {
 	if hasNEON && len(dst) >= vecMatBlock2 {
-		if len(dst) >= 2*vecMatMinPart && (len(dst)-vecMatMinPart)*len(x) > vecMatMaxProducts {
+		if len(dst) > 2*vecMatBlock4 && len(dst) != vecMatBlock16 && len(dst)*len(x) >= vecMatPairsFrom {
 			vecMatLong(dst, x, m, stride)
 			return
 		}
@@ -822,6 +828,36 @@ func vecMat(dst, x, m []float64, stride int) {
 	}
 	vecMatGo(dst, x, m, stride)
 }
+
+// vecMatLong walks the rows of a long call in pairs. The blocks of vecMatNEON go down all rows for a few
+// columns at a time, which takes up to five times as long if the matrix does not fit the cache. The first
+// one or two rows go through vecMatPart, so every column starts at +0.0 and an even number of rows is left.
+// They have at most vecMatMaxProducts products, so vecMat does not count them as long. It requires
+// len(x) >= 1.
+func vecMatLong(dst, x, m []float64, stride int) {
+	first := 2 - len(x)&1
+	for len(dst) > 0 {
+		c := min(len(dst), vecMatMaxProducts/2)
+		vecMatPart(dst[:c], x[:first], m, stride)
+		for r := first; r < len(x); r += 2 {
+			vecMatRowPair(dst[:c], m[r*stride:], m[(r+1)*stride:], x[r], x[r+1])
+		}
+		dst, m = dst[c:], m[c:]
+	}
+}
+
+// vecMatRowPair adds two rows to the sums in dst. It has a stack check, as vecMatPart has.
+//
+//go:noinline
+func vecMatRowPair(dst, a, b []float64, xa, xb float64) {
+	vecMatRowPairNEON(dst, a, b, xa, xb)
+}
+
+// vecMatRowPairNEON computes dst[j] = (dst[j] + xa*a[j]) + xb*b[j] for every element of dst. a and b
+// have at least len(dst) elements.
+//
+//go:noescape
+func vecMatRowPairNEON(dst, a, b []float64, xa, xb float64)
 
 // vecMatNEON covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one
 // starting at len(dst)-w so it overlaps its predecessor. With w = 16, a tail of up to 4
