@@ -22,8 +22,6 @@ func fillLogInput(rng *rand.Rand, src []float64) {
 		0, 1, 0x00000000ffffffff, 0x000fffff00000000, 0x000fffffffffffff, 0x7ff0000000000000, 0x7ff0000000000001,
 		0x7ff8000000000000, 0x7fffffffffffffff, 0x8000000000000000, 0x8000000000000001, 0x8010000000000000,
 		0xbff0000000000000, 0xffefffffffffffff, 0xfff0000000000000, 0xfff8000000000000, 0xffffffffffffffff,
-		// the low word would pass for the high word of a value in range
-		0x000000003ff00000, 0x7ff800003ff00000, 0xbff000003ff00000,
 	}
 	for i := range src {
 		switch rng.IntN(8) {
@@ -32,7 +30,7 @@ func fillLogInput(rng *rand.Rand, src []float64) {
 		case 1, 2, 3, 4: // 0.7 to 1.4, where no exponent term hides the bits of the polynomial
 			src[i] = math.Float64frombits(0x3fe6a09e00000000 + rng.Uint64N(1<<52))
 		default:
-			src[i] = math.Float64frombits(1 + rng.Uint64N(0x7fefffffffffffff))
+			src[i] = math.Float64frombits(0x0010000000000000 + rng.Uint64N(0x7fe0000000000000))
 		}
 	}
 	if n := rng.IntN(4); n < 3 { // none, one or two
@@ -42,6 +40,11 @@ func fillLogInput(rng *rand.Rand, src []float64) {
 	} else {
 		for i := rng.IntN(2); i < len(src); i += 2 {
 			src[i] = math.Float64frombits(outside[rng.IntN(len(outside))])
+		}
+	}
+	if rng.IntN(2) == 0 { // low words that a range test must not take for high words
+		for i, x := range src {
+			src[i] = math.Float64frombits(math.Float64bits(x)&^0xffffffff | 0x3ff00000)
 		}
 	}
 }
