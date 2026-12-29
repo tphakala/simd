@@ -1,8 +1,13 @@
 package f64
 
 import (
+	"encoding/binary"
+	"hash/fnv"
 	"math"
+	"math/rand/v2"
 	"testing"
+
+	"github.com/tphakala/simd/cpu"
 )
 
 // Tolerances for the dispatched log/pow paths.
@@ -10,9 +15,9 @@ import (
 // The SIMD log core is an atanh-form minimax polynomial (SLEEF xlog_u1
 // coefficients, 7 terms): worst-case relative error is a few float64 ulps.
 // logRelTol64 leaves two orders of magnitude of headroom while still failing
-// hard on any real kernel bug (a wrong coefficient or a broken reduction is
-// off by many orders of magnitude). The pure-Go fallback is math.Log, which
-// passes trivially.
+// hard on a broken reduction, which is off by many orders of magnitude. A slip
+// in a coefficient can stay below it; TestLogKernelGolden is there for that.
+// The pure-Go fallback is math.Log, which passes trivially.
 //
 // Pow feeds p*Log(x) through the Exp core, whose degree-5 polynomial bounds
 // the achievable relative error at ~3e-6 (see TestExpAccuracy); powRelTol64
@@ -179,9 +184,42 @@ func TestLogAccuracy(t *testing.T) {
 	}
 }
 
+// TestLogKernelGolden pins the bits that the AVX2 and NEON log kernels return for fixed
+// inputs, one hash per function. Both kernels do the same operations, so they share the
+// hashes. A slip in a constant that all loops of a kernel read can stay below the tolerance of
+// the tests above. A change of the bits on purpose needs new hashes.
+func TestLogKernelGolden(t *testing.T) {
+	if hasAVXKernel := cpu.X86.AVX2 && cpu.X86.FMA; !hasAVXKernel && !cpu.ARM64.NEON {
+		t.Skip("no log kernel for this CPU")
+	}
+	rng := rand.New(rand.NewPCG(439, 1))
+	src, dst := make([]float64, 4096), make([]float64, 4096)
+	for i := range src {
+		bits := 0x3fe6a09e00000000 + rng.Uint64N(1<<52) // 0.7 to 1.4, where the exponent term is 0
+		if i%2 == 1 {
+			bits = 0x0010000000000000 + rng.Uint64N(0x7fe0000000000000)
+		}
+		src[i] = math.Float64frombits(bits)
+	}
+	for _, c := range []struct {
+		name string
+		log  func(dst, src []float64)
+		want uint64
+	}{{"Log", log64, 0xa824c14862420d96}, {"Log2", log2_64, 0x5be6e53957351c1f}, {"Log10", log10_64, 0x461ed9493b855960}} {
+		c.log(dst, src)
+		h := fnv.New64a()
+		if err := binary.Write(h, binary.LittleEndian, dst); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.Sum64(); got != c.want {
+			t.Errorf("%s: hash of the results = %#016x, want %#016x", c.name, got, c.want)
+		}
+	}
+}
+
 // TestLogLengths runs Log over every length from 1 to 33 so the scalar
-// remainder loop is exercised alongside the SIMD body (the AVX body consumes
-// 4 elements at a time, the NEON body 2).
+// remainder loop is exercised alongside the SIMD loops (8 elements per pass,
+// then 4 on AVX or 2 on NEON).
 func TestLogLengths(t *testing.T) {
 	for n := 1; n <= 33; n++ {
 		src := make([]float64, n)

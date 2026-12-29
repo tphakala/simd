@@ -2197,6 +2197,30 @@ DATA log64neon_expc<>+0x40(SB)/8, $0x3F81111111111111
 DATA log64neon_expc<>+0x48(SB)/8, $0x3F81111111111111
 GLOBL log64neon_expc<>(SB), RODATA|NOPTR, $80
 
+// SLEEF xlog_u1 minimax coefficients of logNEON64; it keeps c0 in a register.
+DATA log64neon_c16<>+0x00(SB)/8, $0x3FC3872E67FE8E84  // c1 = 0.15256290510034287
+DATA log64neon_c16<>+0x08(SB)/8, $0x3FC3872E67FE8E84
+DATA log64neon_c16<>+0x10(SB)/8, $0x3FC747353A506035  // c2 = 0.1818605932937786
+DATA log64neon_c16<>+0x18(SB)/8, $0x3FC747353A506035
+DATA log64neon_c16<>+0x20(SB)/8, $0x3FCC71C0A65ECD8E  // c3 = 0.222221451983938
+DATA log64neon_c16<>+0x28(SB)/8, $0x3FCC71C0A65ECD8E
+DATA log64neon_c16<>+0x30(SB)/8, $0x3FD249249A68A245  // c4 = 0.28571429327942993
+DATA log64neon_c16<>+0x38(SB)/8, $0x3FD249249A68A245
+DATA log64neon_c16<>+0x40(SB)/8, $0x3FD99999998F92EA  // c5 = 0.3999999999635252
+DATA log64neon_c16<>+0x48(SB)/8, $0x3FD99999998F92EA
+DATA log64neon_c16<>+0x50(SB)/8, $0x3FE55555555557AE  // c6 = 0.66666666666673335
+DATA log64neon_c16<>+0x58(SB)/8, $0x3FE55555555557AE
+GLOBL log64neon_c16<>(SB), RODATA|NOPTR, $96
+
+// The results of logNEON64 for special values.
+DATA log64neon_special<>+0x00(SB)/8, $0x7FF0000000000000  // +Inf
+DATA log64neon_special<>+0x08(SB)/8, $0x7FF0000000000000
+DATA log64neon_special<>+0x10(SB)/8, $0xFFF0000000000000  // -Inf
+DATA log64neon_special<>+0x18(SB)/8, $0xFFF0000000000000
+DATA log64neon_special<>+0x20(SB)/8, $0x7FF8000000000000  // quiet NaN
+DATA log64neon_special<>+0x28(SB)/8, $0x7FF8000000000000
+GLOBL log64neon_special<>(SB), RODATA|NOPTR, $48
+
 // func logNEON64(dst, src []float64, k1hi, k1lo, k2 float64)
 // Shared kernel for Log, Log2, and Log10: per lane it computes
 // result = e*k1hi + (lnm*k2 + e*k1lo), with x = m*2^e, m in
@@ -2205,40 +2229,26 @@ GLOBL log64neon_expc<>(SB), RODATA|NOPTR, $80
 // the amd64 logAVX). Positive subnormal inputs are pre-scaled by 2^64
 // (exponent bias -64). Special lanes are fixed up with BIT blends from the
 // original input: +Inf -> +Inf, +-0 -> -Inf, x < 0 or NaN -> NaN, matching
-// math.Log. Processes 2 elements per iteration; the 0-1 element tail uses
-// the scalar path below.
+// math.Log. 8 lanes per pass, then 2, then one at a time.
 TEXT ·logNEON64(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
     MOVD src_base+24(FP), R1
-
-    // Special-value constants for the blend fixups
-    MOVD $0x7FF0000000000000, R10
-    VMOV R10, V13.D[0]
-    VDUP V13.D[0], V13.D2             // V13 = +Inf
-    MOVD $0xFFF0000000000000, R10
-    VMOV R10, V14.D[0]
-    VDUP V14.D[0], V14.D2             // V14 = -Inf
-    MOVD $0x7FF8000000000000, R10
-    VMOV R10, V15.D[0]
-    VDUP V15.D[0], V15.D2             // V15 = quiet NaN
+    MOVD $log64neon_c16<>(SB), R9     // c1..c6
+    MOVD $log64neon_special<>(SB), R11
+    MOVW $0x7fdfffff, R8              // hi(MaxFloat64) - hi(DBL_MIN)
 
     // Reduction constants (see logAVX for the algorithm notes)
     MOVD $0x3FE6A09E00000000, R10
-    VMOV R10, V16.D[0]
-    VDUP V16.D[0], V16.D2             // V16 = reduction offset
+    VDUP R10, V16.D2                  // V16 = reduction offset
     MOVD $0xFFF0000000000000, R10
-    VMOV R10, V17.D[0]
-    VDUP V17.D[0], V17.D2             // V17 = exponent mask
+    VDUP R10, V17.D2                  // V17 = exponent mask
     MOVD $0x0010000000000000, R10
-    VMOV R10, V18.D[0]
-    VDUP V18.D[0], V18.D2             // V18 = DBL_MIN
+    VDUP R10, V18.D2                  // V18 = DBL_MIN
     MOVD $0x43F0000000000000, R10
-    VMOV R10, V19.D[0]
-    VDUP V19.D[0], V19.D2             // V19 = 2^64 (subnormal pre-scale)
+    VDUP R10, V19.D2                  // V19 = 2^64 (subnormal pre-scale)
     MOVD $0xC050000000000000, R10
-    VMOV R10, V20.D[0]
-    VDUP V20.D[0], V20.D2             // V20 = -64.0 (exponent bias)
+    VDUP R10, V20.D2                  // V20 = -64.0 (exponent bias)
     FMOVD $1.0, F21
     VDUP V21.D[0], V21.D2             // V21 = 1.0
 
@@ -2250,30 +2260,160 @@ TEXT ·logNEON64(SB), NOSPLIT, $0-72
     FMOVD k2+64(FP), F24
     VDUP V24.D[0], V24.D2             // V24 = k2
 
-    // SLEEF xlog_u1 minimax coefficients c0..c6
     MOVD $0x3FC39C4F5407567E, R10
-    VMOV R10, V25.D[0]
-    VDUP V25.D[0], V25.D2             // V25 = c0 = 0.15320769885027014
-    MOVD $0x3FC3872E67FE8E84, R10
-    VMOV R10, V26.D[0]
-    VDUP V26.D[0], V26.D2             // V26 = c1 = 0.15256290510034287
-    MOVD $0x3FC747353A506035, R10
-    VMOV R10, V27.D[0]
-    VDUP V27.D[0], V27.D2             // V27 = c2 = 0.1818605932937786
-    MOVD $0x3FCC71C0A65ECD8E, R10
-    VMOV R10, V28.D[0]
-    VDUP V28.D[0], V28.D2             // V28 = c3 = 0.222221451983938
-    MOVD $0x3FD249249A68A245, R10
-    VMOV R10, V29.D[0]
-    VDUP V29.D[0], V29.D2             // V29 = c4 = 0.28571429327942993
-    MOVD $0x3FD99999998F92EA, R10
-    VMOV R10, V30.D[0]
-    VDUP V30.D[0], V30.D2             // V30 = c5 = 0.3999999999635252
-    MOVD $0x3FE55555555557AE, R10
-    VMOV R10, V31.D[0]
-    VDUP V31.D[0], V31.D2             // V31 = c6 = 0.66666666666673335
+    VDUP R10, V25.D2                  // V25 = c0 = 0.15320769885027014
 
+log64_neon_next:
+    CMP $8, R3
+    BLT log64_neon_rest
+    MOVW $0x00100000, R10
+    VDUP R10, V15.S4                  // V15 = hi(DBL_MIN); the 2 lane loop has the NaN there
+
+    // Wide loop: 8 lanes per pass, as four groups of 2 lanes whose instructions take
+    // turns, because one group is a single dependency chain. It takes positive normal
+    // values only, which need no pre-scale and no blend. For those, each group does the
+    // operations of the 2 lane loop below in the same order, except that one SCVTF makes e
+    // from tmp & expmask, which is exact, so both give the same bits. A block with any other
+    // value goes through the 2 lane loop. The groups use V0-V14 and V26-V30, five registers
+    // each.
+log64_neon_loop8:
+    FMOVQ (R1), F0                    // x
+    FMOVQ 16(R1), F5
+    FMOVQ 32(R1), F10
+    FMOVQ 48(R1), F26
+    VUZP2 V5.S4, V0.S4, V3.S4         // the high words of x
+    VUZP2 V26.S4, V10.S4, V8.S4
+    WORD $0x6ef08402                  // SUB V2.2D, V0.2D, V16.2D           tmp
+    WORD $0x6ef084a7                  // SUB V7.2D, V5.2D, V16.2D
+    WORD $0x6ef0854c                  // SUB V12.2D, V10.2D, V16.2D
+    WORD $0x6ef0875c                  // SUB V28.2D, V26.2D, V16.2D
+    WORD $0x6eaf8463                  // SUB V3.4S, V3.4S, V15.4S           high words - hi(DBL_MIN)
+    WORD $0x6eaf8508                  // SUB V8.4S, V8.4S, V15.4S
+    WORD $0x6ea86463                  // UMAX V3.4S, V3.4S, V8.4S
+    WORD $0x6eb0a863                  // UMAXV S3, V3.4S                    the largest of the 8
+    WORD $0x4e311c42                  // AND V2.16B, V2.16B, V17.16B
+    WORD $0x4e311ce7                  // AND V7.16B, V7.16B, V17.16B
+    WORD $0x4e311d8c                  // AND V12.16B, V12.16B, V17.16B
+    WORD $0x4e311f9c                  // AND V28.16B, V28.16B, V17.16B
+    FMOVS F3, R7
+    WORD $0x4f4ce441                  // SCVTF V1.2D, V2.2D, #52            e as float64: (e << 52) / 2^52
+    WORD $0x4f4ce4e6                  // SCVTF V6.2D, V7.2D, #52
+    WORD $0x4f4ce58b                  // SCVTF V11.2D, V12.2D, #52
+    WORD $0x4f4ce79b                  // SCVTF V27.2D, V28.2D, #52
+    WORD $0x6ee28400                  // SUB V0.2D, V0.2D, V2.2D            bits(m)
+    WORD $0x6ee784a5                  // SUB V5.2D, V5.2D, V7.2D
+    WORD $0x6eec854a                  // SUB V10.2D, V10.2D, V12.2D
+    WORD $0x6efc875a                  // SUB V26.2D, V26.2D, V28.2D
+    CMPW R8, R7
+    BHI log64_neon_special8
+    WORD $0x4ef5d402                  // FSUB V2.2D, V0.2D, V21.2D          m - 1
+    WORD $0x4e75d400                  // FADD V0.2D, V0.2D, V21.2D          m + 1
+    WORD $0x6e60fc40                  // FDIV V0.2D, V2.2D, V0.2D           s
+    FMOVQ (R9), F3                    // c1
+    WORD $0x4ef5d4a7                  // FSUB V7.2D, V5.2D, V21.2D
+    WORD $0x4e75d4a5                  // FADD V5.2D, V5.2D, V21.2D
+    WORD $0x6e65fce5                  // FDIV V5.2D, V7.2D, V5.2D
+    FMOVQ (R9), F8
+    WORD $0x4ef5d54c                  // FSUB V12.2D, V10.2D, V21.2D
+    WORD $0x4e75d54a                  // FADD V10.2D, V10.2D, V21.2D
+    WORD $0x6e6afd8a                  // FDIV V10.2D, V12.2D, V10.2D
+    FMOVQ (R9), F13
+    WORD $0x4ef5d75c                  // FSUB V28.2D, V26.2D, V21.2D
+    WORD $0x4e75d75a                  // FADD V26.2D, V26.2D, V21.2D
+    WORD $0x6e7aff9a                  // FDIV V26.2D, V28.2D, V26.2D
+    FMOVQ (R9), F29
+    WORD $0x6e60dc02                  // FMUL V2.2D, V0.2D, V0.2D           t
+    WORD $0x6e65dca7                  // FMUL V7.2D, V5.2D, V5.2D
+    WORD $0x6e6add4c                  // FMUL V12.2D, V10.2D, V10.2D
+    WORD $0x6e7adf5c                  // FMUL V28.2D, V26.2D, V26.2D
+    WORD $0x4e79cc43                  // FMLA V3.2D, V2.2D, V25.2D          c1 + c0*t
+    WORD $0x4e79cce8                  // FMLA V8.2D, V7.2D, V25.2D
+    WORD $0x4e79cd8d                  // FMLA V13.2D, V12.2D, V25.2D
+    WORD $0x4e79cf9d                  // FMLA V29.2D, V28.2D, V25.2D
+    FMOVQ 16(R9), F4                  // c2
+    FMOVQ 16(R9), F9
+    FMOVQ 16(R9), F14
+    FMOVQ 16(R9), F30
+    WORD $0x4e62cc64                  // FMLA V4.2D, V3.2D, V2.2D           c2 + acc*t
+    WORD $0x4e67cd09                  // FMLA V9.2D, V8.2D, V7.2D
+    WORD $0x4e6ccdae                  // FMLA V14.2D, V13.2D, V12.2D
+    WORD $0x4e7ccfbe                  // FMLA V30.2D, V29.2D, V28.2D
+    FMOVQ 32(R9), F3                  // c3
+    FMOVQ 32(R9), F8
+    FMOVQ 32(R9), F13
+    FMOVQ 32(R9), F29
+    WORD $0x4e62cc83                  // FMLA V3.2D, V4.2D, V2.2D           c3 + acc*t
+    WORD $0x4e67cd28                  // FMLA V8.2D, V9.2D, V7.2D
+    WORD $0x4e6ccdcd                  // FMLA V13.2D, V14.2D, V12.2D
+    WORD $0x4e7ccfdd                  // FMLA V29.2D, V30.2D, V28.2D
+    FMOVQ 48(R9), F4                  // c4
+    FMOVQ 48(R9), F9
+    FMOVQ 48(R9), F14
+    FMOVQ 48(R9), F30
+    WORD $0x4e62cc64                  // FMLA V4.2D, V3.2D, V2.2D           c4 + acc*t
+    WORD $0x4e67cd09                  // FMLA V9.2D, V8.2D, V7.2D
+    WORD $0x4e6ccdae                  // FMLA V14.2D, V13.2D, V12.2D
+    WORD $0x4e7ccfbe                  // FMLA V30.2D, V29.2D, V28.2D
+    FMOVQ 64(R9), F3                  // c5
+    FMOVQ 64(R9), F8
+    FMOVQ 64(R9), F13
+    FMOVQ 64(R9), F29
+    WORD $0x4e62cc83                  // FMLA V3.2D, V4.2D, V2.2D           c5 + acc*t
+    WORD $0x4e67cd28                  // FMLA V8.2D, V9.2D, V7.2D
+    WORD $0x4e6ccdcd                  // FMLA V13.2D, V14.2D, V12.2D
+    WORD $0x4e7ccfdd                  // FMLA V29.2D, V30.2D, V28.2D
+    FMOVQ 80(R9), F4                  // c6
+    FMOVQ 80(R9), F9
+    FMOVQ 80(R9), F14
+    FMOVQ 80(R9), F30
+    WORD $0x4e62cc64                  // FMLA V4.2D, V3.2D, V2.2D           P(t)
+    WORD $0x4e67cd09                  // FMLA V9.2D, V8.2D, V7.2D
+    WORD $0x4e6ccdae                  // FMLA V14.2D, V13.2D, V12.2D
+    WORD $0x4e7ccfbe                  // FMLA V30.2D, V29.2D, V28.2D
+    WORD $0x6e62dc02                  // FMUL V2.2D, V0.2D, V2.2D           s*t
+    WORD $0x6e67dca7                  // FMUL V7.2D, V5.2D, V7.2D
+    WORD $0x6e6cdd4c                  // FMUL V12.2D, V10.2D, V12.2D
+    WORD $0x6e7cdf5c                  // FMUL V28.2D, V26.2D, V28.2D
+    WORD $0x4e60d400                  // FADD V0.2D, V0.2D, V0.2D           2s
+    WORD $0x4e65d4a5                  // FADD V5.2D, V5.2D, V5.2D
+    WORD $0x4e6ad54a                  // FADD V10.2D, V10.2D, V10.2D
+    WORD $0x4e7ad75a                  // FADD V26.2D, V26.2D, V26.2D
+    WORD $0x4e64cc40                  // FMLA V0.2D, V2.2D, V4.2D           lnm
+    WORD $0x4e69cce5                  // FMLA V5.2D, V7.2D, V9.2D
+    WORD $0x4e6ecd8a                  // FMLA V10.2D, V12.2D, V14.2D
+    WORD $0x4e7ecf9a                  // FMLA V26.2D, V28.2D, V30.2D
+    WORD $0x6e77dc22                  // FMUL V2.2D, V1.2D, V23.2D          e * k1lo
+    WORD $0x6e77dcc7                  // FMUL V7.2D, V6.2D, V23.2D
+    WORD $0x6e77dd6c                  // FMUL V12.2D, V11.2D, V23.2D
+    WORD $0x6e77df7c                  // FMUL V28.2D, V27.2D, V23.2D
+    WORD $0x4e78cc02                  // FMLA V2.2D, V0.2D, V24.2D          += lnm * k2
+    WORD $0x4e78cca7                  // FMLA V7.2D, V5.2D, V24.2D
+    WORD $0x4e78cd4c                  // FMLA V12.2D, V10.2D, V24.2D
+    WORD $0x4e78cf5c                  // FMLA V28.2D, V26.2D, V24.2D
+    WORD $0x4e76cc22                  // FMLA V2.2D, V1.2D, V22.2D          += e * k1hi
+    WORD $0x4e76ccc7                  // FMLA V7.2D, V6.2D, V22.2D
+    WORD $0x4e76cd6c                  // FMLA V12.2D, V11.2D, V22.2D
+    WORD $0x4e76cf7c                  // FMLA V28.2D, V27.2D, V22.2D
+    FMOVQ.P F2, 16(R0)
+    FMOVQ.P F7, 16(R0)
+    FMOVQ.P F12, 16(R0)
+    FMOVQ.P F28, 16(R0)
+
+    ADD $64, R1
+    SUB $8, R3
+    CMP $8, R3
+    BGE log64_neon_loop8
+    CBZ R3, log64_neon_done
+
+log64_neon_rest:
     LSR $1, R3, R4
+    AND $1, R3
+
+log64_neon_blocks:                    // R4 blocks of 2 lanes, R3 elements behind them
+    VLD1 (R11), [V13.D2, V14.D2, V15.D2] // V13 = +Inf, V14 = -Inf, V15 = quiet NaN
+    VLD1 (R9), [V26.D2, V27.D2, V28.D2, V29.D2] // V26-V29 = c1..c4
+    FMOVQ 64(R9), F30                 // V30 = c5
+    FMOVQ 80(R9), F31                 // V31 = c6
     CBZ R4, log64_neon_scalar
 
 log64_neon_loop2:
@@ -2341,8 +2481,10 @@ log64_neon_loop2:
     SUB $1, R4
     CBNZ R4, log64_neon_loop2
 
+    CMP $2, R3                        // true only behind a block of the wide loop
+    BGE log64_neon_next
+
 log64_neon_scalar:
-    AND $1, R3
     CBZ R3, log64_neon_done
 
 log64_neon_scalar_loop:
@@ -2426,6 +2568,11 @@ log64_neon_scalar_next:
 
 log64_neon_done:
     RET
+
+log64_neon_special8:
+    MOVD $4, R4
+    SUB $8, R3
+    B log64_neon_blocks
 
 // func powNEON64(dst, src []float64, exp float64)
 // Fused pow(x, p) = exp(p*ln(x)) for slices whose elements are all positive
