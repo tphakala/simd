@@ -1283,9 +1283,9 @@ func vecMat(dst, x, m []float64, stride int) {
 }
 
 // vecMatAVX covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one
-// starting at len(dst)-w so it overlaps its predecessor. A short tail takes one narrower
-// block instead, which costs less, and leaves a multiple of w columns for the others. A
-// column covered twice is recomputed to the same bits. It requires
+// starting at len(dst)-w so it overlaps its predecessor. With w = 16 or 32, a tail that fits a
+// narrower block takes one of those instead, which costs less, and leaves a multiple of w
+// columns for the others. A column covered twice is recomputed to the same bits. It requires
 // len(dst) >= vecMatBlock4 and len(x) >= 1.
 func vecMatAVX(dst, x, m []float64, stride int) {
 	w := vecMatBlock4

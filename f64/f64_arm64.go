@@ -816,9 +816,9 @@ func vecMat(dst, x, m []float64, stride int) {
 }
 
 // vecMatNEON covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one
-// starting at len(dst)-w so it overlaps its predecessor. A short tail takes one narrower
-// block instead, which costs less, and leaves a multiple of w columns for the others. A
-// column covered twice is recomputed to the same bits. It requires
+// starting at len(dst)-w so it overlaps its predecessor. With w = 16, a tail of up to 4
+// columns takes one block of 4 instead, which costs less, and leaves a multiple of w columns
+// for the others. A column covered twice is recomputed to the same bits. It requires
 // len(dst) >= vecMatBlock2 and len(x) >= 1.
 func vecMatNEON(dst, x, m []float64, stride int) {
 	w := vecMatBlock2
