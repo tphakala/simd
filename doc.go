@@ -14,6 +14,7 @@
 //   - [github.com/tphakala/simd/c128] - complex128 SIMD operations (FFT-pipeline helpers)
 //   - [github.com/tphakala/simd/cint] - fixed-point complex SIMD operations (int32 data x int16 Q15 twiddle, truncating Q15 complex arithmetic)
 //   - [github.com/tphakala/simd/crc] - CRC checksums
+//   - [github.com/tphakala/simd/md5] - MD5 as a checksum, not for security (a hash.Hash, faster than crypto/md5 on arm64)
 //
 // # Architecture Support
 //
@@ -46,6 +47,9 @@
 //
 // f16 is a storage type: SIMD acceleration is ARM64-only for compute (NEON+FP16),
 // plus F16C-accelerated ToFloat32Slice/FromFloat32Slice conversions on amd64.
+//
+// md5 has a kernel on ARM64 only, which uses the general-purpose registers. With
+// SIMD_DISABLE=neon a slower Go loop runs instead. On every other target it is crypto/md5.
 //
 // # Disabling SIMD tiers
 //
@@ -126,10 +130,12 @@
 //
 // CRC (crc): Checksum16 (CRC-16, poly 0x8005, MSB-first, no reflection; used by FLAC among others; long inputs fold word by word in pure Go, short ones with PCLMULQDQ/PMULL), Update16 (the same, continued from a running CRC)
 //
+// MD5 (md5): New (a hash.Hash with the results of crypto/md5, as a checksum and not for security)
+//
 // # Design Principles
 //
 //   - No CGO: Pure Go assembly for easy cross-compilation
 //   - Zero allocations: All operations work on pre-allocated slices
-//   - Thread-safe: All functions are safe for concurrent use; plan types state their own rules (STFTPlan, RealFFT and DFTPlan are not safe for concurrent use, FFTPlan is)
+//   - Thread-safe: All functions are safe for concurrent use; plan types state their own rules (STFTPlan, RealFFT and DFTPlan are not safe for concurrent use, FFTPlan is), and a hash of md5.New is not
 //   - Safe defaults: Graceful fallback to pure Go on unsupported CPUs
 package simd

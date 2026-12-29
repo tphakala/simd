@@ -36,9 +36,9 @@ go test ./f32 -bench=. -benchmem
 # Run linter
 golangci-lint run
 
-# Differential fuzzing: each SIMD path is fuzzed against its pure-Go reference
-# (fuzz_test.go in f32, f64, i32, crc, c64, c128, i16, f16). The seed corpus runs
-# as part of `go test ./...`; to actively fuzz a single target, run for example:
+# Differential fuzzing: each SIMD path is fuzzed against a reference
+# (`*/fuzz_test.go`). The seed corpus runs as part of `go test ./...`; to actively
+# fuzz a single target, run for example:
 go test ./f32 -run '^$' -fuzz '^FuzzF32Reductions$' -fuzztime=30s
 go test ./i32 -run '^$' -fuzz '^FuzzI32Interleave$' -fuzztime=30s
 go test ./c64 -run '^$' -fuzz '^FuzzC64DotProduct$' -fuzztime=30s

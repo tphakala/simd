@@ -20,6 +20,7 @@ import (
 var noTiers = map[string]string{
 	"cint": "the parity tests compare the kernel, the Go loop and an oracle at every length",
 	"crc":  "the Go loop also runs behind the kernel, for the bytes that are left over",
+	"md5":  "TestWrite_WithoutKernel clears the only flag",
 }
 
 // TestTierFlags asserts, for each package on each target, that forTiers lists every CPU flag of the
