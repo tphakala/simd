@@ -3,6 +3,7 @@
 package f32
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -11,48 +12,25 @@ import (
 )
 
 // TestPowWideLoopMatchesBlocks pins that the 16 lane loop of powNEON32 gives the bits of the
-// 4 lane loop, which a call with 4 elements runs, wherever an element lands in the slice.
-// The slices touch a guard page on one side and then on the other, and each length runs
-// into another slice and in place.
+// 4 lane loop.
 func TestPowWideLoopMatchesBlocks(t *testing.T) {
 	if !hasNEON {
 		t.Skip("NEON is masked")
 	}
-	const maxN = 67 // four wide passes, and three elements left over
 	special := []uint32{1, 0x007fffff, 0x00800000, 0x3f3504f3, 0x3f3504f4, 0x3f800000, 0x7f7fffff}
 	rng := rand.New(rand.NewPCG(331, 0))
-	want, block := make([]float32, maxN), make([]float32, 4)
-	for _, side := range memtest.Sides {
-		srcs, dsts := memtest.Guarded[float32](t, side, maxN), memtest.Guarded[float32](t, side, maxN)
-		for _, exp := range []float32{0.4, 2, -1.7, 40, 300} {
-			for n := 16; n <= maxN; n++ {
-				src := memtest.Touching(srcs, side, n)
-				for i := range src {
-					bits := 1 + rng.Uint32N(0x7f7fffff)
-					switch rng.IntN(8) {
-					case 0:
-						bits = special[rng.IntN(len(special))]
-					case 1, 2, 3:
-						// 0.7 to 1.4, where no exponent term hides the bits of the log polynomial
-						bits = 0x3f350000 + rng.Uint32N(0x00800000)
-					}
-					src[i] = math.Float32frombits(bits)
-					for j := range block {
-						block[j] = src[i]
-					}
-					powNEON32(block, block, exp)
-					want[i] = block[0]
-				}
-				for _, dst := range [][]float32{memtest.Touching(dsts, side, n), src} { // in place last
-					powNEON32(dst, src, exp)
-					for i := range dst {
-						if !bitsEqF32(dst[i], want[i]) {
-							t.Fatalf("n=%d exp=%v element %d = %v, want %v", n, exp, i, dst[i], want[i])
-						}
-					}
-				}
+	fill := func(src []float32) {
+		for i := range src {
+			src[i] = randomPositive(rng)
+			if rng.IntN(8) == 0 {
+				src[i] = math.Float32frombits(special[rng.IntN(len(special))])
 			}
 		}
+	}
+	for _, exp := range []float32{0.4, 2, -1.7, 40, 300} {
+		t.Run(fmt.Sprint(exp), func(t *testing.T) {
+			testWideLoopMatchesBlocks(t, fill, func(dst, src []float32) { powNEON32(dst, src, exp) })
+		})
 	}
 }
 

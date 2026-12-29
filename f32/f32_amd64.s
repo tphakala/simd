@@ -8368,6 +8368,13 @@ DATA log32_expmask<>+0x18(SB)/4, $0xff800000
 DATA log32_expmask<>+0x1c(SB)/4, $0xff800000
 GLOBL log32_expmask<>(SB), RODATA|NOPTR, $32
 
+// bits(MaxFloat32) - bits(FLT_MIN): the positive normal values are this far apart.
+DATA log32_normspan<>+0x00(SB)/8, $0x7effffff7effffff
+DATA log32_normspan<>+0x08(SB)/8, $0x7effffff7effffff
+DATA log32_normspan<>+0x10(SB)/8, $0x7effffff7effffff
+DATA log32_normspan<>+0x18(SB)/8, $0x7effffff7effffff
+GLOBL log32_normspan<>(SB), RODATA|NOPTR, $32
+
 // FLT_MIN = 1.1754944e-38: positive inputs below this are subnormal and
 // pre-scaled by 2^32 (exponent bias -32) before the reduction.
 DATA log32_fltmin<>+0x00(SB)/4, $0x00800000
@@ -8554,18 +8561,15 @@ GLOBL log32_nan<>(SB), RODATA|NOPTR, $32
 // inputs are pre-scaled by 2^32 (exponent bias -32). Special lanes are fixed
 // up with blends from the original input: +Inf -> +Inf, +-0 -> -Inf,
 // x < 0 or NaN -> NaN, matching math.Log. Requires AVX2 (YMM integer ops in
-// the exponent extraction) and FMA. Processes 8 elements per iteration; the
-// 0-7 element tail uses the scalar path below.
+// the exponent extraction) and FMA. 16 lanes per pass, then 8, then one at a
+// time.
 TEXT ·logAVX(SB), NOSPLIT, $0-60
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ src_base+24(FP), SI
 
-    // Loop-invariant constants. The low 128 bits (X7-X15) are reused by the
+    // Loop-invariant constants. The low 128 bits (X10, X13-X15) are reused by the
     // scalar remainder path.
-    VMOVUPS log32_negsc<>(SB), Y7      // Y7 = -32.0 (subnormal exponent bias)
-    VMOVUPS log32_two32<>(SB), Y8      // Y8 = 2^32 (subnormal pre-scale)
-    VMOVUPS log32_fltmin<>(SB), Y9     // Y9 = FLT_MIN
     VMOVUPS exp_one<>(SB), Y10         // Y10 = 1.0
     VMOVUPS log32_expmask<>(SB), Y11   // Y11 = 0xff800000
     VMOVUPS log32_off<>(SB), Y12       // Y12 = reduction offset
@@ -8573,9 +8577,95 @@ TEXT ·logAVX(SB), NOSPLIT, $0-60
     VBROADCASTSS k1lo+52(FP), Y14      // Y14 = k1lo
     VBROADCASTSS k1hi+48(FP), Y15      // Y15 = k1hi
 
+    CMPQ CX, $16
+    JLT  log32_rest
+
+    // Wide loop: 16 lanes per pass, as two groups of 8 lanes whose instructions take
+    // turns. It takes positive normal values only, which need no pre-scale and no blend.
+    // For those, each group does the operations of the 8 lane loop below in the same order,
+    // so both give the same bits. A block with any other value goes through the 8 lane loop.
+log32_loop16:
+    VMOVUPS (SI), Y0                   // x
+    VMOVUPS 32(SI), Y4
+    VPSUBD log32_fltmin<>(SB), Y0, Y2  // bits(x) - bits(FLT_MIN)
+    VPSUBD log32_fltmin<>(SB), Y4, Y6
+    VPMAXUD Y2, Y6, Y2
+    VPMINUD log32_normspan<>(SB), Y2, Y6
+    VPCMPEQD Y2, Y6, Y6
+    VMOVMSKPS Y6, AX                   // a bit for each lane pair in range
+    CMPL AX, $0xff
+    JNE  log32_special16
+    VPSUBD Y12, Y0, Y1                 // tmp
+    VPSUBD Y12, Y4, Y5
+    VPAND Y11, Y1, Y2
+    VPAND Y11, Y5, Y6
+    VPSUBD Y2, Y0, Y0                  // m
+    VPSUBD Y6, Y4, Y4
+    VPSRAD $23, Y1, Y1
+    VPSRAD $23, Y5, Y5
+    VCVTDQ2PS Y1, Y1                   // e as float32
+    VCVTDQ2PS Y5, Y5
+    VSUBPS Y10, Y0, Y0                 // z
+    VSUBPS Y10, Y4, Y4
+    VMOVUPS log32_p0<>(SB), Y2
+    VMOVUPS log32_p0<>(SB), Y6
+    VFMADD213PS log32_p1<>(SB), Y0, Y2 // acc*z + p1
+    VFMADD213PS log32_p1<>(SB), Y4, Y6
+    VFMADD213PS log32_p2<>(SB), Y0, Y2
+    VFMADD213PS log32_p2<>(SB), Y4, Y6
+    VFMADD213PS log32_p3<>(SB), Y0, Y2
+    VFMADD213PS log32_p3<>(SB), Y4, Y6
+    VFMADD213PS log32_p4<>(SB), Y0, Y2
+    VFMADD213PS log32_p4<>(SB), Y4, Y6
+    VFMADD213PS log32_p5<>(SB), Y0, Y2
+    VFMADD213PS log32_p5<>(SB), Y4, Y6
+    VFMADD213PS log32_p6<>(SB), Y0, Y2
+    VFMADD213PS log32_p6<>(SB), Y4, Y6
+    VFMADD213PS log32_p7<>(SB), Y0, Y2
+    VFMADD213PS log32_p7<>(SB), Y4, Y6
+    VFMADD213PS log32_p8<>(SB), Y0, Y2 // P(z)
+    VFMADD213PS log32_p8<>(SB), Y4, Y6
+    VMULPS Y0, Y0, Y3                  // zz
+    VMULPS Y4, Y4, Y7
+    VMULPS Y0, Y3, Y8                  // z^3
+    VMULPS Y4, Y7, Y9
+    VMULPS Y8, Y2, Y2                  // z^3 * P(z)
+    VMULPS Y9, Y6, Y6
+    VFNMADD231PS exp_half<>(SB), Y3, Y2// -= 0.5*zz
+    VFNMADD231PS exp_half<>(SB), Y7, Y6
+    VADDPS Y0, Y2, Y2                  // lnm
+    VADDPS Y4, Y6, Y6
+    VMULPS Y14, Y1, Y3                 // e * k1lo
+    VMULPS Y14, Y5, Y7
+    VFMADD231PS Y13, Y2, Y3            // += lnm * k2
+    VFMADD231PS Y13, Y6, Y7
+    VFMADD231PS Y15, Y1, Y3            // += e * k1hi
+    VFMADD231PS Y15, Y5, Y7
+    VMOVUPS Y3, (DX)
+    VMOVUPS Y7, 32(DX)
+    ADDQ $64, SI
+    ADDQ $64, DX
+    SUBQ $16, CX
+    CMPQ CX, $16
+    JGE  log32_loop16
+    TESTQ CX, CX
+    JZ   log32_done
+
+log32_rest:
     MOVQ CX, R8
     SHRQ $3, R8                        // len / 8
     JZ   log32_remainder
+    ANDQ $7, CX
+    JMP  log32_blocks
+
+log32_special16:
+    MOVQ $2, R8
+    SUBQ $16, CX
+
+log32_blocks:                          // R8 blocks of 8 lanes, CX elements behind them
+    VMOVUPS log32_negsc<>(SB), Y7      // Y7 = -32.0 (subnormal exponent bias)
+    VMOVUPS log32_two32<>(SB), Y8      // Y8 = 2^32 (subnormal pre-scale)
+    VMOVUPS log32_fltmin<>(SB), Y9     // Y9 = FLT_MIN
 
 log32_loop8:
     VMOVUPS (SI), Y0                   // Y0 = x (kept for the special-lane blends)
@@ -8645,8 +8735,14 @@ log32_loop8:
     DECQ R8
     JNZ  log32_loop8
 
+    // Only a block of the wide loop leaves 8 or more elements behind it.
+    CMPQ CX, $16
+    JGE  log32_loop16
+    CMPQ CX, $8
+    JGE  log32_rest
+
 log32_remainder:
-    ANDQ $7, CX
+    TESTQ CX, CX
     JZ   log32_done
 
 log32_scalar:
