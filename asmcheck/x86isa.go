@@ -21,6 +21,7 @@ package asmcheck
 // no build, so it runs everywhere the test suite does.
 
 import (
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
@@ -174,9 +175,10 @@ var (
 	// (VADDPD.RN_SAE, VMOVUPS.Z), also with blanks around the dot, so the
 	// suffix has to be part of the pattern; without it those lines match nothing
 	// and are skipped as though they were not instructions at all. An operand that
-	// starts with a sign or a parenthesis needs no blank in front, as in VPSRLD$1, Y1, Y2.
-	// NAME(...) with nothing behind it is left out, because it is how a macro is called.
-	instrRe = regexp.MustCompile(`^([A-Z][A-Z0-9]*)((?:\s*\.\s*[A-Z0-9_]+)*)(\s.*|[$*~+'-].*|\([^()]*\)\s*[,:(].*)?$`)
+	// starts with a sign, a quote or a parenthesis needs no blank in front, as in
+	// VPSRLD$1, Y1, Y2; parenOperand leaves NAME(...) and NAME(...) NAME(...) as
+	// macro calls.
+	instrRe = regexp.MustCompile(`^([A-Z][A-Z0-9]*)((?:\s*\.\s*[A-Z0-9_]+)*)(\s.*|[$*~+'"-].*|\(.*)?$`)
 	// colonPairRe matches two operands with a colon between them. That is an old
 	// spelling with the operands in reverse: MOVQ X1: X0 is MOVQ X0, X1.
 	colonPairRe = regexp.MustCompile(`([^,:]+):([^,:]+)`)
@@ -222,13 +224,111 @@ func hasWideOperand(operands string) bool {
 	return ymmRe.MatchString(operands) || zmmRe.MatchString(operands)
 }
 
+// skipQuoted advances past the quoted string or character starting at s[i] and
+// returns the index of its closing quote, or len(s) if it is not closed.
+func skipQuoted(s string, i int) int {
+	quote := s[i]
+	for i++; i < len(s); i++ {
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == quote {
+			return i
+		}
+	}
+	return len(s)
+}
+
+// skipBlockComment advances past the /* ... */ comment starting at s[i] and
+// returns the index of its closing '/', or len(s) if it is not closed on this
+// line.
+func skipBlockComment(s string, i int) int {
+	const openLen = len("/*")
+	if end := strings.Index(s[i+openLen:], "*/"); end >= 0 {
+		return i + openLen + end + 1
+	}
+	return len(s)
+}
+
 // stripAsmComment removes a trailing // comment and surrounding whitespace from
-// one line of Go assembly.
+// one line of Go assembly, ignoring // inside a quoted literal or /* ... */
+// block comment.
 func stripAsmComment(line string) string {
-	if i := strings.Index(line, "//"); i >= 0 {
-		line = line[:i]
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '"', '\'':
+			i = skipQuoted(line, i)
+		case '/':
+			if i+1 < len(line) {
+				switch line[i+1] {
+				case '*':
+					i = skipBlockComment(line, i)
+				case '/':
+					return strings.TrimSpace(line[:i])
+				}
+			}
+		}
 	}
 	return strings.TrimSpace(line)
+}
+
+// splitAsmStmts yields the ';'-separated statements of one assembly line,
+// ignoring ';' inside quoted literals and /* ... */ block comments.
+func splitAsmStmts(line string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		start := 0
+		for i := 0; i < len(line); i++ {
+			switch line[i] {
+			case '"', '\'':
+				i = skipQuoted(line, i)
+			case '/':
+				if i+1 < len(line) && line[i+1] == '*' {
+					i = skipBlockComment(line, i)
+				}
+			case ';':
+				if !yield(line[start:i]) {
+					return
+				}
+				start = i + 1
+			}
+		}
+		yield(line[start:])
+	}
+}
+
+// parenOperand reports whether s, which starts with '(', is the operand list of
+// an instruction written without a blank behind the mnemonic rather than a macro
+// call NAME(...) or NAME(...) NAME(...). After the matching ')', an operand
+// continues with an operand separator, a base or index register '(', or a binary
+// operator of an offset expression.
+func parenOperand(s string) bool {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '"', '\'':
+			i = skipQuoted(s, i)
+		case '/':
+			if i+1 < len(s) && s[i+1] == '*' {
+				i = skipBlockComment(s, i)
+			}
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				rest := strings.TrimSpace(s[i+1:])
+				if len(rest) == 0 || strings.HasPrefix(rest, "//") {
+					return false
+				}
+				if strings.HasPrefix(rest, "<<") || strings.HasPrefix(rest, ">>") {
+					return true
+				}
+				return strings.ContainsRune(",:(+-*/%&|^", rune(rest[0]))
+			}
+		}
+	}
+	return false
 }
 
 // hasMaskOperand reports whether any operand is an AVX-512 opmask register.
@@ -250,6 +350,9 @@ func splitX86Instr(instr string) (mnem, suffix, operands string) {
 		return "", "", ""
 	}
 	operands = m[3]
+	if strings.HasPrefix(operands, "(") && !parenOperand(operands) {
+		return "", "", ""
+	}
 	if strings.Contains(operands, ":") { // rare, and the replacements are slow
 		operands = upperQuotedRe.ReplaceAllString(operands, `""`) // a quoted character can be a colon
 		operands = colonPairRe.ReplaceAllString(operands, "$2,$1")
@@ -302,6 +405,9 @@ func x86InstrNeedsAVX(instr string) (needs bool, reason string) {
 		return true, lreason
 	}
 	mnem, _, operands := splitX86Instr(instr)
+	if noFeatureMnemonics[mnem] {
+		return false, ""
+	}
 	if isVEXMnemonic(mnem) {
 		return true, "VEX-encoded " + mnem
 	}
@@ -340,17 +446,14 @@ func ScanX86Source(src string) []X86Kernel {
 		// which the hand-encoded byte runs in i16 use, and labels in front of each.
 		// Classifying the raw line would see only the first statement and treat the
 		// rest as operands. The backslash behind a line of a macro body is not part of it.
-		for stmt := range strings.SplitSeq(strings.TrimSuffix(stripAsmComment(raw), `\`), ";") {
+		for stmt := range splitAsmStmts(strings.TrimSuffix(stripAsmComment(raw), `\`)) {
 			stmt = strings.TrimSpace(stmt)
 			for label := upperLabelRe.FindString(stmt); label != ""; label = upperLabelRe.FindString(stmt) {
 				stmt = strings.TrimSpace(stmt[len(label):])
 			}
 			if m := textRe.FindStringSubmatch(stmt); m != nil {
-				// The semicolon in front of it can be part of a string.
-				if strings.Contains(stripAsmComment(upperQuotedRe.ReplaceAllString(raw, "")), m[0]) {
-					out = append(out, X86Kernel{Name: m[1], Line: i + 1})
-					cur = len(out) - 1
-				}
+				out = append(out, X86Kernel{Name: m[1], Line: i + 1})
+				cur = len(out) - 1
 				continue
 			}
 			if cur < 0 || stmt == "" {

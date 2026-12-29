@@ -128,13 +128,22 @@ var (
 	// the colon and drops suffixes, so DATA.x : is the label DATA. With an operand in
 	// front of the colon it is an instruction.
 	upperLabelRe = regexp.MustCompile(`^([\p{L}_·∕][\p{L}\p{Nd}_·∕]*)(?:\s*\.\s*[\p{L}\p{Nd}_·∕]+)*\s*:`)
-	// upperIdentRe matches a whole identifier.
-	upperIdentRe = regexp.MustCompile(`^[A-Za-z_]\w*$`)
-	// upperTokenRe splits text into identifier and number tokens the way Go's
-	// asm lexer does: an identifier takes letters, digits, '_', the interpunct
-	// and the division slash, so ·foo, pkg·foo and a∕b·foo are single tokens,
-	// and a number such as 0xF5 is one token.
-	upperTokenRe = regexp.MustCompile(`\p{Nd}[\p{L}\p{Nd}_·∕]*|[\p{L}_·∕][\p{L}\p{Nd}_·∕]*`)
+	// upperIdentRe matches a whole identifier without · or ∕. Go replaces those in
+	// operands and macro bodies, but not in a label or a macro parameter in the
+	// source, so a name with either does not always match itself again.
+	upperIdentRe = regexp.MustCompile(`^[\p{L}_][\p{L}\p{Nd}_]*$`)
+	// upperTokenRe splits text into numeric and identifier tokens the way Go's
+	// asm lexer (text/scanner) does: numeric literals (hex, binary, octal, and
+	// decimal/float) end before any trailing identifier such as 1α or 0x1g, while
+	// identifiers take letters, digits, '_', the interpunct and the division slash,
+	// so ·foo, pkg·foo and a∕b·foo are single tokens.
+	upperTokenRe = regexp.MustCompile(
+		`0[xX](?:[0-9a-fA-F_]+(?:\.[0-9a-fA-F_]*)?|\.[0-9a-fA-F_]+)(?:[pP][+-]?[0-9_]+)?` +
+			`|0[bB][01_]+` +
+			`|0[oO][0-7_]+` +
+			`|(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9_]+)?` +
+			`|[\p{L}_·∕][\p{L}\p{Nd}_·∕]*`,
+	)
 	// upperQuotedRe matches a string or a character with its quotes.
 	upperQuotedRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
 	// upperInvocationRe matches a statement that is exactly NAME or NAME(args).

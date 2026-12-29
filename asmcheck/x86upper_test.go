@@ -279,6 +279,49 @@ func TestScanX86UpperState(t *testing.T) {
 				"    VZEROUPPER",
 				"    RET"),
 		},
+		{
+			name: "jump to a label with a non-ASCII letter",
+			src: upperSrc(
+				"#define J(é) JEQ é",
+				text,
+				"    VPXOR Y0, Y0, Y0",
+				"    TESTQ CX, CX",
+				"    J(é)",
+				"    VZEROUPPER",
+				"é:  NOP",
+				"    MOVQ X0, AX",
+				"    RET"),
+			want: []wantUpperIssue{
+				{"f", 8, X86LegacyWhileDirty, "MOVQ X0, AX"},
+				{"f", 9, X86ReturnWhileDirty, ""},
+			},
+		},
+		{
+			name: "parameter right behind a numeric literal",
+			src: upperSrc(
+				"#define M(α) VGATHERQPS X0, 1α, X1",
+				"#define N(g) VGATHERQPS X0, 0x1g, X1",
+				"#define H(xF5) MOVQ $0xF5, AX",
+				text,
+				"    H(Y0)",
+				"    MOVQ X0, AX",
+				"    M((AX)(Y2*4))",
+				"    MOVQ X0, AX",
+				"    VZEROUPPER",
+				"    N((AX)(Y2*4))",
+				"    RET"),
+			want: []wantUpperIssue{
+				{"f", 8, X86LegacyWhileDirty, "MOVQ X0, AX"},
+				{"f", 11, X86ReturnWhileDirty, "RET"},
+			},
+		},
+		{
+			name: "instruction behind a string with //",
+			src: upperSrc(text,
+				`    DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`,
+				"    RET"),
+			want: []wantUpperIssue{{"f", 3, X86ReturnWhileDirty, "RET"}},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -320,6 +363,11 @@ func TestScanX86UpperStateLegacyClassification(t *testing.T) {
 		{"é: a·b: MOVQ X0, AX", true},
 		{"MOVQ (DI): X0", true}, // MOVQ X0, (DI)
 		{"MOVQ(DI), X0", true},
+		{"MOVQ(DI)(AX*4), X0", true},
+		{"MOVQ((1+1)*8)(DI), X0", true},
+		{"MOVQ(8)*4(DI), X0", true},
+		{"MOVQ':'(DI), X0", true},
+		{"VADDSD.RN_SAE.Z X0, X1, K1, X2", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.stmt, func(t *testing.T) {
@@ -371,6 +419,11 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"macros that expand to too much text", upperSrc("#define G(a) NOP;"+strings.Repeat(" ", maxMacroText/2)+"NOP", "#define F(a) G(a); G(a)", text, "    F(AX)", "    RET"), "line 4: macro G: the source expands to more"},
 		{"name that starts like an instruction", upperSrc(text, "    MOVQfoo(SB), AX", "    RET"), "line 2: MOVQfoo(SB), AX: not an instruction"},
 		{"undefined macro-like statement", upperSrc(text, "    FOO(X0)", "    RET"), "line 2: FOO(X0): not an instruction"},
+		{"two undefined macro-like statements", upperSrc(text, "    FOO(X0) BAR(Y0)", "    RET"), "line 2: FOO(X0) BAR(Y0): not an instruction"},
+		{"branch target with an interpunct", upperSrc(text, "a·b: NOP", "    JMP a·b", "    RET"), "line 3: JMP a·b: branch target"},
+		{"branch target with a division slash", upperSrc(text, "a∕b: NOP", "    JMP a∕b", "    RET"), "line 3: JMP a∕b: branch target"},
+		{"macro parameter with an interpunct", upperSrc("#define F(a·b) NOP", text, "    RET"), "line 1: macro F: bad parameter"},
+		{"macro parameter with a division slash", upperSrc("#define F(a∕b) NOP", text, "    RET"), "line 1: macro F: bad parameter"},
 		{"duplicate label", upperSrc(text, "a: NOP", "a: RET"), "line 3: duplicate label a"},
 		{"TEXT without the interpunct", upperSrc("TEXT helper<>(SB), NOSPLIT, $0", "    RET"), "line 1: TEXT helper<>(SB), NOSPLIT, $0: TEXT symbol without"},
 		{"instruction before the first TEXT", upperSrc("    MOVQ AX, BX", text, "    RET"), "line 1: MOVQ AX, BX: statement before the first TEXT"},

@@ -78,7 +78,14 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX2 && cpu.X86.FMA", "[AVX512F]"},
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX512VL", ""},
 		{"amd64", "VSQRTPS.RN_SAE Z1: Z0", "cpu.X86.AVX2", "[AVX512F]"}, // the old way to write Z0, Z1, not a label
-		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.ARM64.AVX2", "[AVX2]"},      // never set on amd64
+		{"amd64", "VADDSD.RN_SAE.Z X0, X1, K1, X2", "cpu.X86.AVX2", "[AVX512F]"},
+		{"amd64", "VPADDD(DI)(AX*4), Y1, Y2", "cpu.X86.AVX", "[AVX2]"},
+		{"amd64", "VPADDD((1+1)*8)(DI), Y1, Y2", "cpu.X86.AVX", "[AVX2]"},
+		{"amd64", "VPADDD(8)*4(DI), Y1, Y2", "cpu.X86.AVX", "[AVX2]"},
+		{"amd64", "VPADDD':'(DI), Y1, Y2", "cpu.X86.AVX", "[AVX2]"},
+		{"amd64", `DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`, "cpu.X86.AVX", "[AVX2]"},
+		{"amd64", "JMP é\n\té: VPADDD Y0, Y1, Y2", "cpu.X86.AVX", "[AVX2]"},
+		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.ARM64.AVX2", "[AVX2]"}, // never set on amd64
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.AVX2", "[BMI2]"},
 		{"amd64", "SHLXQ AX, BX, CX", "cpu.X86.BMI2", ""},
 		{"amd64", "PEXTRQ $1, X0, AX", "cpu.X86.SSE41", ""}, // not the BMI2 instruction PEXTQ
