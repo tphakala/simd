@@ -33,8 +33,8 @@ func testWideLoopMatchesBlocks(t *testing.T, fill func(src []float32), kernel fu
 			for _, dst := range [][]float32{memtest.Touching(dsts, side, n), src} { // in place last
 				kernel(dst, src)
 				for i := range dst {
-					if !bitsEqF32(dst[i], want[i]) {
-						t.Fatalf("n=%d element %d = %v, want %v", n, i, dst[i], want[i])
+					if got, want := math.Float32bits(dst[i]), math.Float32bits(want[i]); got != want {
+						t.Fatalf("n=%d element %d = %#08x, want %#08x", n, i, got, want)
 					}
 				}
 			}
