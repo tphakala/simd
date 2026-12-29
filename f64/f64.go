@@ -512,7 +512,8 @@ func CumulativeSum(dst, a []float64) {
 }
 
 // DotProductBatch computes multiple dot products against the same vector.
-// results[i] = DotProduct(rows[i], vec) for each row.
+// results[i] = DotProduct(rows[i], vec) for each row, except that four rows at a time
+// can add in another order, which changes the last bits on AMD64.
 // This is more cache-efficient than calling DotProduct in a loop because
 // vec stays hot in L1 cache across all dot products.
 //

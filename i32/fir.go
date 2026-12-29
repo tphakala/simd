@@ -128,7 +128,8 @@ const (
 	firVector  = 8 // the outputs of an AVX2 block, the widest
 )
 
-// firValidQ15Long computes the outputs of a long call in parts, each a whole number of vectors.
+// firValidQ15Long computes the outputs of a long call in parts, each but the last a whole number of
+// vectors.
 func firValidQ15Long(dst, x []int32, taps []int16) {
 	part := max(firMaxProducts/len(taps)&^(firVector-1), firMinPart)
 	for len(dst) > 0 {
@@ -145,7 +146,8 @@ func firValidQ15Part(dst, x []int32, taps []int16) {
 	firValidQ15I32(dst, x, taps)
 }
 
-// firSymValidQ15Long computes the outputs of a long call in parts, each a whole number of vectors.
+// firSymValidQ15Long computes the outputs of a long call in parts, each but the last a whole number of
+// vectors.
 func firSymValidQ15Long(dst, x []int32, center int16, pairs []int16) {
 	part := max(firMaxProducts/(len(pairs)+1)&^(firVector-1), firMinPart)
 	for len(dst) > 0 {
