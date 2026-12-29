@@ -42,8 +42,8 @@ func testSignalF32(n int) []float32 {
 	return s
 }
 
-// stftTolF32 bounds the error of an nfft-point float32 rfft (radix-4 core with a
-// trailing radix-2 stage, vector pack and unravel) against
+// stftTolF32 bounds the error of an nfft-point float32 rfft (RealFFT, or the radix-4 core
+// with a trailing radix-2 stage, vector pack and unravel) against
 // the true (float64) DFT: the relative error grows roughly with log2(nfft)*eps32,
 // scaled by the sum of frame magnitudes that bounds the bin, plus a floor.
 func stftTolF32(nfft int, scale float64) float64 {
@@ -383,8 +383,8 @@ func TestSTFTClampsF32(t *testing.T) {
 // TestSTFTUnravelMatchesRefF32 checks the last full row against the per-bin reference, for STFT
 // and STFTPower.
 func TestSTFTUnravelMatchesRefF32(t *testing.T) {
-	signal := testSignalF32(3000)
-	for _, nfft := range []int{2, 4, 16, 64, 512} {
+	for _, nfft := range []int{2, 4, 16, 64, 16384} { // sizes that never run on RealFFT
+		signal := testSignalF32(max(3000, nfft))
 		plan, err := NewSTFTPlan(nfft)
 		if err != nil {
 			t.Fatal(err)
@@ -474,9 +474,59 @@ func TestSTFTRowPrefixF32(t *testing.T) {
 	})
 }
 
+// TestSTFTForwardCoreF32 pins which sizes run on RealFFT, which no output shows, and compares
+// both cores with the DFT on either side of each switch.
+func TestSTFTForwardCoreF32(t *testing.T) {
+	for _, nfft := range []int{64, 128, 2048, 8192, 16384} {
+		signal, window := testSignalF32(nfft), hannF32(nfft)
+		frame := make([]float32, nfft)
+		var scale float64
+		for i := range frame {
+			frame[i] = signal[i] * window[i]
+			scale += math.Abs(float64(frame[i]))
+		}
+		step := nfft/128 | 1 // an odd step covers odd bins as well
+		want := make(map[int]complex128)
+		for k := 0; k <= nfft/2; k += step {
+			want[k] = dftBinF32(frame, k)
+		}
+		forTiers(t, func(t *testing.T) {
+			t.Helper()
+			plan, err := NewSTFTPlan(nfft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := plan.fwd != nil, nfft >= 128 && nfft <= 8192 && realFFTLanes() > 1; got != want {
+				t.Errorf("nfft=%d: RealFFT runs the forward transform: %v, want %v", nfft, got, want)
+			}
+			row := make([]complex64, plan.NumBins())
+			plan.RFFT(row, signal, window)
+			for k, w := range want {
+				cmplxCloseF32(t, fmt.Sprintf("nfft=%d bin=%d", nfft, k), row[k], w, stftTolF32(nfft, scale))
+			}
+		})
+	}
+}
+
+// TestSTFTRowOverWindowF32 pins that a row may overlap the window: every frame gets the window
+// as it was when the call began.
+func TestSTFTRowOverWindowF32(t *testing.T) {
+	const frames = 3
+	for _, nfft := range []int{64, 256} {
+		plan, _ := NewSTFTPlan(nfft)
+		signal, window := testSignalF32(frames*nfft), hannF32(nfft)
+		bins := plan.NumBins()
+		want, got := make([]float32, frames*bins), make([]float32, frames*bins)
+		plan.STFTPowerInto(want, signal, window, nfft, NoPad)
+		copy(got, window)
+		plan.STFTPowerInto(got, signal, got[:nfft], nfft, NoPad)
+		assertBitsEqualF32(t, got, want, fmt.Sprintf("row over the window, nfft=%d", nfft))
+	}
+}
+
 // TestSTFTWindowReuseF32 pins that every public call applies exactly the window
-// it was given: the plan splits the window into per-call scratch for the vector
-// pack, so a stale split would leak a previous call's window into the next. One
+// it was given: the plan prepares the window in per-call scratch, so a stale copy
+// or split would leak a previous call's window into the next. One
 // shared plan runs a sequence of calls that changes the window on EVERY call
 // (Hann to ramp directly, to and from rectangular, a window longer than nfft)
 // and rotates through STFT, STFTPowerInto and STFTPower, and each call is
@@ -484,9 +534,15 @@ func TestSTFTRowPrefixF32(t *testing.T) {
 // plan replaying the same sequence would carry the same stale split and hide
 // the defect). A window longer than nfft must behave as its first nfft samples.
 func TestSTFTWindowReuseF32(t *testing.T) {
-	const nfft = 64
+	for _, nfft := range []int{64, 256} {
+		testSTFTWindowReuseF32(t, nfft)
+	}
+}
+
+func testSTFTWindowReuseF32(t *testing.T, nfft int) {
+	t.Helper()
 	signal := testSignalF32(2000)
-	hop := 16
+	hop := nfft / 4
 	hann := hannF32(nfft)
 	ramp := make([]float32, nfft)
 	for i := range ramp {
@@ -595,7 +651,7 @@ func TestSTFTAllocFreeF32(t *testing.T) {
 		t.Errorf("STFTPowerInto allocated %v times per run, want 0", a)
 	}
 
-	// The complex STFT with centered framing uses the same packFrameAt edge path
+	// The complex STFT with centered framing uses the same transform edge path
 	// and must also be allocation-free.
 	cspec := make([][]complex64, cf)
 	for f := range cspec {
@@ -632,8 +688,8 @@ func FuzzSTFT(f *testing.F) {
 	f.Add(make([]byte, 600), uint8(4), uint8(2), true, uint8(2))
 
 	f.Fuzz(func(t *testing.T, raw []byte, nfftSel, hopSel uint8, useWin bool, padSel uint8) {
-		// nfft in {4, 8, 16, 32, 64}; keep it small so the O(n^2) DFT is cheap.
-		nfft := 1 << (2 + int(nfftSel)%5)
+		// nfft in {4, 8, 16, 32, 64, 128}; keep it small so the O(n^2) DFT is cheap.
+		nfft := 1 << (2 + int(nfftSel)%6)
 		signal := f32sUnit(raw)
 		if len(signal) < nfft {
 			return
@@ -852,7 +908,7 @@ func TestReflectIndexF32(t *testing.T) {
 // refSampleAtF32 and stftRefF32 independently re-implement centering, windowing,
 // and the DFT (via dftBinF32, accumulated in float64), as a cross-check on the
 // float32 FFT-based centered STFT. They are a separate implementation from the
-// package's sampleAt/packFrameAt so a bug in one does not mask a bug in the other.
+// package's sampleAt/transform so a bug in one does not mask a bug in the other.
 // refReflectIndexF32 reimplements numpy "reflect" index folding locally, kept
 // deliberately independent of the production reflectIndex so the centered
 // reference and the fuzz target would catch a regression in either one (rather
@@ -1175,7 +1231,13 @@ func TestRFFTMatchesSTFTF32(t *testing.T) {
 // TestRFFTShortInputsF32 covers the lenient edges: a frame shorter than nfft is
 // zero-padded, a short window is treated as rectangular, and dst is clamped.
 func TestRFFTShortInputsF32(t *testing.T) {
-	const nfft = 64
+	for _, nfft := range []int{64, 256} {
+		testRFFTShortInputsF32(t, nfft)
+	}
+}
+
+func testRFFTShortInputsF32(t *testing.T, nfft int) {
+	t.Helper()
 	p, _ := NewSTFTPlan(nfft)
 	signal := testSignalF32(nfft)
 	full := make([]complex64, p.NumBins())
@@ -1194,10 +1256,12 @@ func TestRFFTShortInputsF32(t *testing.T) {
 
 	// Short window == rectangular.
 	p.RFFT(full, signal, nil)
-	p.RFFT(short, signal, hannF32(nfft/2))
-	for k := range full {
-		if full[k] != short[k] {
-			t.Fatalf("bin %d: short window %v != rectangular %v", k, short[k], full[k])
+	for _, window := range [][]float32{hannF32(nfft / 2), {}} {
+		p.RFFT(short, signal, window)
+		for k := range full {
+			if full[k] != short[k] {
+				t.Fatalf("bin %d: window of %d %v != rectangular %v", k, len(window), short[k], full[k])
+			}
 		}
 	}
 
@@ -1798,8 +1862,8 @@ func FuzzRFFTIRFFT(f *testing.F) {
 	f.Add(make([]byte, 600), uint8(4), uint8(2), uint8(1), true)
 
 	f.Fuzz(func(t *testing.T, raw []byte, nfftSel, hopSel, selSel uint8, useWin bool) {
-		// nfft in {4, 8, 16, 32, 64}; keep it small so the STFT reference is cheap.
-		nfft := 1 << (2 + int(nfftSel)%5)
+		// nfft in {4, 8, 16, 32, 64, 128}; keep it small so the STFT reference is cheap.
+		nfft := 1 << (2 + int(nfftSel)%6)
 		signal := f32sUnit(raw)
 		if len(signal) < nfft {
 			return
