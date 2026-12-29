@@ -48,7 +48,7 @@ func TestOperationIndex(t *testing.T) {
 	}
 	// These packages have one line each, where only an entry of the list counts.
 	for pkg, label := range map[string]string{
-		"c64": "c64/c128", "c128": "c64/c128", "cint": "cint", "crc": "crc", "i8": "i8", "i16": "i16", "i32": "i32",
+		"c64": "c64/c128", "c128": "c64/c128", "cint": "cint", "crc": "crc", "md5": "md5", "i8": "i8", "i16": "i16", "i32": "i32",
 	} {
 		_, index, _ := strings.Cut(doc, " ("+label+"): ")
 		index, _, _ = strings.Cut(index, "\n")

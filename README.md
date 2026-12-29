@@ -15,7 +15,7 @@ A high-performance SIMD (Single Instruction, Multiple Data) library for Go provi
 - **Multi-architecture** - AMD64 (AVX-512/AVX+FMA/AVX/SSE2, c64 needs SSE4.1), ARM64 (NEON/NEON+FP16) and a few integer kernels for 32-bit ARM (ARMv6), with pure Go fallback
 - **Half-precision support** - Native FP16 SIMD on ARM64 with FP16 extension (Apple Silicon, Cortex-A55+); F16C-accelerated conversions on AMD64
 - **Tunable dispatch** - `SIMD_DISABLE` env var masks feature tiers at startup (avoid AVX-512 downclocking, exercise lower tiers, benchmark tier-vs-tier)
-- **Thread-safe**: all functions are safe for concurrent use; plan types state their own rules (`STFTPlan`, `RealFFT` and `DFTPlan` are not safe for concurrent use, `FFTPlan` is)
+- **Thread-safe**: all functions are safe for concurrent use; plan types state their own rules (`STFTPlan`, `RealFFT` and `DFTPlan` are not safe for concurrent use, `FFTPlan` is), and a hash of `md5.New` is not
 
 ## Installation
 
@@ -156,6 +156,25 @@ sum = crc.Update16(sum, next)
 | ----------------- | ---------------------------------------- | ---------------------------------- |
 | `Checksum16(p)`   | CRC-16 (poly 0x8005, MSB-first; used by FLAC) | word fold in Go; PCLMULQDQ / PMULL for short inputs |
 | `Update16(crc, p)` | The same, continued from `crc` over `p`      | word fold in Go; PCLMULQDQ / PMULL for short inputs |
+
+### `md5` - MD5 Checksum
+
+```go
+import "github.com/tphakala/simd/md5"
+
+// A hash.Hash with the results of crypto/md5, for formats that use MD5 as a checksum, such
+// as FLAC. MD5 is broken as a cryptographic hash.
+h := md5.New()
+h.Write(p)
+sum := h.Sum(nil)
+```
+
+| Function | Description          | Acceleration                                                    |
+| -------- | -------------------- | --------------------------------------------------------------- |
+| `New()`  | MD5 as a `hash.Hash` | arm64 assembly without NEON (a slower Go loop with `SIMD_DISABLE=neon`); `crypto/md5` on every other target |
+
+It is about 1.5 times as fast as `crypto/md5` on a Cortex-A53, 1.25 times on a Cortex-A72 and 1.05
+times on a Cortex-A76.
 
 ### `f64` - float64 Operations
 
@@ -1284,6 +1303,7 @@ each package's `*_amd64.go` dispatch):
 | `i8`    | AVX2                    | -                       | pure Go |
 | `f16`   | F16C (slice conversions only) | -                 | pure Go (all f16 compute is pure Go on amd64) |
 | `crc`   | PCLMULQDQ + SSE4.1 (short inputs) | -             | pure Go (as for long inputs) |
+| `md5`   | none                    | -                       | `crypto/md5` |
 
 SSE2 is part of the amd64 baseline, so `f32`/`f64`/`c128` always run SIMD on amd64
 (their pure-Go path is effectively a non-amd64 safety net), and so do `i16`'s
@@ -1309,7 +1329,7 @@ host runs it in 4-section passes rather than in Go. `f32.RealFFT` is another: a 
 without AVX2 runs its SSE2 kernels, not Go. `f32.BiquadCascadeN`'s pair kernel needs only AVX. `TestAmd64KernelISALevel` and
 `TestKernelDispatch` are what keep the names and the guards consistent.
 
-ARM64 runs NEON kernels throughout, with an FP16 (FEAT_FP16) fast path in `f16`
+ARM64 runs NEON kernels throughout (`md5` alone uses the general-purpose registers), with an FP16 (FEAT_FP16) fast path in `f16`
 and FP16-widened variants elsewhere, plus an SDOT (FEAT_DotProd) fast path for
 `i8.DotProduct` (base-NEON `SMULL`/`SADALP` on cores without it). **SVE/SVE2 is detected but unused:** there are
 no SVE kernels yet, so an SVE-capable host (Graviton 3, Neoverse V1) still runs the
