@@ -12,7 +12,7 @@ import (
 // behind it. A kernel that loads a row, or an element of x, that it then drops still returns the
 // right result, so only a fault reveals one outside the slices.
 func TestVecMatStaysInBounds(t *testing.T) {
-	const maxRows, maxCols, pad = 4, 34, 3
+	const maxRows, maxCols, pad = 4, 50, 3
 	for _, side := range memtest.Sides {
 		dsts, xs := memtest.Guarded[float64](t, side, maxCols), memtest.Guarded[float64](t, side, maxRows)
 		ms := memtest.Guarded[float64](t, side, (maxRows-1)*(maxCols+pad)+maxCols)

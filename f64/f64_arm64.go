@@ -815,15 +815,20 @@ func vecMat(dst, x, m []float64, stride int) {
 	vecMatGo(dst, x, m, stride)
 }
 
-// vecMatNEON covers [0, len(dst)) with blocks of w columns, the last one starting
-// at len(dst)-w so it overlaps its predecessor; exactly ceil(len(dst)/w) kernel
-// calls. A column covered twice is recomputed to the same bits. It requires
+// vecMatNEON covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one
+// starting at len(dst)-w so it overlaps its predecessor. With w = 16, a tail of up to 4
+// columns takes one block of 4 instead, which costs less, and leaves a multiple of w columns
+// for the others. A column covered twice is recomputed to the same bits. It requires
 // len(dst) >= vecMatBlock2 and len(x) >= 1.
 func vecMatNEON(dst, x, m []float64, stride int) {
 	w := vecMatBlock2
 	switch c := len(dst); {
 	case c >= vecMatBlock16:
 		w = vecMatBlock16
+		if tail := c % vecMatBlock16; tail > 0 && tail <= vecMatBlock4 {
+			vecMatBlock4NEON(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
+			dst = dst[:c-tail]
+		}
 	case c >= vecMatBlock4:
 		w = vecMatBlock4
 	}
