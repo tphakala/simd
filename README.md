@@ -304,27 +304,18 @@ for f := range nFrames {
 }
 ```
 
-The transform uses a half-length complex FFT (rfft, ~2x cheaper than a full
-complex FFT), keeps the twiddle/bit-reversal plan resident, and fuses the window
-multiply into the frame pack (and the `|.|^2` power step in `STFTPower` /
-`STFTPowerInto`). The `PadMode` argument selects the framing convention: `NoPad`
-is the no-padding case (frame `f` is `signal[f*hop : f*hop+nfft]`, matching
-librosa `stft(..., center=False)`), while `PadZero` and `PadReflect` center each
-frame with `nfft/2` of zero or reflect padding per side, matching librosa
-`center=True` (`pad_mode="constant"` / `"reflect"`). `NumFrames` reports the frame
-count for a given pad mode so you can size buffers. The centered output is pinned
+The transform is a real-input FFT, about 2x cheaper than a full complex FFT. The
+`PadMode` argument selects the framing convention: `NoPad` is the no-padding case
+(frame `f` is `signal[f*hop : f*hop+nfft]`, matching librosa
+`stft(..., center=False)`), while `PadZero` and `PadReflect` center each frame
+with `nfft/2` of zero or reflect padding per side, matching librosa `center=True`
+(`pad_mode="constant"` / `"reflect"`). `NumFrames` reports the frame count for a
+given pad mode so you can size buffers. The centered output is pinned
 against a librosa golden vector in the tests. The plan is allocation-free across
-calls; a plan holds transform scratch, so use one plan per goroutine. The
-transform is a power-of-two `nfft` rfft whose every arithmetic pass over the
-frame runs through the vector primitives: the frame is packed with
-`Deinterleave2` and `Mul`, the FFT core is radix-4 (`ButterflyComplexStage4`,
-with at most one trailing radix-2 `ButterflyComplexStage`), and the real-input
-unravel is `RealFFTUnpack` or, for the power spectrum, `RealFFTPower`; the
-bit-reversal reorder and padded edge frames stay scalar. In `f32`, the forward
-transform for `nfft` 128 to 8192 runs on the passes of `RealFFT` instead, where
-the CPU has a vector kernel for them. A row shorter than `NumBins` holds the
-first bins of the full one. The output is tolerance-stable, not bit-stable,
-across CPU tiers and library versions.
+calls; a plan holds transform scratch, so use one plan per goroutine. `nfft` is
+a power of two. A row shorter than `NumBins` holds the first bins of the full
+one. The output is tolerance-stable, not bit-stable, across CPU tiers and
+library versions.
 
 The inverse direction is available too. `RFFT` and `IRFFT` are the single-frame
 forward and inverse real FFT: `RFFT` transforms one windowed `nfft`-sample frame
@@ -338,11 +329,8 @@ convention), trimming per the same `PadMode`, so `ISTFT(STFT(x))` reconstructs
 `x` for any window and hop whose squared overlap never vanishes. All three are
 allocation-free and reuse the plan scratch (so one plan per goroutine), and
 `ISTFT` is pinned against a librosa `istft` golden with a per-bin gain applied.
-The inverse runs on the same vector primitives: `IRFFT` packs through
-`RealFFTUnpack` and writes a full frame with `Scale` and `Interleave2`, and
-`ISTFT` overlap-adds with `MulAdd` (`AccumulateAdd` for a rectangular window) and
-normalizes its interior with `Div`. Like `STFT`, the inverse output is
-tolerance-stable, not bit-stable, across CPU tiers and library versions.
+Like `STFT`, the inverse output is tolerance-stable, not bit-stable, across CPU
+tiers and library versions.
 
 #### FFT (in-place complex FFT plan)
 

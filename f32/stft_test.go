@@ -82,9 +82,11 @@ func TestNewSTFTPlanErrorsF32(t *testing.T) {
 // across nfft sizes, hops, and with or without a window.
 func TestSTFTAgainstDFTF32(t *testing.T) {
 	signal := testSignalF32(5000)
-	// The size list spans both radix-4 schedule shapes: even log2(half) runs only
-	// radix-4 stages (nfft 8/32/128 = 1/2/3 stages, no trailing), odd log2(half)
-	// finishes with one trailing radix-2 stage (nfft 4/16/64/256/1024).
+	// The size list spans both schedule shapes of the radix-4 core: even log2(half) runs
+	// only radix-4 stages (nfft 8/32/128 = 1/2/3 stages, no trailing), odd log2(half)
+	// finishes with one trailing radix-2 stage (nfft 4/16/64/256/1024). From 128 up the
+	// sizes run on that core only without a vector kernel of RealFFT; for its longer
+	// schedules see TestIRFFTAgainstNaiveF32.
 	for _, nfft := range []int{2, 4, 8, 16, 32, 64, 128, 256, 1024} {
 		for _, useWin := range []bool{false, true} {
 			plan, err := NewSTFTPlan(nfft)
@@ -156,9 +158,9 @@ func TestSTFTStageTwiddles(t *testing.T) {
 			for j := range span {
 				ang := 2 * math.Pi * float64(j) / float64(m)
 				s, c := math.Sincos(ang)
-				// NewSTFTPlan stores float32(c)/float32(-s) from this same float64
-				// sincos, so the stored bits must match exactly (same machine, same
-				// expression); an exact check catches any factor corruption a loose
+				// NewSTFTPlan reads these factors from the unravel twiddles W_nfft^k,
+				// whose float64 angles are the same, so the stored bits must match
+				// exactly; an exact check catches any factor corruption a loose
 				// tolerance would let pass.
 				wantRe, wantIm := float32(c), float32(-s)
 				if math.Float32bits(p.stageTwRe[off+j]) != math.Float32bits(wantRe) {

@@ -44,7 +44,7 @@ import (
 // need no bit reversal and apply the window in the first pass, where the CPU has a vector
 // kernel for them. The power spectrum is then AbsSqComplex over the bins. See #433.
 //
-// The inverse runs on the same primitives. IRFFT packs the conjugated spectrum
+// The inverse runs on the radix-4 core and the same primitives. IRFFT packs the conjugated spectrum
 // through RealFFTUnpack (or a fused scalar pack below a small-nfft cutoff, #295),
 // reuses the FFT core, and writes a full frame with Scale
 // and Interleave2; a windowed ISTFT folds IRFFT's 1/half scale and odd-sample sign
@@ -515,8 +515,8 @@ func (p *STFTPlan) unravelPowerRow(row []float32) {
 			AbsSqComplex(row, p.outRe, p.outIm)
 			return
 		}
-		// The bits of a bin depend on whether it falls into a whole vector block, so a short
-		// row is cut from the full one.
+		// AbsSqComplex can give a bin other bits in a shorter row, so a short row is cut from
+		// the full one.
 		AbsSqComplex(p.outRe, p.outRe, p.outIm)
 		copy(row, p.outRe)
 		return
@@ -559,7 +559,8 @@ func (p *STFTPlan) unravelPowerRow(row []float32) {
 // different vector paths per CPU tier, and each may round the last bits differently
 // across library versions and build targets. Compare STFT output to a tolerance, never
 // bit for bit. The length of a row does not change its bins: a shorter row holds the
-// first bins of the full one. The DC and Nyquist bins are exactly real.
+// first bins of the full one. The DC and Nyquist bins are exactly real. A bin may
+// not be finite when it, or its mirror bin nfft/2-k, is above half of the largest float32.
 func (p *STFTPlan) STFT(dst [][]complex64, signal, window []float32, hop int, pad PadMode) int {
 	frames := min(p.NumFrames(len(signal), hop, pad), len(dst))
 	if frames == 0 {
@@ -641,7 +642,7 @@ func (p *STFTPlan) STFTPowerInto(dst, signal, window []float32, hop int, pad Pad
 // allocation-free and reuses the plan scratch, so it is not safe for concurrent
 // use on one plan. The exact bits can differ across targets, because the kernels
 // fuse multiplies and adds where the hardware can; [RealFFT] gives the same bits
-// on every target.
+// on every target. A very large bin may not be finite, as in STFT.
 func (p *STFTPlan) RFFT(dst []complex64, frame, window []float32) int {
 	nb := min(len(dst), p.NumBins())
 	if nb == 0 {
