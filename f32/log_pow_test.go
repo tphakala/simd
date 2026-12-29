@@ -10,9 +10,9 @@ import (
 // The SIMD log core is the Cephes logf degree-8 polynomial in z = m-1 over
 // [sqrt(2)/2, sqrt(2)): measured worst-case relative error is ~1.4e-7
 // (about 1.2 float32 ulps) across the full range including subnormals.
-// logRelTol32 leaves ~3x headroom while still failing hard on any real
-// kernel bug. The pure-Go fallback computes through float64 math and passes
-// trivially.
+// logRelTol32 leaves ~3x headroom while still failing hard on a broken
+// reduction. A small slip in a coefficient can stay below it. The pure-Go
+// fallback computes through float64 math and passes trivially.
 //
 // Pow feeds p*Log(x) through the Exp core: the dominant error is the log's
 // relative error amplified by |p*ln(x)| <= 88, ~1.4e-5 measured; powRelTol32
