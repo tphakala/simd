@@ -332,8 +332,13 @@ func (p *STFTPlan) prepareWindow(window []float32, frames int) []float32 {
 
 // transform computes the spectrum of the frame whose first sample is at source index base
 // (which may be negative for centered frames), for unravelRow or unravelPowerRow to write.
-// w comes from prepareWindow. Only edge frames pay for the bounds-aware sampleAt reads.
+// w comes from prepareWindow.
 func (p *STFTPlan) transform(signal, w []float32, base int, pad PadMode) {
+	if p.fwd == nil {
+		p.packFrameAt(signal, w, base, pad)
+		p.fftHalf()
+		return
+	}
 	frame := p.frame
 	if base >= 0 && base+p.nfft <= len(signal) {
 		frame = signal[base : base+p.nfft]
@@ -342,25 +347,22 @@ func (p *STFTPlan) transform(signal, w []float32, base int, pad PadMode) {
 			frame[i] = sampleAt(signal, base+i, pad)
 		}
 	}
-	if p.fwd != nil {
-		p.fwd.Forward(p.outRe, p.outIm, frame, w)
-		return
-	}
-	p.packFrame(frame, w)
-	p.fftHalf()
+	p.fwd.Forward(p.outRe, p.outIm, frame, w)
 }
 
-// packFrame loads a frame of nfft samples into the scratch as half complex samples
-// c[j] = x[2j] + i*x[2j+1]: a vector deinterleave of the frame, then, when windowed, an
-// in-place vector multiply of each half by the matching window half (the same
-// single-rounded products as a scalar x[n]*w[n] pack).
-func (p *STFTPlan) packFrame(frame, w []float32) {
-	Deinterleave2(p.re, p.im, frame)
+// packFrame loads the frame at signal[base : base+nfft] into the scratch as half
+// complex samples c[j] = x[2j] + i*x[2j+1]: a vector deinterleave of the frame,
+// then, when windowed, an in-place vector multiply of each half by the matching
+// window half (the same single-rounded products as a scalar x[n]*w[n] pack). The
+// caller guarantees the frame fits.
+func (p *STFTPlan) packFrame(signal, w []float32, base int) {
+	re, im := p.re, p.im
+	Deinterleave2(re, im, signal[base:base+p.nfft])
 	if w == nil {
 		return
 	}
-	Mul(p.re, p.re, w[:p.half])
-	Mul(p.im, p.im, w[p.half:])
+	Mul(re, re, w[:p.half])
+	Mul(im, im, w[p.half:])
 }
 
 // NumFrames reports how many frames a call with the given signal length, hop,
@@ -417,6 +419,29 @@ func sampleAt(signal []float32, idx int, pad PadMode) float32 {
 		return signal[reflectIndex(idx, len(signal))]
 	}
 	return 0
+}
+
+// packFrameAt packs the frame whose first sample is at source index base (which
+// may be negative for centered frames) into the scratch, applying the window and
+// pad mode. A frame fully inside the signal uses the fast packFrame path; only
+// edge frames pay for the bounds-aware sampleAt reads, so the common interior
+// frame is unaffected. The edge path reads the same split window halves, so
+// w[2j] and w[2j+1] multiply each sample exactly as the vector path does.
+func (p *STFTPlan) packFrameAt(signal, w []float32, base int, pad PadMode) {
+	if base >= 0 && base+p.nfft <= len(signal) {
+		p.packFrame(signal, w, base)
+		return
+	}
+	re, im := p.re, p.im
+	for j := range p.half {
+		s0 := sampleAt(signal, base+2*j, pad)
+		s1 := sampleAt(signal, base+2*j+1, pad)
+		if w == nil {
+			re[j], im[j] = s0, s1
+		} else {
+			re[j], im[j] = s0*w[j], s1*w[p.half+j]
+		}
+	}
 }
 
 // unravelLen returns how long the output of the unpack and power kernels has to be for

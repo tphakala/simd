@@ -651,7 +651,7 @@ func TestSTFTAllocFreeF32(t *testing.T) {
 		t.Errorf("STFTPowerInto allocated %v times per run, want 0", a)
 	}
 
-	// The complex STFT with centered framing uses the same transform edge path
+	// The complex STFT with centered framing uses the same edge path
 	// and must also be allocation-free.
 	cspec := make([][]complex64, cf)
 	for f := range cspec {
@@ -908,7 +908,7 @@ func TestReflectIndexF32(t *testing.T) {
 // refSampleAtF32 and stftRefF32 independently re-implement centering, windowing,
 // and the DFT (via dftBinF32, accumulated in float64), as a cross-check on the
 // float32 FFT-based centered STFT. They are a separate implementation from the
-// package's sampleAt/transform so a bug in one does not mask a bug in the other.
+// package's sampleAt/packFrameAt so a bug in one does not mask a bug in the other.
 // refReflectIndexF32 reimplements numpy "reflect" index folding locally, kept
 // deliberately independent of the production reflectIndex so the centered
 // reference and the fuzz target would catch a regression in either one (rather
