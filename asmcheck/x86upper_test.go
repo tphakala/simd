@@ -282,15 +282,38 @@ func TestScanX86UpperState(t *testing.T) {
 		{
 			name: "jump to a label with a non-ASCII letter",
 			src: upperSrc(
-				"#define J(é) JMP é",
+				"#define J(é) JEQ é",
 				text,
 				"    VPXOR Y0, Y0, Y0",
+				"    TESTQ CX, CX",
 				"    J(é)",
+				"    VZEROUPPER",
 				"é:  NOP",
 				"    MOVQ X0, AX",
-				"    VZEROUPPER",
 				"    RET"),
-			want: []wantUpperIssue{{"f", 6, X86LegacyWhileDirty, "MOVQ X0, AX"}},
+			want: []wantUpperIssue{
+				{"f", 8, X86LegacyWhileDirty, "MOVQ X0, AX"},
+				{"f", 9, X86ReturnWhileDirty, ""},
+			},
+		},
+		{
+			name: "parameter right behind a numeric literal",
+			src: upperSrc(
+				"#define M(α) VGATHERQPS X0, 1α, X1",
+				"#define N(g) VGATHERQPS X0, 0x1g, X1",
+				"#define H(xF5) MOVQ $0xF5, AX",
+				text,
+				"    H(Y0)",
+				"    MOVQ X0, AX",
+				"    M((AX)(Y2*4))",
+				"    MOVQ X0, AX",
+				"    VZEROUPPER",
+				"    N((AX)(Y2*4))",
+				"    RET"),
+			want: []wantUpperIssue{
+				{"f", 8, X86LegacyWhileDirty, "MOVQ X0, AX"},
+				{"f", 11, X86ReturnWhileDirty, "RET"},
+			},
 		},
 		{
 			name: "instruction behind a string with //",

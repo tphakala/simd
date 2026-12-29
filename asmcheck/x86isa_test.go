@@ -213,6 +213,8 @@ func TestStripAsmCommentHelper(t *testing.T) {
 		`    DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`:          `DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`,
 		`    DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2 // tail`:  `DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`,
 		`    DATA ·s+0(SB)/8, $"\"//"; VPADDD Y0, Y1, Y2 // end`: `DATA ·s+0(SB)/8, $"\"//"; VPADDD Y0, Y1, Y2`,
+		`    NOP /* don't */ // comment`:                         `NOP /* don't */`,
+		`    NOP /* // */; VPADDD Y0, Y1, Y2`:                    `NOP /* // */; VPADDD Y0, Y1, Y2`,
 	}
 	for in, want := range cases {
 		if got := stripAsmComment(in); got != want {
@@ -260,6 +262,8 @@ func TestScanX86SourceSplitsStatements(t *testing.T) {
 		text + "\n    DATA ·s+0(SB)/8, $\"//\"; VPADDD Y1: Y2, Y3\n    RET",
 		text + "\n    DATA ·s+0(SB)/8, $\"//\"; VPADDD Y1: Y2, Y3 // comment\n    RET",
 		text + "\n    DATA ·s+0(SB)/8, $\"; VPADDD Y0, Y1, Y2\"; VPADDD Y1: Y2, Y3\n    RET",
+		text + "\n    NOP /* don't */; VPADDD Y1: Y2, Y3\n    RET",
+		text + "\n    NOP /* // */; VPADDD Y1: Y2, Y3\n    RET",
 		"TEXT ·e(SB), NOSPLIT, $0-0\n    RET; l: " + text + "\n    VPADDD Y1: Y2, Y3\n    RET",
 	} {
 		kernels := ScanX86Source(src)

@@ -240,16 +240,33 @@ func skipQuoted(s string, i int) int {
 	return len(s)
 }
 
+// skipBlockComment advances past the /* ... */ comment starting at s[i] and
+// returns the index of its closing '/', or len(s) if it is not closed on this
+// line.
+func skipBlockComment(s string, i int) int {
+	const openLen = len("/*")
+	if end := strings.Index(s[i+openLen:], "*/"); end >= 0 {
+		return i + openLen + end + 1
+	}
+	return len(s)
+}
+
 // stripAsmComment removes a trailing // comment and surrounding whitespace from
-// one line of Go assembly, ignoring // inside a quoted string or character.
+// one line of Go assembly, ignoring // inside a quoted literal or /* ... */
+// block comment.
 func stripAsmComment(line string) string {
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
 		case '"', '\'':
 			i = skipQuoted(line, i)
 		case '/':
-			if i+1 < len(line) && line[i+1] == '/' {
-				return strings.TrimSpace(line[:i])
+			if i+1 < len(line) {
+				switch line[i+1] {
+				case '*':
+					i = skipBlockComment(line, i)
+				case '/':
+					return strings.TrimSpace(line[:i])
+				}
 			}
 		}
 	}
@@ -257,7 +274,7 @@ func stripAsmComment(line string) string {
 }
 
 // splitAsmStmts yields the ';'-separated statements of one assembly line,
-// ignoring ';' inside quoted strings and characters.
+// ignoring ';' inside quoted literals and /* ... */ block comments.
 func splitAsmStmts(line string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		start := 0
@@ -265,6 +282,10 @@ func splitAsmStmts(line string) iter.Seq[string] {
 			switch line[i] {
 			case '"', '\'':
 				i = skipQuoted(line, i)
+			case '/':
+				if i+1 < len(line) && line[i+1] == '*' {
+					i = skipBlockComment(line, i)
+				}
 			case ';':
 				if !yield(line[start:i]) {
 					return
@@ -287,6 +308,10 @@ func parenOperand(s string) bool {
 		switch s[i] {
 		case '"', '\'':
 			i = skipQuoted(s, i)
+		case '/':
+			if i+1 < len(s) && s[i+1] == '*' {
+				i = skipBlockComment(s, i)
+			}
 		case '(':
 			depth++
 		case ')':
