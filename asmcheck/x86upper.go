@@ -128,8 +128,10 @@ var (
 	// the colon and drops suffixes, so DATA.x : is the label DATA. With an operand in
 	// front of the colon it is an instruction.
 	upperLabelRe = regexp.MustCompile(`^([\p{L}_·∕][\p{L}\p{Nd}_·∕]*)(?:\s*\.\s*[\p{L}\p{Nd}_·∕]+)*\s*:`)
-	// upperIdentRe matches a whole identifier.
-	upperIdentRe = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+	// upperIdentRe matches a whole identifier without · or ∕. Go replaces those in
+	// operands and macro bodies, but not in a label or a macro parameter in the
+	// source, so a name with either does not always match itself again.
+	upperIdentRe = regexp.MustCompile(`^[\p{L}_][\p{L}\p{Nd}_]*$`)
 	// upperTokenRe splits text into identifier and number tokens the way Go's
 	// asm lexer does: an identifier takes letters, digits, '_', the interpunct
 	// and the division slash, so ·foo, pkg·foo and a∕b·foo are single tokens,

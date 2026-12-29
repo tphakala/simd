@@ -67,6 +67,7 @@ func TestX86InstrLevelClassification(t *testing.T) {
 		{"VADDPD.RN_SAE Z1, Z2, Z3", X86LevelAVX512},
 		{"VMOVUPS.Z (SI), K1, Y0", X86LevelAVX512},
 		{"VADDPS.BCST (SI), Y1, Y2", X86LevelAVX512},
+		{"VADDSD.RN_SAE.Z X0, X1, K1, X2", X86LevelAVX512},
 
 		// Other spellings that the assembler takes: A: B for B, A, blanks around the dot
 		// of a suffix, and no blank in front of an operand that starts with a sign.
@@ -75,12 +76,21 @@ func TestX86InstrLevelClassification(t *testing.T) {
 		{"KMOVW K1: K2", X86LevelAVX512},
 		{"VADDSS . RN_SAE X0, X1, X2", X86LevelAVX512},
 		{"VPADDD(DI), Y1, Y2", X86LevelAVX2},
+		{"VPADDD(DI)(AX*4), Y1, Y2", X86LevelAVX2},
+		{"VPADDD((1+1)*8)(DI), Y1, Y2", X86LevelAVX2},
+		{"VPADDD(8)*4(DI), Y1, Y2", X86LevelAVX2},
+		{"VPADDD(8)<<1(DI), Y1, Y2", X86LevelAVX2},
+		{"VPADDD(')'-41)(DI), Y1, Y2", X86LevelAVX2},
+		{"VPADDD':'(DI), Y1, Y2", X86LevelAVX2},
+		{`VPADDD""(DI), Y1, Y2`, X86LevelAVX2},
 		{"VPSRLD$1, Y1, Y2", X86LevelAVX2},
 		{"VPADDD-8(DI), Y1, Y2", X86LevelAVX2},
 		{"VMOVUPS K1: ':'(SI), X0", X86LevelAVX512}, // the quoted colon is a number
 		// Not an instruction: another name, and the call of a macro.
 		{"VPADDDfoo(DI), Y1, Y2", X86LevelAVX},
 		{"VPSTEP(Y0, Y1)", X86LevelAVX},
+		{"VPSTEP(Y0) VPSTEP(Y1)", X86LevelAVX},
+		{"VPSTEP((1+1)) VPSTEP(Y1)", X86LevelAVX},
 
 		// A symbol that merely happens to be named K1 is not an opmask operand.
 		{"MOVOU K1<>(SB), X1", X86LevelAVX},
@@ -200,6 +210,9 @@ func TestStripAsmCommentHelper(t *testing.T) {
 		"// whole line":                      "",
 		"    VZEROUPPER":                     "VZEROUPPER",
 		"":                                   "",
+		`    DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`:          `DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`,
+		`    DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2 // tail`:  `DATA ·s+0(SB)/8, $"//"; VPADDD Y0, Y1, Y2`,
+		`    DATA ·s+0(SB)/8, $"\"//"; VPADDD Y0, Y1, Y2 // end`: `DATA ·s+0(SB)/8, $"\"//"; VPADDD Y0, Y1, Y2`,
 	}
 	for in, want := range cases {
 		if got := stripAsmComment(in); got != want {
@@ -244,6 +257,9 @@ func TestScanX86SourceSplitsStatements(t *testing.T) {
 		text + "\n    NOP; é: a·b.c : _:VPADDD Y1: Y2, Y3\n    RET",
 		text + "; VPADDD Y1: Y2, Y3\n    RET",
 		text + "\n    DATA ·s+0(SB)/8, $\"\\\";TEXT ·g\"; VPADDD Y1: Y2, Y3 // no TEXT ·g\n    RET",
+		text + "\n    DATA ·s+0(SB)/8, $\"//\"; VPADDD Y1: Y2, Y3\n    RET",
+		text + "\n    DATA ·s+0(SB)/8, $\"//\"; VPADDD Y1: Y2, Y3 // comment\n    RET",
+		text + "\n    DATA ·s+0(SB)/8, $\"; VPADDD Y0, Y1, Y2\"; VPADDD Y1: Y2, Y3\n    RET",
 		"TEXT ·e(SB), NOSPLIT, $0-0\n    RET; l: " + text + "\n    VPADDD Y1: Y2, Y3\n    RET",
 	} {
 		kernels := ScanX86Source(src)
