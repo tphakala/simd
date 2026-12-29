@@ -3,6 +3,7 @@
 package f64
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 
@@ -56,9 +57,17 @@ func TestVecMat_LongCallCanBeStopped(t *testing.T) {
 		if len(vecMatPaths()) == 1 {
 			t.Skip("this CPU has no kernel for VecMat, and the Go loop runs in one piece")
 		}
-		// The matrix is 0, and so is every result. The narrow one is three blocks wide.
-		for _, c := range []struct{ rows, columns int }{{1 << 10, 1 << 10}, {1 << 11, 3 * vecMatMinPart}} {
-			x, m := make([]float64, c.rows), make([]float64, c.rows*c.columns)
+		type shape struct{ rows, columns int }
+		narrow := shape{1 << 11, 96} // three AVX blocks
+		if runtime.GOARCH == "arm64" {
+			narrow = shape{1 << 15, 9} // the narrowest matrix that is split
+		}
+		// The matrix is 0 except for the last column, which has 1 in the first row and -1 in the last.
+		// So the last element of dst is 1 until the last row, also in a call that goes through dst once
+		// for each pair of rows. The one with two rows can only be stopped between parts of the columns.
+		for _, c := range []shape{{1 << 10, 1 << 10}, narrow, {2, 1 << 19}} {
+			x, m := slices.Repeat([]float64{1}, c.rows), make([]float64, c.rows*c.columns)
+			m[c.columns-1], m[len(m)-1] = 1, -1
 			stoptest.Halfway(t, c.columns, func(dst []float64) { VecMat(dst, x, m, c.columns) })
 		}
 	})

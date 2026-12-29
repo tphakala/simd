@@ -291,10 +291,9 @@ without AVX or NEON use the pure-Go reference.
 accumulator lane per output column, one contiguous matrix row per step, so a
 64x32 filterbank or a 62x62 spreading table is one call. Each column is summed
 from +0.0 in ascending row order and every product rounds before its add (never
-fused), so the result is bit-identical on every path, NaN bit patterns aside. The
-last block of a row starts at `len(dst)-w` and overlaps its predecessor instead of
-running a slow remainder loop. `stride` may exceed `len(dst)` for a narrower
-output window; `VecMat` panics if `stride < len(dst)` or the matrix is too short.
+fused), so the result is bit-identical on every path, NaN bit patterns aside.
+`stride` may exceed `len(dst)` for a narrower output window; `VecMat` panics if
+`stride < len(dst)` or the matrix is too short.
 The AVX kernels serve every AVX tier (AVX-512, AVX+FMA, AVX without FMA); CPUs
 without AVX use the Go reference.
 

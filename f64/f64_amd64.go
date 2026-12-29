@@ -1280,7 +1280,7 @@ const (
 // FMA): they use separate multiply and add, so one family serves them all.
 func vecMat(dst, x, m []float64, stride int) {
 	if hasAVX && len(dst) >= vecMatBlock4 {
-		if len(dst) >= 2*vecMatMinPart && (len(dst)-vecMatMinPart)*len(x) > vecMatMaxProducts {
+		if len(dst) >= 2*vecMatBlock32 && (len(dst)-vecMatBlock32)*len(x) > vecMatMaxProducts {
 			vecMatLong(dst, x, m, stride)
 			return
 		}
@@ -1288,6 +1288,19 @@ func vecMat(dst, x, m []float64, stride int) {
 		return
 	}
 	vecMatGo(dst, x, m, stride)
+}
+
+// vecMatLong computes the columns of a long call in parts, each a whole number of blocks. The last part
+// also takes the columns that are left over, and it has at least one block, so these columns run on the
+// same kernels as in one call. The check in vecMat leaves one block out and takes no call of fewer than
+// two, so a part never counts as long itself.
+func vecMatLong(dst, x, m []float64, stride int) {
+	part := max(vecMatMaxProducts/len(x)&^(vecMatBlock32-1), vecMatBlock32)
+	for len(dst) >= part+vecMatBlock32 {
+		vecMatPart(dst[:part], x, m, stride)
+		dst, m = dst[part:], m[part:]
+	}
+	vecMatPart(dst, x, m, stride)
 }
 
 // vecMatAVX covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one

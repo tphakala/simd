@@ -39,10 +39,10 @@ func Run(t *testing.T, check func()) {
 	}
 }
 
-// Halfway fails unless the world stops in the middle of call. The call has to set the n elements of
-// dst to 0, in parts that run from the first element to the last. If there is no stack check between
-// the parts, all elements are 0 when the world stops. It looks only at the first and the last one,
-// because a search of dst can take longer than the call.
+// Halfway fails unless the world stops in the middle of call. dst has n elements, all 1. The call has to
+// set the first one to 0 in its first part, and the last one has to stay 1 until the last part sets it
+// to 0. If there is no stack check between the parts, both are 0 when the world stops. It looks only at
+// these two, because a search of dst can take longer than the call.
 func Halfway[T int32 | float32 | float64](t *testing.T, n int, call func(dst []T)) {
 	t.Helper()
 	const untouched = 1
