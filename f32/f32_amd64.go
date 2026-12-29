@@ -458,6 +458,10 @@ func dotProductBatch32(results []float32, rows [][]float32, vec []float32) {
 		}
 		return
 	}
+	if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
+		dotProductBatchLong(results, rows, vec)
+		return
+	}
 	switch {
 	case hasAVX512 && len(rows) >= 4 && vecLen >= minAVX512Elements:
 		dotProductBatchKernel(true, results, rows, vec, vecLen)
@@ -1589,6 +1593,7 @@ func biquadCascade32(dst, src, coeffs, state []float32) {
 // in Go). A block takes a kernel only when its CPU feature is present and
 // biquadKernelOK holds for it, otherwise the Go path. len(dst) == len(src) >= 1
 // is the caller's contract.
+// A long call comes back in parts, see biquadCascadeLong.
 func biquadCascadeBlocks(dst, src, coeffs, state []float32, lanes, minWork int) {
 	if lanes <= 0 {
 		biquadCascadeGo(dst, src, coeffs, state)
@@ -1596,6 +1601,10 @@ func biquadCascadeBlocks(dst, src, coeffs, state []float32, lanes, minWork int) 
 	}
 	n := len(dst)
 	sections := len(coeffs) / biquadCoeffs
+	if n >= 2*biquadPart {
+		biquadCascadeLong(dst, src, coeffs, state, lanes, minWork)
+		return
+	}
 	for s := 0; s < sections; s += lanes {
 		b := min(lanes, sections-s)
 		in := src

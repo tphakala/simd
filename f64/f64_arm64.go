@@ -201,6 +201,10 @@ func dotProductBatch64(results []float64, rows [][]float64, vec []float64) {
 	vecLen := len(vec)
 	i := 0
 	if hasNEON && vecLen > 0 {
+		if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
+			dotProductBatchLong(results, rows, vec)
+			return
+		}
 		for i+3 < len(rows) {
 			row0, row1, row2, row3 := rows[i], rows[i+1], rows[i+2], rows[i+3]
 			if len(row0) >= vecLen && len(row1) >= vecLen && len(row2) >= vecLen && len(row3) >= vecLen {
@@ -809,6 +813,10 @@ const (
 
 func vecMat(dst, x, m []float64, stride int) {
 	if hasNEON && len(dst) >= vecMatBlock2 {
+		if len(dst) >= 2*vecMatMinPart && (len(dst)-vecMatMinPart)*len(x) > vecMatMaxProducts {
+			vecMatLong(dst, x, m, stride)
+			return
+		}
 		vecMatNEON(dst, x, m, stride)
 		return
 	}

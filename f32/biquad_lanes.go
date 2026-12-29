@@ -69,3 +69,26 @@ const biquadMinWork = 64
 func biquadKernelOK(n, sections, minWork int) bool {
 	return n >= 1 && n >= biquadSkew*(sections-1) && n*sections >= minWork
 }
+
+// biquadPart is the number of samples in one part of a long call (see convolveMaxProducts), and the last
+// part has up to twice as many. 4096 samples take a Cortex-A76 0.1 ms for 32 sections, and the time grows
+// with the sections. Each part packs the state and fills the pipeline of every pass again. That makes a
+// call up to 1.4% longer there, and parts of 2048 would make it up to 2.9% longer.
+const biquadPart = 1 << 12
+
+// biquadCascadeLong filters the samples of a long call in parts, with the state carried from one to the
+// next. No part is short enough to miss the kernels.
+func biquadCascadeLong(dst, src, coeffs, state []float32, lanes, minWork int) {
+	for len(dst) >= 2*biquadPart {
+		biquadCascadePart(dst[:biquadPart], src[:biquadPart], coeffs, state, lanes, minWork)
+		dst, src = dst[biquadPart:], src[biquadPart:]
+	}
+	biquadCascadePart(dst, src, coeffs, state, lanes, minWork)
+}
+
+// biquadCascadePart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func biquadCascadePart(dst, src, coeffs, state []float32, lanes, minWork int) {
+	biquadCascadeBlocks(dst, src, coeffs, state, lanes, minWork)
+}

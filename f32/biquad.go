@@ -54,9 +54,9 @@ const (
 //
 // Uses AVX2 on AMD64 (8 sections per pass; AVX alone gives passes of 4) and NEON
 // on ARM64 (8 sections per pass). A longer cascade runs as several passes, each
-// over dst. Chunks too short to pay for a kernel call, and other architectures,
-// use the Go path. For several channels sharing coefficients, see
-// [BiquadCascadeN].
+// over the output of the one before. Chunks too short to pay for a kernel call,
+// and other architectures, use the Go path. For several channels sharing
+// coefficients, see [BiquadCascadeN].
 func BiquadCascade(dst, src, coeffs, state []float32) {
 	sections := biquadSectionCount(coeffs)
 	if len(state) != sections*biquadStateLen {

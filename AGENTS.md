@@ -237,7 +237,7 @@ VEX form is `VMOVQ`; `VMOVD` moves 32 bits.
 - The runtime cannot stop a goroutine inside a kernel, so a garbage collection waits for it. A new
   function whose work is the product of two lengths needs a stack check between the parts of a
   long call, as in `convolveValidMaxAbsLong`, and a `LongCallCanBeStopped` test
-  (`internal/stoptest`). Some older functions, such as `f64.VecMat`, have neither yet.
+  (`internal/stoptest`).
 - `golangci-lint run ./...` runs with `new: false` (lints the whole tree), so
   dupl/goconst/mnd/modernize all apply to new code.
 - Issues are tracked on GitHub (this repo), not elsewhere.

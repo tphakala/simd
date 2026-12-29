@@ -326,6 +326,34 @@ func dotProductBatch64Go(results []float64, rows [][]float64, vec []float64) {
 	}
 }
 
+const (
+	// dotProductBatchMaxProducts is the work of one part of a long DotProductBatch call. The runtime
+	// cannot stop a goroutine in assembly, so a garbage collection has to wait until a part is done:
+	// about 50 us on a Cortex-A76. If batchDotRows rows have more products than that, every part but the
+	// last has that many rows and takes longer.
+	dotProductBatchMaxProducts = 1 << 16
+	batchDotRows               = 4 // the rows of the batch kernels
+)
+
+// dotProductBatchLong scores the rows of a long call in parts. Each but the last is a whole number of
+// four rows, because the kernel for four rows and dotProduct add up in different orders. The check in
+// dotProductBatch64 leaves four rows out, so a part never counts as long itself.
+func dotProductBatchLong(results []float64, rows [][]float64, vec []float64) {
+	part := max(dotProductBatchMaxProducts/len(vec)&^(batchDotRows-1), batchDotRows)
+	for len(results) > 0 {
+		n := min(len(results), part)
+		dotProductBatchPart(results[:n], rows[:n], vec)
+		results, rows = results[n:], rows[n:]
+	}
+}
+
+// dotProductBatchPart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func dotProductBatchPart(results []float64, rows [][]float64, vec []float64) {
+	dotProductBatch64(results, rows, vec)
+}
+
 func convolveValid64Go(dst, signal, kernel []float64) {
 	kLen := len(kernel)
 	for i := range dst {

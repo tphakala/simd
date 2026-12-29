@@ -197,6 +197,7 @@ var biquadLengths = func() []int {
 	return append(l, 255, 256, 257, 1000, 4801)
 }()
 
+// biquadLongLength is long enough for a call in several parts (biquadPart).
 const biquadLongLength = 48000
 
 // biquadCheckExact runs fn against the oracle for every section count, length,

@@ -53,3 +53,33 @@ func VecMat(dst, x, m []float64, stride int) {
 	}
 	vecMat(dst, x, m, stride)
 }
+
+const (
+	// vecMatMaxProducts is the work of one part of a long call. The runtime cannot stop a goroutine in
+	// assembly, so a garbage collection has to wait until a part is done: about 0.2 ms on a Cortex-A76
+	// if the matrix does not fit the cache. A part has at least vecMatMinPart columns, and takes longer
+	// if they have more products.
+	vecMatMaxProducts = 1 << 16
+	vecMatMinPart     = 32 // the columns of an AVX block, the widest
+)
+
+// vecMatLong computes the columns of a long call in parts, each a whole number of blocks. The last part
+// also takes the columns that are left over, and it has at least one block, so these columns run on the
+// same kernels as in one call. The check in vecMat leaves one block out and takes no call of fewer than
+// two, so a part never counts as long itself. That check is in vecMat and not in VecMat, because vecMatGo
+// walks the matrix row by row and takes up to five times as long in parts.
+func vecMatLong(dst, x, m []float64, stride int) {
+	part := max(vecMatMaxProducts/len(x)&^(vecMatMinPart-1), vecMatMinPart)
+	for len(dst) >= part+vecMatMinPart {
+		vecMatPart(dst[:part], x, m, stride)
+		dst, m = dst[part:], m[part:]
+	}
+	vecMatPart(dst, x, m, stride)
+}
+
+// vecMatPart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func vecMatPart(dst, x, m []float64, stride int) {
+	vecMat(dst, x, m, stride)
+}

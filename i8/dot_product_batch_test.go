@@ -1,6 +1,7 @@
 package i8
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -46,6 +47,25 @@ func TestDotProductBatch(t *testing.T) {
 				if results[r] != want[r] {
 					t.Fatalf("vecLen=%d rows=%d row %d: got %d want %d", vl, nr, r, results[r], want[r])
 				}
+			}
+		}
+	}
+}
+
+// TestDotProductBatch_LongCall covers calls around one and two parts of dotProductBatchLong. The
+// second vec is so long that a part has only four rows.
+func TestDotProductBatch_LongCall(t *testing.T) {
+	for _, c := range []struct{ dim, part int }{{64, dotProductBatchMaxProducts / 64}, {dotProductBatchMaxProducts, batchDotRows}} {
+		vec, data := genI8(c.dim, 3), genI8(c.dim+2*c.part+7, 5)
+		for _, n := range []int{c.part + batchDotRows, c.part + batchDotRows + 1, 2*c.part + 7} {
+			rows := make([][]int8, n)
+			for i := range rows {
+				rows[i] = data[i : i+c.dim]
+			}
+			got := make([]int32, n)
+			DotProductBatch(got, rows, vec)
+			if !slices.Equal(got, naiveDotProductBatch(rows, vec)) {
+				t.Errorf("%d rows of %d: wrong result", n, c.dim)
 			}
 		}
 	}

@@ -174,6 +174,34 @@ func dotProductBatchRows(results []int32, rows [][]int8, vec []int8) {
 	}
 }
 
+const (
+	// dotProductBatchMaxProducts is the work of one part of a long DotProductBatch call. The runtime
+	// cannot stop a goroutine in assembly, so a garbage collection has to wait until a part is done:
+	// about 7 us on a Cortex-A76. If batchDotRows rows have more products than that, every part but the
+	// last has that many rows and takes longer.
+	dotProductBatchMaxProducts = 1 << 18
+	batchDotRows               = 4 // the rows of the batch kernels
+)
+
+// dotProductBatchLong scores the rows of a long call in parts. Each but the last is a whole number of
+// four rows, so that they stay on the kernel for four. The check in dotProductBatchI8 leaves four rows
+// out, so a part never counts as long itself.
+func dotProductBatchLong(results []int32, rows [][]int8, vec []int8) {
+	part := max(dotProductBatchMaxProducts/len(vec)&^(batchDotRows-1), batchDotRows)
+	for len(results) > 0 {
+		n := min(len(results), part)
+		dotProductBatchPart(results[:n], rows[:n], vec)
+		results, rows = results[n:], rows[n:]
+	}
+}
+
+// dotProductBatchPart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func dotProductBatchPart(results []int32, rows [][]int8, vec []int8) {
+	dotProductBatchI8(results, rows, vec)
+}
+
 // minMaxGo returns the smallest and largest int8 in a via a single signed scan.
 // a must be non-empty (the public MinMax guards the empty case); it is the
 // bit-exact source of truth the SIMD MinMax kernels are validated against.
