@@ -5581,6 +5581,20 @@ DATA log64_nan<>+0x10(SB)/8, $0x7ff8000000000000
 DATA log64_nan<>+0x18(SB)/8, $0x7ff8000000000000
 GLOBL log64_nan<>(SB), RODATA|NOPTR, $32
 
+// hi(DBL_MIN), and hi(MaxFloat64) - hi(DBL_MIN): the high words of the positive normal
+// values are this far apart.
+DATA log64_himin<>+0x00(SB)/8, $0x0010000000100000
+DATA log64_himin<>+0x08(SB)/8, $0x0010000000100000
+DATA log64_himin<>+0x10(SB)/8, $0x0010000000100000
+DATA log64_himin<>+0x18(SB)/8, $0x0010000000100000
+GLOBL log64_himin<>(SB), RODATA|NOPTR, $32
+
+DATA log64_hispan<>+0x00(SB)/8, $0x7fdfffff7fdfffff
+DATA log64_hispan<>+0x08(SB)/8, $0x7fdfffff7fdfffff
+DATA log64_hispan<>+0x10(SB)/8, $0x7fdfffff7fdfffff
+DATA log64_hispan<>+0x18(SB)/8, $0x7fdfffff7fdfffff
+GLOBL log64_hispan<>(SB), RODATA|NOPTR, $32
+
 // func logAVX(dst, src []float64, k1hi, k1lo, k2 float64)
 // Shared kernel for Log, Log2, and Log10: per lane it computes
 // result = e*k1hi + (lnm*k2 + e*k1lo), with x = m*2^e, m in
@@ -5589,8 +5603,8 @@ GLOBL log64_nan<>(SB), RODATA|NOPTR, $32
 // inputs are pre-scaled by 2^64 (exponent bias -64). Special lanes are fixed
 // up with blends from the original input: +Inf -> +Inf, +-0 -> -Inf,
 // x < 0 or NaN -> NaN, matching math.Log. Requires AVX2 (YMM integer ops in
-// the exponent extraction) and FMA. Processes 4 elements per iteration; the
-// 0-3 element tail uses the scalar path below.
+// the exponent extraction) and FMA. 8 lanes per pass, then 4, then one at a
+// time.
 TEXT ·logAVX(SB), NOSPLIT, $0-72
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
@@ -5598,9 +5612,6 @@ TEXT ·logAVX(SB), NOSPLIT, $0-72
 
     // Loop-invariant constants. The low 128 bits (X10, X13-X15) are reused
     // by the scalar remainder path.
-    VMOVUPD log64_negsc<>(SB), Y6      // Y6 = -64.0 (subnormal exponent bias)
-    VMOVUPD log64_two64<>(SB), Y7      // Y7 = 2^64 (subnormal pre-scale)
-    VMOVUPD log64_dblmin<>(SB), Y8     // Y8 = DBL_MIN
     VMOVUPD log64_permidx<>(SB), Y9    // Y9 = VPERMD odd-dword gather indices
     VMOVUPD sigmoid_one64<>(SB), Y10   // Y10 = 1.0
     VMOVUPD log64_expmask<>(SB), Y11   // Y11 = 0xfff0000000000000
@@ -5609,9 +5620,90 @@ TEXT ·logAVX(SB), NOSPLIT, $0-72
     VBROADCASTSD k1lo+56(FP), Y14      // Y14 = k1lo
     VBROADCASTSD k1hi+48(FP), Y15      // Y15 = k1hi
 
+log64_next:
+    CMPQ CX, $8
+    JLT  log64_rest
+
+    // Wide loop: 8 lanes per pass, as two groups of 4 lanes whose instructions take turns.
+    // It takes positive normal values only, which need no pre-scale and no blend. For
+    // those, each group does the operations of the 4 lane loop below in the same order, so
+    // both give the same bits. A block with any other value goes through the 4 lane loop.
+log64_loop8:
+    VMOVUPD (SI), Y0                   // x
+    VMOVUPD 32(SI), Y4
+    VSHUFPS $0xdd, Y4, Y0, Y2          // the high words
+    VPSUBD log64_himin<>(SB), Y2, Y2
+    VPMINUD log64_hispan<>(SB), Y2, Y6
+    VPCMPEQD Y2, Y6, Y6
+    VMOVMSKPS Y6, AX                   // a bit for each lane in range
+    CMPL AX, $0xff
+    JNE  log64_special8
+    VPSUBQ Y12, Y0, Y1                 // tmp
+    VPSUBQ Y12, Y4, Y5
+    VPSRAD $20, Y1, Y3
+    VPSRAD $20, Y5, Y7
+    VPERMD Y3, Y9, Y3                  // e (int32)
+    VPERMD Y7, Y9, Y7
+    VCVTDQ2PD X3, Y3                   // e as float64
+    VCVTDQ2PD X7, Y7
+    VPAND Y11, Y1, Y1
+    VPAND Y11, Y5, Y5
+    VPSUBQ Y1, Y0, Y0                  // m
+    VPSUBQ Y5, Y4, Y4
+    VSUBPD Y10, Y0, Y1                 // m - 1
+    VSUBPD Y10, Y4, Y5
+    VADDPD Y10, Y0, Y0                 // m + 1
+    VADDPD Y10, Y4, Y4
+    VDIVPD Y0, Y1, Y0                  // s
+    VDIVPD Y4, Y5, Y4
+    VMULPD Y0, Y0, Y1                  // t
+    VMULPD Y4, Y4, Y5
+    VMOVUPD log64_c0<>(SB), Y2
+    VMOVUPD log64_c0<>(SB), Y6
+    VFMADD213PD log64_c1<>(SB), Y1, Y2 // acc*t + c1
+    VFMADD213PD log64_c1<>(SB), Y5, Y6
+    VFMADD213PD log64_c2<>(SB), Y1, Y2
+    VFMADD213PD log64_c2<>(SB), Y5, Y6
+    VFMADD213PD log64_c3<>(SB), Y1, Y2
+    VFMADD213PD log64_c3<>(SB), Y5, Y6
+    VFMADD213PD log64_c4<>(SB), Y1, Y2
+    VFMADD213PD log64_c4<>(SB), Y5, Y6
+    VFMADD213PD log64_c5<>(SB), Y1, Y2
+    VFMADD213PD log64_c5<>(SB), Y5, Y6
+    VFMADD213PD log64_c6<>(SB), Y1, Y2 // P(t)
+    VFMADD213PD log64_c6<>(SB), Y5, Y6
+    VMULPD Y0, Y1, Y1                  // s*t
+    VMULPD Y4, Y5, Y5
+    VADDPD Y0, Y0, Y0                  // 2s
+    VADDPD Y4, Y4, Y4
+    VFMADD231PD Y2, Y1, Y0             // lnm = s*t*P(t) + 2s
+    VFMADD231PD Y6, Y5, Y4
+    VMULPD Y14, Y3, Y1                 // e * k1lo
+    VMULPD Y14, Y7, Y5
+    VFMADD231PD Y13, Y0, Y1            // += lnm * k2
+    VFMADD231PD Y13, Y4, Y5
+    VFMADD231PD Y15, Y3, Y1            // += e * k1hi
+    VFMADD231PD Y15, Y7, Y5
+    VMOVUPD Y1, (DX)
+    VMOVUPD Y5, 32(DX)
+    ADDQ $64, SI
+    ADDQ $64, DX
+    SUBQ $8, CX
+    CMPQ CX, $8
+    JGE  log64_loop8
+    TESTQ CX, CX
+    JZ   log64_done
+
+log64_rest:
     MOVQ CX, R8
     SHRQ $2, R8                        // len / 4
     JZ   log64_remainder
+    ANDQ $3, CX
+
+log64_blocks:                          // R8 blocks of 4 lanes, CX elements behind them
+    VMOVUPD log64_negsc<>(SB), Y6      // Y6 = -64.0 (subnormal exponent bias)
+    VMOVUPD log64_two64<>(SB), Y7      // Y7 = 2^64 (subnormal pre-scale)
+    VMOVUPD log64_dblmin<>(SB), Y8     // Y8 = DBL_MIN
 
 log64_loop4:
     VMOVUPD (SI), Y0                   // Y0 = x (kept for the special-lane blends)
@@ -5683,8 +5775,11 @@ log64_loop4:
     DECQ R8
     JNZ  log64_loop4
 
+    CMPQ CX, $4                        // true only behind a block of the wide loop
+    JGE  log64_next
+
 log64_remainder:
-    ANDQ $3, CX
+    TESTQ CX, CX
     JZ   log64_done
 
 log64_scalar:
@@ -5772,6 +5867,11 @@ log64_scalar_next:
 log64_done:
     VZEROUPPER
     RET
+
+log64_special8:
+    MOVQ $2, R8
+    SUBQ $8, CX
+    JMP  log64_blocks
 
 // func powAVX(dst, src []float64, exp float64)
 // Fused pow(x, p) = exp(p*ln(x)) for slices whose elements are all positive
