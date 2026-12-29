@@ -195,6 +195,39 @@ func TestMinIdxOfSumRowsAdd_InPlaceNode(t *testing.T) {
 	}
 }
 
+// TestMinIdxOfSumRows_LongCall covers calls of both functions around one and two parts of
+// minIdxOfSumRowsLong, and MinIdxOfSumRowsAdd also with dst over node. The second a is so long that a
+// part has only one block of rows.
+func TestMinIdxOfSumRows_LongCall(t *testing.T) {
+	const limit, sentinel = -3.5, 99 // some rows of the first a are live and some are not
+	rng := rand.New(rand.NewSource(5))
+	for _, c := range []struct{ n, part int }{{64, minIdxMaxSums / 64}, {minIdxMaxSums, minIdxMinRows}} {
+		for _, rows := range []int{c.part + 1, c.part + minIdxMinRows, 2*c.part + minIdxMinRows + 3} {
+			for _, slide := range []int{1, -1} {
+				a, k, node, base := rowsAddInputs(rng, rows, c.n, slide)
+				want, wi := make([]float32, rows), make([]int32, rows)
+				minIdxOfSumRowsAddGo(want, wi, node, a, k, base, slide, limit, sentinel)
+
+				got, gi := make([]float32, rows), make([]int32, rows)
+				check := func(name string) {
+					t.Helper()
+					if r, ok := rowsAddEqual(got, gi, want, wi); !ok {
+						t.Errorf("%s, %d rows of %d, slide %d: row %d is (%v,%d), want (%v,%d)",
+							name, rows, c.n, slide, r, got[r], gi[r], want[r], wi[r])
+					}
+				}
+				MinIdxOfSumRowsAdd(got, gi, node, a, k, base, slide, limit, sentinel)
+				check("MinIdxOfSumRowsAdd")
+				copy(got, node)
+				MinIdxOfSumRowsAdd(got, gi, got, a, k, base, slide, limit, sentinel)
+				check("MinIdxOfSumRowsAdd in place")
+				composeRowsAdd(got, gi, node, a, k, base, slide, limit, sentinel)
+				check("MinIdxOfSumRows")
+			}
+		}
+	}
+}
+
 func TestMinIdxOfSumRowsAdd_EmptyA(t *testing.T) {
 	const sentinel = float32(-5)
 	const rows = 9

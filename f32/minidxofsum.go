@@ -62,6 +62,10 @@ func MinIdxOfSumRows(vals []float32, idxs []int32, a, k []float32, base, slide i
 	if !minIdxOfSumRowsWindowsOK(m, len(a), len(k), base, slide) {
 		panic("f32.MinIdxOfSumRows: k window out of range")
 	}
+	if m*len(a) > minIdxMaxSums {
+		minIdxOfSumRowsLong(vals[:m], idxs[:m], nil, a, k, base, slide, 0, 0)
+		return
+	}
 	minIdxOfSumRows32(vals[:m], idxs[:m], nil, a, k, base, slide, 0, 0)
 }
 
@@ -160,5 +164,35 @@ func MinIdxOfSumRowsAdd(dst []float32, idxs []int32, node, a, k []float32, base,
 	if !minIdxOfSumRowsWindowsOK(m, len(a), len(k), base, slide) {
 		panic("f32.MinIdxOfSumRowsAdd: k window out of range")
 	}
+	if m*len(a) > minIdxMaxSums {
+		minIdxOfSumRowsLong(dst[:m], idxs[:m], node[:m], a, k, base, slide, limit, sentinel)
+		return
+	}
 	minIdxOfSumRows32(dst[:m], idxs[:m], node[:m], a, k, base, slide, limit, sentinel)
+}
+
+const (
+	// minIdxMaxSums is the work of one part of a long call, about 40 us on a Cortex-A76 (see
+	// convolveMaxProducts). If minIdxMinRows rows have more sums than that, every part but the last has
+	// that many rows and takes longer.
+	minIdxMaxSums = 1 << 16
+	minIdxMinRows = 8 // the rows of an AVX2 block, the widest
+)
+
+// minIdxOfSumRowsLong computes the rows of a long call in parts, each a whole number of blocks. The last
+// part also takes the rows that are left over, so they run on the same kernel as in one call.
+func minIdxOfSumRowsLong(vals []float32, idxs []int32, node, a, k []float32, base, slide int, limit, sentinel float32) {
+	part := max(minIdxMaxSums/len(a)&^(minIdxMinRows-1), minIdxMinRows)
+	r := 0
+	for ; len(vals)-r >= part+minIdxMinRows; r += part {
+		minIdxOfSumRowsPart(vals[r:r+part], idxs[r:r+part], nodeRows(node, r, part), a, k, base+r*slide, slide, limit, sentinel)
+	}
+	minIdxOfSumRowsPart(vals[r:], idxs[r:], nodeRows(node, r, len(vals)-r), a, k, base+r*slide, slide, limit, sentinel)
+}
+
+// minIdxOfSumRowsPart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func minIdxOfSumRowsPart(vals []float32, idxs []int32, node, a, k []float32, base, slide int, limit, sentinel float32) {
+	minIdxOfSumRows32(vals, idxs, node, a, k, base, slide, limit, sentinel)
 }

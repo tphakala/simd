@@ -3,6 +3,7 @@ package f64
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -31,6 +32,34 @@ func TestDotProductBatchMatchesDotProductWideShapes(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// TestDotProductBatch_LongCallMatchesShortCalls covers calls around one and two parts of
+// dotProductBatchLong. Four rows at a time are never a long call. A part before the last that is not a
+// whole number of four rows gives other bits on amd64, where one row and four rows add up in different
+// orders. The second vector is so long that a part has only four rows.
+func TestDotProductBatch_LongCallMatchesShortCalls(t *testing.T) {
+	for _, c := range []struct{ dim, part int }{
+		{100, dotProductBatchMaxProducts / 100 &^ (batchDotRows - 1)}, {dotProductBatchMaxProducts, batchDotRows},
+	} {
+		vec := deterministicF64Vector(7, c.dim)
+		data := deterministicF64Vector(11, c.dim+2*c.part+7)
+		for _, n := range []int{c.part + batchDotRows, c.part + 2*batchDotRows + 1, 2*c.part + 7} {
+			rows := make([][]float64, n)
+			for i := range rows {
+				rows[i] = data[i : i+c.dim]
+			}
+			got, want := make([]float64, n), make([]float64, n)
+			DotProductBatch(got, rows, vec)
+			for i := 0; i < n; i += batchDotRows {
+				end := min(i+batchDotRows, n)
+				DotProductBatch(want[i:end], rows[i:end], vec)
+			}
+			if !slices.EqualFunc(got, want, bitsEqF64) {
+				t.Errorf("%d rows of %d: not the bits of short calls", n, c.dim)
+			}
 		}
 	}
 }

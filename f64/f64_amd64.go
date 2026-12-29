@@ -346,6 +346,10 @@ func dotProductBatch64(results []float64, rows [][]float64, vec []float64) {
 		}
 		return
 	}
+	if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
+		dotProductBatchLong(results, rows, vec)
+		return
+	}
 	switch {
 	case hasAVX512 && len(rows) >= 4 && vecLen >= minAVX512Elements:
 		dotProductBatchKernel(true, results, rows, vec, vecLen)
@@ -1276,6 +1280,10 @@ const (
 // FMA): they use separate multiply and add, so one family serves them all.
 func vecMat(dst, x, m []float64, stride int) {
 	if hasAVX && len(dst) >= vecMatBlock4 {
+		if len(dst) >= 2*vecMatMinPart && (len(dst)-vecMatMinPart)*len(x) > vecMatMaxProducts {
+			vecMatLong(dst, x, m, stride)
+			return
+		}
 		vecMatAVX(dst, x, m, stride)
 		return
 	}

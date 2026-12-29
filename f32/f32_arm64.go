@@ -167,6 +167,10 @@ func dotProductBatch32(results []float32, rows [][]float32, vec []float32) {
 	// keeps the query vector resident across the group instead of reloading it
 	// per row, which is the only win here since the per-row path is already NEON.
 	if hasNEON && len(rows) >= batchDotRows && vecLen >= 4 {
+		if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
+			dotProductBatchLong(results, rows, vec)
+			return
+		}
 		dotProductBatchKernel(results, rows, vec, vecLen)
 		return
 	}
@@ -1113,6 +1117,7 @@ func biquadCascade32(dst, src, coeffs, state []float32) {
 // takes a kernel only when hasNEON and biquadKernelOK hold for it, otherwise
 // the Go path.
 // len(dst) == len(src) >= 1 is the caller's contract.
+// A long call comes back in parts, see biquadCascadeLong.
 func biquadCascadeBlocks(dst, src, coeffs, state []float32, lanes, minWork int) {
 	if lanes <= 0 {
 		biquadCascadeGo(dst, src, coeffs, state)
@@ -1120,6 +1125,10 @@ func biquadCascadeBlocks(dst, src, coeffs, state []float32, lanes, minWork int) 
 	}
 	n := len(dst)
 	sections := len(coeffs) / biquadCoeffs
+	if n >= 2*biquadPart {
+		biquadCascadeLong(dst, src, coeffs, state, lanes, minWork)
+		return
+	}
 	for s := 0; s < sections; s += lanes {
 		b := min(lanes, sections-s)
 		in := src

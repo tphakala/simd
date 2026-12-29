@@ -46,7 +46,8 @@ func vecMatRandom(rng *rand.Rand, n int) []float64 {
 type vecMatCase struct{ r, c, pad, off int }
 
 // vecMatShapes returns the consumer shapes plus every width up to maxC, past two of the
-// widest blocks, because the width decides which blocks cover the columns.
+// widest blocks, because the width decides which blocks cover the columns. The last ones are around
+// the sizes that VecMat computes in parts, with parts of 128 columns and of one 32 column block.
 func vecMatShapes() []vecMatCase {
 	const maxC = 70
 	shapes := make([]vecMatCase, 0, 512)
@@ -63,7 +64,11 @@ func vecMatShapes() []vecMatCase {
 		}
 		shapes = append(shapes, vecMatCase{7, c, 3, 1})
 	}
-	return shapes
+	const rows128, rows32 = vecMatMaxProducts / 128, vecMatMaxProducts / 16
+	return append(shapes,
+		vecMatCase{rows128, 160, 0, 0}, vecMatCase{rows128, 161, 3, 1}, vecMatCase{rows128, 2*128 + 31, 0, 0},
+		vecMatCase{rows32, 64, 0, 0}, vecMatCase{rows32, 127, 3, 1},
+	)
 }
 
 const (

@@ -69,6 +69,10 @@ func dotI8(a, b []int8) int32 {
 func dotProductBatchI8(results []int32, rows [][]int8, vec []int8) {
 	vecLen := len(vec)
 	if hasDotProd && len(rows) >= 4 && vecLen >= minNEON16 {
+		if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
+			dotProductBatchLong(results, rows, vec)
+			return
+		}
 		dotProductBatch4SDOT(results, rows, vec, vecLen)
 		return
 	}

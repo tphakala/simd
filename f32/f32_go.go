@@ -259,6 +259,30 @@ func dotProductBatch32Go(results []float32, rows [][]float32, vec []float32) {
 	}
 }
 
+// dotProductBatchMaxProducts is the work of one part of a long DotProductBatch call, about 20 us on a
+// Cortex-A76 (see convolveMaxProducts). If four rows have more products than that, every part but the last
+// has four rows and takes longer.
+const dotProductBatchMaxProducts = 1 << 16
+
+// dotProductBatchLong scores the rows of a long call in parts. Each but the last is a whole number of
+// four rows, because the kernel for four rows and dotProduct add up in different orders. The check in
+// dotProductBatch32 leaves four rows out, so a part never counts as long itself.
+func dotProductBatchLong(results []float32, rows [][]float32, vec []float32) {
+	part := max(dotProductBatchMaxProducts/len(vec)&^(batchDotRows-1), batchDotRows)
+	for len(results) > 0 {
+		n := min(len(results), part)
+		dotProductBatchPart(results[:n], rows[:n], vec)
+		results, rows = results[n:], rows[n:]
+	}
+}
+
+// dotProductBatchPart has a stack check, where the runtime can stop the goroutine.
+//
+//go:noinline
+func dotProductBatchPart(results []float32, rows [][]float32, vec []float32) {
+	dotProductBatch32(results, rows, vec)
+}
+
 func dotProductIndexedGo(dst, base, query []float32, rowIDs []uint32, dims int) {
 	n := min(len(dst), len(rowIDs))
 	if n == 0 {

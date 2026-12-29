@@ -91,6 +91,10 @@ func dotI8(a, b []int8) int32 {
 
 func dotProductBatchI8(results []int32, rows [][]int8, vec []int8) {
 	vecLen := len(vec)
+	if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
+		dotProductBatchLong(results, rows, vec)
+		return
+	}
 	switch {
 	case hasAVXVNNI && len(rows) >= 4 && vecLen >= minAVXVNNIBatch:
 		dotProductBatch4AVXVNNI(results, rows, vec, vecLen)
