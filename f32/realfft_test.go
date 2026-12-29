@@ -143,11 +143,12 @@ func TestRealFFT_Twiddles(t *testing.T) {
 		return c
 	}
 	for m := 16; m <= maxRealFFT; m *= 2 {
+		table := cosTable(m)
 		for k := range m {
 			for _, at := range []int{k, k + m/4} { // the real part and the imaginary part
-				got, want := cosTurn(at, m), exact(at*(maxRealFFT/m))
+				got, want := table[at%m], exact(at*(maxRealFFT/m))
 				if math.Float32bits(got) != math.Float32bits(want) {
-					t.Fatalf("cosTurn(%d, %d) = %x, want %x", at, m, got, want)
+					t.Fatalf("cosTable(%d)[%d] = %x, want %x", m, at%m, got, want)
 				}
 			}
 		}

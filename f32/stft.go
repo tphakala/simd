@@ -3,6 +3,7 @@ package f32
 import (
 	"errors"
 	"math"
+	"unsafe"
 
 	"github.com/tphakala/simd/internal/bitrev"
 )
@@ -39,7 +40,11 @@ import (
 // its size justifies it and falls back to scalar Go otherwise; the bit-reversal
 // reorder and padded edge frames stay scalar. See #108, #205, #243, #257 and #331.
 //
-// The inverse runs on the same primitives. IRFFT packs the conjugated spectrum
+// The forward transform for nfft 128 to 8192 runs on the passes of RealFFT instead, which
+// need no bit reversal and apply the window in the first pass, where the CPU has a vector
+// kernel for them. The power spectrum is then AbsSqComplex over the bins. See #433.
+//
+// The inverse runs on the radix-4 core and the same primitives. IRFFT packs the conjugated spectrum
 // through RealFFTUnpack (or a fused scalar pack below a small-nfft cutoff, #295),
 // reuses the FFT core, and writes a full frame with Scale
 // and Interleave2; a windowed ISTFT folds IRFFT's 1/half scale and odd-sample sign
@@ -97,11 +102,16 @@ const (
 // across many STFT/STFTPower calls to stay allocation-free.
 //
 // A plan holds per-transform scratch, so its methods are NOT safe for concurrent
-// use on the same plan; use one plan per goroutine (plans are cheap to create
-// and the underlying tables are small). Distinct plans share no state.
+// use on the same plan; use one plan per goroutine. Building a plan can take as long as
+// transforming several dozen frames, so keep it. Distinct plans share no state.
 type STFTPlan struct {
 	nfft int // transform size (power of two)
 	half int // nfft / 2: size of the packed complex FFT
+
+	// fwd runs the forward transform for the sizes RealFFT takes, where the CPU has a vector
+	// kernel for it, and is nil otherwise. The inverse, and the forward transform when fwd is
+	// nil, run on the radix-4 core and the tables below.
+	fwd *RealFFT
 
 	bitrev []uint // table of the bit-reversal permutation for the size-half FFT
 
@@ -128,22 +138,22 @@ type STFTPlan struct {
 	// Per-transform scratch (the packed complex frame, FFT'd in place).
 	re, im []float32
 
-	// Shared unravel/pack scratch, length half. On the STFT path unravelRow writes the
-	// split-complex bins X[1..half-1] here before they are interleaved into the caller's
-	// complex64 row (index 0 unused there; DC and Nyquist are computed directly), and
-	// unravelPowerRow the power of a row shorter than one vector block. On the IRFFT
-	// path packInverse writes its conjugated input Z = conj(spec) here, index 0
-	// included and read.
+	// Shared unravel/pack scratch, length half+1. fwd writes the split-complex bins
+	// X[0..half] here. On the radix-4 path unravelRow writes X[1..half-1] here before they
+	// are interleaved into the caller's complex64 row (index 0 unused there; DC and Nyquist
+	// are computed directly), and unravelPowerRow the power of a row shorter than one vector
+	// block. On the IRFFT path packInverse writes its conjugated input Z = conj(spec) here,
+	// index 0 included and read.
 	outRe, outIm []float32
 
-	// Window halves for the vector pack: winRe holds the even window samples
-	// w[2j] and winIm the odd samples w[2j+1], split by prepareWindow once per
-	// public call and handed to the pack as an stftWindow, so packFrame can apply
-	// the window with two in-place Mul calls.
-	winRe, winIm []float32
+	// Window scratch, filled by prepareWindow once per public call: the even samples w[2j]
+	// and then the odd ones w[2j+1] for the vector pack of the radix-4 path, or a copy of
+	// the window for fwd.
+	win []float32
 
-	// Time-domain scratch for ISTFT: it holds one inverse frame for the
-	// overlap-add and, after the frame loop, the periodic normalization table.
+	// Time-domain scratch, length nfft: the padded copy of an edge frame for fwd, and in
+	// ISTFT one inverse frame for the overlap-add and, after the frame loop, the periodic
+	// normalization table.
 	frame []float32
 
 	// ISTFT windowed-frame overlap-add scratch, length nfft. altScale is the
@@ -195,26 +205,36 @@ func NewSTFTPlan(nfft int) (*STFTPlan, error) {
 		unIm:        make([]float32, half+1),
 		re:          make([]float32, half),
 		im:          make([]float32, half),
-		outRe:       make([]float32, half),
-		outIm:       make([]float32, half),
-		winRe:       make([]float32, half),
-		winIm:       make([]float32, half),
+		outRe:       make([]float32, half+1),
+		outIm:       make([]float32, half+1),
+		win:         make([]float32, nfft),
 		frame:       make([]float32, nfft),
 		altScale:    make([]float32, nfft),
 		pw:          make([]float32, nfft),
 	}
 
-	// Per-stage contiguous FFT twiddles (computed in float64, stored as float32):
-	// stage m in {2,4,...,half} writes its span = m/2 factors
-	// W_m^j = exp(-i*2*pi*j/m) starting at offset span-1.
+	// Without a vector kernel the radix-4 core is the faster one. For a size that RealFFT
+	// does not take, newRealFFT returns nil.
+	if lanes := realFFTLanes(); lanes > 1 {
+		p.fwd, _ = newRealFFT(nfft, lanes)
+	}
+
+	// Real-input unravel twiddles W_N^k.
+	for k := 0; k <= half; k++ {
+		ang := 2 * math.Pi * float64(k) / float64(nfft)
+		s, c := math.Sincos(ang)
+		p.unRe[k] = float32(c)
+		p.unIm[k] = float32(-s)
+	}
+
+	// Per-stage contiguous FFT twiddles: stage m in {2,4,...,half} writes its span = m/2
+	// factors W_m^j = W_N^(j*N/m) starting at offset span-1.
 	for m := 2; m <= half; m <<= 1 {
 		span := m >> 1
 		off := span - 1
 		for j := range span {
-			ang := 2 * math.Pi * float64(j) / float64(m)
-			s, c := math.Sincos(ang)
-			p.stageTwRe[off+j] = float32(c)
-			p.stageTwIm[off+j] = float32(-s)
+			p.stageTwRe[off+j] = p.unRe[j*(nfft/m)]
+			p.stageTwIm[off+j] = p.unIm[j*(nfft/m)]
 		}
 	}
 
@@ -232,14 +252,6 @@ func NewSTFTPlan(nfft int) (*STFTPlan, error) {
 			p.stage4Tw3Re[off+j] = float32(cos)
 			p.stage4Tw3Im[off+j] = float32(-sin)
 		}
-	}
-
-	// Real-input unravel twiddles W_N^k.
-	for k := 0; k <= half; k++ {
-		ang := 2 * math.Pi * float64(k) / float64(nfft)
-		s, c := math.Sincos(ang)
-		p.unRe[k] = float32(c)
-		p.unIm[k] = float32(-s)
 	}
 
 	// ISTFT pre-scaled overlap-add table: fold IRFFT's 1/half amplitude scale and
@@ -291,30 +303,51 @@ func (p *STFTPlan) fftHalf() {
 	}
 }
 
-// stftWindow is one call's analysis window in the form the frame pack consumes:
-// the even window samples w[2j] in re and the odd samples w[2j+1] in im, both
-// plan scratch filled by prepareWindow, or the zero value (nil halves) for a
-// rectangular window. Only prepareWindow produces a windowed value, so a pack
-// cannot apply a window the call did not split; a new entry point that forgets
-// to prepare gets a rectangular pack, not zeros or a previous call's window.
-type stftWindow struct {
-	re, im []float32
+// prepareWindow returns the window of one public call that transforms the given number of
+// frames, in the order the forward transform reads it: for the frame pack of the radix-4
+// path the even samples w[2j] and then the odd ones w[2j+1], so that it can apply them with
+// two vector multiplies on the packed halves; for fwd the samples as they are. nil is a
+// rectangular window. A caller's window shorter than nfft, or nil, means rectangular (the
+// lenient public-API treatment rather than a panic); of a longer one the first nfft samples
+// are used.
+//
+// The rows a call writes may overlap the window, so no frame may read the caller's slice
+// after the first row is written. fwd therefore gets a copy, unless there is only one frame:
+// the copy would cost a caller that transforms one frame per call 5 to 10%.
+func (p *STFTPlan) prepareWindow(window []float32, frames int) []float32 {
+	if len(window) < p.nfft {
+		return nil
+	}
+	window = window[:p.nfft]
+	if p.fwd == nil {
+		Deinterleave2(p.win[:p.half], p.win[p.half:], window)
+		return p.win
+	}
+	if frames == 1 {
+		return window
+	}
+	copy(p.win, window)
+	return p.win
 }
 
-// prepareWindow normalizes and splits the caller's window for one public call:
-// nil, or a window shorter than nfft, means rectangular (the lenient public-API
-// treatment rather than a panic); otherwise the first nfft samples are split
-// into their even and odd halves, winRe and winIm, so the interior-frame pack
-// can apply the window with two vector multiplies on the packed halves instead
-// of a scalar multiply-and-deinterleave per sample. It runs once per public call
-// (STFT, STFTPower, STFTPowerInto), since the window is fixed across the call's
-// frames, and returns the stftWindow every frame of that call packs with.
-func (p *STFTPlan) prepareWindow(window []float32) stftWindow {
-	if len(window) < p.nfft {
-		return stftWindow{}
+// transform computes the spectrum of the frame whose first sample is at source index base
+// (which may be negative for centered frames), for unravelRow or unravelPowerRow to write.
+// w comes from prepareWindow.
+func (p *STFTPlan) transform(signal, w []float32, base int, pad PadMode) {
+	if p.fwd == nil {
+		p.packFrameAt(signal, w, base, pad)
+		p.fftHalf()
+		return
 	}
-	Deinterleave2(p.winRe, p.winIm, window[:p.nfft])
-	return stftWindow{re: p.winRe, im: p.winIm}
+	frame := p.frame
+	if base >= 0 && base+p.nfft <= len(signal) {
+		frame = signal[base : base+p.nfft]
+	} else {
+		for i := range frame {
+			frame[i] = sampleAt(signal, base+i, pad)
+		}
+	}
+	p.fwd.Forward(p.outRe, p.outIm, frame, w)
 }
 
 // packFrame loads the frame at signal[base : base+nfft] into the scratch as half
@@ -322,14 +355,14 @@ func (p *STFTPlan) prepareWindow(window []float32) stftWindow {
 // then, when windowed, an in-place vector multiply of each half by the matching
 // window half (the same single-rounded products as a scalar x[n]*w[n] pack). The
 // caller guarantees the frame fits.
-func (p *STFTPlan) packFrame(signal []float32, w stftWindow, base int) {
+func (p *STFTPlan) packFrame(signal, w []float32, base int) {
 	re, im := p.re, p.im
 	Deinterleave2(re, im, signal[base:base+p.nfft])
-	if w.re == nil {
+	if w == nil {
 		return
 	}
-	Mul(re, re, w.re)
-	Mul(im, im, w.im)
+	Mul(re, re, w[:p.half])
+	Mul(im, im, w[p.half:])
 }
 
 // NumFrames reports how many frames a call with the given signal length, hop,
@@ -394,7 +427,7 @@ func sampleAt(signal []float32, idx int, pad PadMode) float32 {
 // edge frames pay for the bounds-aware sampleAt reads, so the common interior
 // frame is unaffected. The edge path reads the same split window halves, so
 // w[2j] and w[2j+1] multiply each sample exactly as the vector path does.
-func (p *STFTPlan) packFrameAt(signal []float32, w stftWindow, base int, pad PadMode) {
+func (p *STFTPlan) packFrameAt(signal, w []float32, base int, pad PadMode) {
 	if base >= 0 && base+p.nfft <= len(signal) {
 		p.packFrame(signal, w, base)
 		return
@@ -403,10 +436,10 @@ func (p *STFTPlan) packFrameAt(signal []float32, w stftWindow, base int, pad Pad
 	for j := range p.half {
 		s0 := sampleAt(signal, base+2*j, pad)
 		s1 := sampleAt(signal, base+2*j+1, pad)
-		if w.re == nil {
+		if w == nil {
 			re[j], im[j] = s0, s1
 		} else {
-			re[j], im[j] = s0*w.re[j], s1*w.im[j]
+			re[j], im[j] = s0*w[j], s1*w[p.half+j]
 		}
 	}
 }
@@ -422,13 +455,20 @@ func unravelLen(end, half int) int {
 }
 
 // unravelRow writes the first len(row) bins of the real-input spectrum X[0..half] of the
-// FFT'd frame in p.re/p.im into row as complex64 bins; len(row) is at most NumBins.
-// The unpack kernel computes the interior bins into the plan's split scratch in one SIMD
+// transformed frame into row as complex64 bins; len(row) is at most NumBins. A bin has the
+// same bits in a row of any length.
+//
+// fwd left the bins in p.outRe/p.outIm. The radix-4 core left its FFT'd frame in p.re/p.im:
+// the unpack kernel computes the interior bins into the plan's split scratch in one SIMD
 // pass (its twiddle W[k] at index k-1 is exactly unRe/unIm shifted by one, since W_N^k =
-// exp(-i*pi*k/half)), and DC and Nyquist, both real, come straight from C[0]. A bin has
-// the same bits in a row of any length.
+// exp(-i*pi*k/half)), and DC and Nyquist, both real, come straight from C[0].
 func (p *STFTPlan) unravelRow(row []complex64) {
 	if len(row) == 0 {
+		return
+	}
+	if p.fwd != nil {
+		// A complex64 is its real part followed by its imaginary part.
+		Interleave2(unsafe.Slice((*float32)(unsafe.Pointer(&row[0])), reImStride*len(row)), p.outRe, p.outIm)
 		return
 	}
 	half := p.half
@@ -461,15 +501,26 @@ func (p *STFTPlan) unravelRow(row []complex64) {
 }
 
 // unravelPowerRow is the power-spectrum counterpart of unravelRow: it writes |X[k]|^2 for
-// the first len(row) bins. The power kernel fuses the unpack and the magnitude-squared
-// into one SIMD pass over the interior bins and writes them in place; DC and Nyquist are
-// squared directly. A row that does not hold a whole block gets its bins through the plan's
-// scratch.
+// the first len(row) bins. For the radix-4 core the power kernel fuses the unpack and the
+// magnitude-squared into one SIMD pass over the interior bins and writes them in place; DC
+// and Nyquist are squared directly. A row that does not hold a whole block gets its bins
+// through the plan's scratch.
 func (p *STFTPlan) unravelPowerRow(row []float32) {
 	if len(row) == 0 {
 		return
 	}
 	half := p.half
+	if p.fwd != nil {
+		if len(row) > half {
+			AbsSqComplex(row, p.outRe, p.outIm)
+			return
+		}
+		// AbsSqComplex can give a bin other bits in a shorter row, so a short row is cut from
+		// the full one.
+		AbsSqComplex(p.outRe, p.outRe, p.outIm)
+		copy(row, p.outRe)
+		return
+	}
 	end := min(len(row), half) // the interior bins of row are 1 to end-1
 	if end > 1 {
 		out := row[:end]
@@ -508,21 +559,22 @@ func (p *STFTPlan) unravelPowerRow(row []float32) {
 // different vector paths per CPU tier, and each may round the last bits differently
 // across library versions and build targets. Compare STFT output to a tolerance, never
 // bit for bit. The length of a row does not change its bins: a shorter row holds the
-// first bins of the full one. The DC and Nyquist bins are exactly real.
+// first bins of the full one. The DC and Nyquist bins are exactly real. The bins
+// of a frame may not be finite when the magnitude of one of them is above a quarter of the
+// largest float32.
 func (p *STFTPlan) STFT(dst [][]complex64, signal, window []float32, hop int, pad PadMode) int {
 	frames := min(p.NumFrames(len(signal), hop, pad), len(dst))
 	if frames == 0 {
 		return 0
 	}
-	w := p.prepareWindow(window) // nil or short window: rectangular
+	w := p.prepareWindow(window, frames) // nil or short window: rectangular
 	off := 0
 	if pad != NoPad {
 		off = p.half // center: first sample of frame f is at f*hop - nfft/2
 	}
 	bins := p.NumBins()
 	for f := range frames {
-		p.packFrameAt(signal, w, f*hop-off, pad)
-		p.fftHalf()
+		p.transform(signal, w, f*hop-off, pad)
 		row := dst[f]
 		p.unravelRow(row[:min(len(row), bins)])
 	}
@@ -539,15 +591,14 @@ func (p *STFTPlan) STFTPower(dst [][]float32, signal, window []float32, hop int,
 	if frames == 0 {
 		return 0
 	}
-	w := p.prepareWindow(window) // nil or short window: rectangular
+	w := p.prepareWindow(window, frames) // nil or short window: rectangular
 	off := 0
 	if pad != NoPad {
 		off = p.half
 	}
 	bins := p.NumBins()
 	for f := range frames {
-		p.packFrameAt(signal, w, f*hop-off, pad)
-		p.fftHalf()
+		p.transform(signal, w, f*hop-off, pad)
 		row := dst[f]
 		p.unravelPowerRow(row[:min(len(row), bins)])
 	}
@@ -570,14 +621,13 @@ func (p *STFTPlan) STFTPowerInto(dst, signal, window []float32, hop int, pad Pad
 	if frames == 0 {
 		return 0
 	}
-	w := p.prepareWindow(window) // nil or short window: rectangular
+	w := p.prepareWindow(window, frames) // nil or short window: rectangular
 	off := 0
 	if pad != NoPad {
 		off = p.half
 	}
 	for f := range frames {
-		p.packFrameAt(signal, w, f*hop-off, pad)
-		p.fftHalf()
+		p.transform(signal, w, f*hop-off, pad)
 		// Each frame's stride is a full-width row, so it takes the vector unravel.
 		p.unravelPowerRow(dst[f*bins : (f+1)*bins])
 	}
@@ -593,17 +643,16 @@ func (p *STFTPlan) STFTPowerInto(dst, signal, window []float32, hop int, pad Pad
 // allocation-free and reuses the plan scratch, so it is not safe for concurrent
 // use on one plan. The exact bits can differ across targets, because the kernels
 // fuse multiplies and adds where the hardware can; [RealFFT] gives the same bits
-// on every target.
+// on every target. Very large bins may not be finite, as in STFT.
 func (p *STFTPlan) RFFT(dst []complex64, frame, window []float32) int {
 	nb := min(len(dst), p.NumBins())
 	if nb == 0 {
 		return 0
 	}
-	// Same pipeline STFT runs per frame (prepareWindow, packFrameAt, fftHalf,
-	// unravelRow), so RFFT on frame f of a NoPad STFT is bit-for-bit that row.
-	w := p.prepareWindow(window) // nil or short window: rectangular
-	p.packFrameAt(frame, w, 0, PadZero)
-	p.fftHalf()
+	// Same pipeline STFT runs per frame (prepareWindow, transform, unravelRow), so RFFT on
+	// frame f of a NoPad STFT is bit-for-bit that row.
+	w := p.prepareWindow(window, 1) // nil or short window: rectangular
+	p.transform(frame, w, 0, PadZero)
 	p.unravelRow(dst[:nb])
 	return nb
 }

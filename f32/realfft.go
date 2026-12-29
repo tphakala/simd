@@ -130,9 +130,12 @@ func newRealFFT(n, lanes int) (*RealFFT, error) {
 		p.ones[i] = 1
 	}
 
+	cos := cosTable(n)
+	p.tw = make([]float32, 0, n<<1) // enough for every n and width
+	p.twSplit = make([]float32, 0, c)
 	for i := 0; i < c/realFFTRadix8; i += lanes {
 		for q := 1; q < realFFTRadix8; q++ {
-			p.tw = appendTwiddles(p.tw, lanes, c, func(lane int) int {
+			p.tw = appendTwiddles(p.tw, cos, lanes, c, func(lane int) int {
 				if lanes == realFFTMaxLanes {
 					lane = realFFTLaneOrder8[lane]
 				}
@@ -143,12 +146,12 @@ func newRealFFT(n, lanes int) (*RealFFT, error) {
 	for m := c / realFFTRadix8; m > realFFTRadix8; m /= realFFTRadix8 {
 		for i := range m / realFFTRadix8 {
 			for q := 1; q < realFFTRadix8; q++ {
-				p.tw = appendTwiddles(p.tw, lanes, m, func(int) int { return i * q })
+				p.tw = appendTwiddles(p.tw, cos, lanes, m, func(int) int { return i * q })
 			}
 		}
 	}
 	for k := 0; k < c/2; k += lanes {
-		p.twSplit = appendTwiddles(p.twSplit, lanes, n, func(lane int) int { return k + lane })
+		p.twSplit = appendTwiddles(p.twSplit, cos, lanes, n, func(lane int) int { return k + lane })
 	}
 
 	size := n + reImStride*realFFTPad
@@ -157,46 +160,38 @@ func newRealFFT(n, lanes int) (*RealFFT, error) {
 	return p, nil
 }
 
-// appendTwiddles appends one vector of real and one of imaginary parts of W(m)^e(lane).
-func appendTwiddles(t []float32, lanes, m int, e func(lane int) int) []float32 {
+// appendTwiddles appends one vector of real and one of imaginary parts of W(m)^e(lane),
+// read from the cosTable of a multiple of m.
+func appendTwiddles(t, cos []float32, lanes, m int, e func(lane int) int) []float32 {
+	step, mask := len(cos)/m, len(cos)-1
 	for lane := range lanes {
-		t = append(t, cosTurn(e(lane), m))
+		t = append(t, cos[e(lane)*step&mask])
 	}
 	for lane := range lanes {
-		t = append(t, cosTurn(e(lane)+m>>2, m)) // -sin x = cos(x + pi/2)
+		t = append(t, cos[(e(lane)*step+len(cos)>>2)&mask]) // -sin x = cos(x + pi/2)
 	}
 	return t
 }
 
-// cosTurn returns the float32 nearest to cos(2 pi k/m) for a power of two m >= 8 and
-// k >= 0. Folding to the first octant keeps the float64 error near one ulp, far below
-// the distance of any of these values from a float32 rounding tie, so the result does
-// not depend on the architecture's math.Cos and math.Sin. An exact zero is +0.
-func cosTurn(k, m int) float32 {
-	half := m >> 1
+// cosTable returns the float32 nearest to cos(2 pi k/n) for k = 0..n-1, for a power of two
+// n >= 8. Computing the first octant and mirroring it keeps the float64 error near one ulp,
+// far below the distance of any of these values from a float32 rounding tie, so the result
+// does not depend on the architecture's math.Cos and math.Sin. An exact zero is +0.
+func cosTable(n int) []float32 {
+	t := make([]float32, n)
+	half := n >> 1
 	quarter := half >> 1
-	eighth := quarter >> 1
-	k &= m - 1
-	if k > half {
-		k = m - k
+	for k := range quarter {
+		var x float64
+		if k <= quarter-k {
+			x = math.Cos(2 * math.Pi * float64(k) / float64(n))
+		} else {
+			x = math.Sin(2 * math.Pi * float64(quarter-k) / float64(n))
+		}
+		c := float32(x)
+		t[k], t[half-k], t[half+k], t[(n-k)&(n-1)] = c, -c, -c, c
 	}
-	neg := k > quarter
-	if neg {
-		k = half - k
-	}
-	var c float64
-	switch {
-	case k == quarter:
-		return 0
-	case k <= eighth:
-		c = math.Cos(2 * math.Pi * float64(k) / float64(m))
-	default:
-		c = math.Sin(2 * math.Pi * float64(quarter-k) / float64(m))
-	}
-	if neg {
-		c = -c
-	}
-	return float32(c)
+	return t // the exact zeros, at quarter and half+quarter, were never written
 }
 
 // Forward writes bins 0 to n/2 of the transform of src[:n], multiplied by window[:n], to
