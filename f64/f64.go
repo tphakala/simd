@@ -1084,9 +1084,10 @@ func Log10Floored(dst, src []float64, floor float64) {
 //
 // On AVX2+FMA and NEON hosts, a fused exp(exp*ln(x)) kernel computes the
 // positive finite elements, with a relative error bounded by the Exp core
-// (~3e-6); overflow yields +Inf and underflow 0, matching math.Pow. math.Pow
-// computes each element that is zero, negative, infinite, or NaN, and all of
-// them if the slice is shorter than one vector or exp is not finite.
+// (~3e-6); overflow yields +Inf and underflow 0, as in math.Pow, but a power
+// within that error of either limit can land on the other side of it. math.Pow
+// computes each element that is zero, negative, infinite, or NaN, and all of them
+// if the slice is shorter than one vector or exp is zero or not finite.
 // Allocation-free and safe for concurrent use on disjoint buffers.
 func Pow(dst, src []float64, exp float64) {
 	n := min(len(dst), len(src))

@@ -2197,7 +2197,8 @@ DATA log64neon_expc<>+0x40(SB)/8, $0x3F81111111111111
 DATA log64neon_expc<>+0x48(SB)/8, $0x3F81111111111111
 GLOBL log64neon_expc<>(SB), RODATA|NOPTR, $80
 
-// SLEEF xlog_u1 minimax coefficients of logNEON64; it keeps c0 in a register.
+// SLEEF xlog_u1 minimax coefficients c1..c6 of the log core, one vector each. logNEON64 and the
+// wide loops of the other kernels with a log core read them and keep c0 in a register.
 DATA log64neon_c16<>+0x00(SB)/8, $0x3FC3872E67FE8E84  // c1 = 0.15256290510034287
 DATA log64neon_c16<>+0x08(SB)/8, $0x3FC3872E67FE8E84
 DATA log64neon_c16<>+0x10(SB)/8, $0x3FC747353A506035  // c2 = 0.1818605932937786
