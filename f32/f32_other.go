@@ -125,10 +125,13 @@ func realFFTPower32(dst, zRe, zIm, twRe, twIm []float32, n int) {
 func reverse32(dst, src []float32)             { reverse32Go(dst, src) }
 func addSub32(sumDst, diffDst, a, b []float32) { addSub32Go(sumDst, diffDst, a, b) }
 
-func log32(dst, src []float32)              { logGo(dst, src) }
-func log2_32(dst, src []float32)            { log2Go(dst, src) }
-func expE1_32(dst, src []float32)           { expE1Go(dst, src) }
-func log10_32(dst, src []float32)           { log10Go(dst, src) }
+func log32(dst, src []float32)    { logGo(dst, src) }
+func log2_32(dst, src []float32)  { log2Go(dst, src) }
+func expE1_32(dst, src []float32) { expE1Go(dst, src) }
+func log10_32(dst, src []float32) { log10Go(dst, src) }
+func log10FlooredAffine32(dst, src []float32, floor, alpha, beta float32) {
+	log10FlooredAffineGo(dst, src, floor, alpha, beta)
+}
 func pow32(dst, src []float32, exp float32) { powGo(dst, src, exp) }
 func powElem32(dst, base, exp []float32)    { powElemGo(dst, base, exp) }
 func minIdxOfSumRows32(vals []float32, idxs []int32, node, a, k []float32, base, slide int, limit, sentinel float32) {

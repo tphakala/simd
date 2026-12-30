@@ -795,6 +795,22 @@ func log10Go(dst, src []float32) {
 	}
 }
 
+// log10FlooredAffineGo is the reference for Log10FlooredAffine. It computes in float64 and
+// rounds once. The compare keeps a NaN in src and ignores a NaN floor.
+func log10FlooredAffineGo(dst, src []float32, floor, alpha, beta float32) {
+	if len(dst) == 0 {
+		return
+	}
+	_ = src[len(dst)-1]
+	for i := range dst {
+		x := src[i]
+		if x < floor {
+			x = floor
+		}
+		dst[i] = float32(float64(alpha)*math.Log10(float64(x)) + float64(beta))
+	}
+}
+
 // powGo raises each element to a scalar power: dst[i] = src[i]**exp.
 // Edge cases follow math.Pow (for example pow(x, 0) = 1, pow(negative,
 // non-integer) = NaN, pow(0, negative) = +Inf).

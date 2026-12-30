@@ -98,7 +98,7 @@
 // Activation functions: Sigmoid, ReLU, Tanh, Exp, ClampScale
 //
 // Transcendental (f32/f64): Log, Log2, Log10, Log10Floored, Pow, PowElem (plus LogInPlace, PowInPlace),
-// SIMD-accelerated on AVX2+FMA and NEON; ExpE1 (f32 only, plus ExpE1InPlace)
+// SIMD-accelerated on AVX2+FMA and NEON; ExpE1 (f32 only, plus ExpE1InPlace); Log10FlooredAffine (f32: alpha*log10(max(x, floor)) + beta, a decibel scale in one pass)
 //
 // Conversion (f16): ToFloat32, FromFloat32, ToFloat32Slice, FromFloat32Slice
 //

@@ -1222,6 +1222,22 @@ func log10_32(dst, src []float32) {
 	log10Go(dst, src)
 }
 
+func log10FlooredAffine32(dst, src []float32, floor, alpha, beta float32) {
+	if hasAVX2 && hasAVXFMA {
+		log10FlooredAffineFast32(dst, src, floor, alpha, beta)
+		return
+	}
+	log10FlooredAffineGo(dst, src, floor, alpha, beta)
+}
+
+// log10FlooredAffineSIMD32 names the kernel for the code shared with the other architecture.
+func log10FlooredAffineSIMD32(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32) {
+	log10FlooredAffineAVX2(dst, src, floor, alpha, beta, k1hi, k1lo, k2)
+}
+
+//go:noescape
+func log10FlooredAffineAVX2(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32)
+
 func pow32(dst, src []float32, exp float32) {
 	// A zero or non-finite exponent has whole-slice math.Pow semantics
 	// (for example Pow(x, 0) = 1 even for NaN x); keep those exact.

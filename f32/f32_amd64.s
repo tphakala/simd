@@ -8826,6 +8826,103 @@ log32_special16:
     SUBQ $16, CX
     JMP  log32_blocks
 
+// func log10FlooredAffineAVX2(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32)
+// Computes alpha*log10(max(x, floor)) + beta for a multiple of 16 values, 16 lanes per pass.
+// The log core is that of the wide loop of logAVX, with the k1hi, k1lo and k2 of Log10, and
+// one FMA applies alpha and beta. floor is at least the smallest normal float32 and finite.
+// That leaves NaN and +Inf as the only lanes the core cannot take. Each is its own logarithm,
+// so a block with one puts x in place of the result of the core in those lanes. Requires AVX2
+// and FMA.
+TEXT ·log10FlooredAffineAVX2(SB), NOSPLIT, $0-72
+    MOVQ dst_base+0(FP), DX
+    MOVQ dst_len+8(FP), CX
+    MOVQ src_base+24(FP), SI
+    VMOVUPS exp_one<>(SB), Y10
+    VMOVUPS log32_expmask<>(SB), Y11
+    VMOVUPS log32_off<>(SB), Y12
+    VBROADCASTSS k2+68(FP), Y13
+    VBROADCASTSS k1lo+64(FP), Y14
+    VBROADCASTSS k1hi+60(FP), Y15
+
+log10fa32_loop16:
+    VBROADCASTSS floor+48(FP), Y9
+    VMAXPS (SI), Y9, Y0                // x = max(src, floor); a NaN in src wins
+    VMAXPS 32(SI), Y9, Y4
+    VPMAXUD Y0, Y4, Y2                 // the lanes that are NaN or +Inf have the largest bits
+    VCMPPS $21, log32_posinf<>(SB), Y2, Y2 // not below +Inf (NLT_UQ)
+    VMOVMSKPS Y2, AX                   // a bit for each lane pair with one
+    VPSUBD Y12, Y0, Y1                 // tmp
+    VPSUBD Y12, Y4, Y5
+    VPAND Y11, Y1, Y2
+    VPAND Y11, Y5, Y6
+    VPSUBD Y2, Y0, Y0                  // m
+    VPSUBD Y6, Y4, Y4
+    VPSRAD $23, Y1, Y1
+    VPSRAD $23, Y5, Y5
+    VCVTDQ2PS Y1, Y1                   // e as float32
+    VCVTDQ2PS Y5, Y5
+    VSUBPS Y10, Y0, Y0                 // z
+    VSUBPS Y10, Y4, Y4
+    VMOVUPS log32_p0<>(SB), Y2
+    VMOVUPS log32_p0<>(SB), Y6
+    VFMADD213PS log32_p1<>(SB), Y0, Y2 // acc*z + p1
+    VFMADD213PS log32_p1<>(SB), Y4, Y6
+    VFMADD213PS log32_p2<>(SB), Y0, Y2
+    VFMADD213PS log32_p2<>(SB), Y4, Y6
+    VFMADD213PS log32_p3<>(SB), Y0, Y2
+    VFMADD213PS log32_p3<>(SB), Y4, Y6
+    VFMADD213PS log32_p4<>(SB), Y0, Y2
+    VFMADD213PS log32_p4<>(SB), Y4, Y6
+    VFMADD213PS log32_p5<>(SB), Y0, Y2
+    VFMADD213PS log32_p5<>(SB), Y4, Y6
+    VFMADD213PS log32_p6<>(SB), Y0, Y2
+    VFMADD213PS log32_p6<>(SB), Y4, Y6
+    VFMADD213PS log32_p7<>(SB), Y0, Y2
+    VFMADD213PS log32_p7<>(SB), Y4, Y6
+    VFMADD213PS log32_p8<>(SB), Y0, Y2 // P(z)
+    VFMADD213PS log32_p8<>(SB), Y4, Y6
+    VMULPS Y0, Y0, Y3                  // zz
+    VMULPS Y4, Y4, Y7
+    VMULPS Y0, Y3, Y8                  // z^3
+    VMULPS Y4, Y7, Y9
+    VMULPS Y8, Y2, Y2                  // z^3 * P(z)
+    VMULPS Y9, Y6, Y6
+    VFNMADD231PS exp_half<>(SB), Y3, Y2// -= 0.5*zz
+    VFNMADD231PS exp_half<>(SB), Y7, Y6
+    VADDPS Y0, Y2, Y2                  // lnm
+    VADDPS Y4, Y6, Y6
+    VMULPS Y14, Y1, Y3                 // e * k1lo
+    VMULPS Y14, Y5, Y7
+    VFMADD231PS Y13, Y2, Y3            // += lnm * k2
+    VFMADD231PS Y13, Y6, Y7
+    VFMADD231PS Y15, Y1, Y3            // += e * k1hi
+    VFMADD231PS Y15, Y5, Y7
+    TESTL AX, AX
+    JNZ  log10fa32_special
+
+log10fa32_store:
+    VBROADCASTSS alpha+52(FP), Y8
+    VBROADCASTSS beta+56(FP), Y9
+    VFMADD213PS Y9, Y8, Y3             // alpha*l + beta
+    VFMADD213PS Y9, Y8, Y7
+    VMOVUPS Y3, (DX)
+    VMOVUPS Y7, 32(DX)
+    ADDQ $64, SI
+    ADDQ $64, DX
+    SUBQ $16, CX
+    JG   log10fa32_loop16
+    VZEROUPPER
+    RET
+
+log10fa32_special:
+    VMOVUPS (SI), Y0                   // src, not yet overwritten by an aliasing dst
+    VMOVUPS 32(SI), Y4
+    VCMPPS $21, log32_posinf<>(SB), Y0, Y1
+    VCMPPS $21, log32_posinf<>(SB), Y4, Y5
+    VBLENDVPS Y1, Y0, Y3, Y3
+    VBLENDVPS Y5, Y4, Y7, Y7
+    JMP  log10fa32_store
+
 // func powAVX(dst, src []float32, exp float32)
 // Fused pow(x, p) = exp(p*ln(x)) for slices whose elements are all positive
 // and finite (the dispatcher guarantees this, see powSIMDOK32). The log core

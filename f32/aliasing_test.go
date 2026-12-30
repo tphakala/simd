@@ -92,6 +92,9 @@ func f32AliasCases() []aliastest.Case {
 		aliastest.UnaryCase("ClampScale", aliasEqF32, genF32, func(dst, a []float32) { ClampScale(dst, a, aliasClampLo, aliasClampHi, aliasScaleC) }),
 		aliastest.UnaryCase("Pow", aliasEqF32, genF32Pos, func(dst, a []float32) { Pow(dst, a, aliasPowExp) }),
 		aliastest.UnaryCase("Log10Floored", aliasEqF32, genF32Pos, func(dst, a []float32) { Log10Floored(dst, a, aliasLog10Floor) }),
+		aliastest.UnaryCase("Log10FlooredAffine", aliasEqF32, genF32, func(dst, a []float32) {
+			Log10FlooredAffine(dst, a, aliasLog10Floor, aliasScaleK, aliasAddK)
+		}),
 
 		// Element-wise binary maps (dst may overlay a, b, or both exactly).
 		aliastest.BinaryCase("Add", aliasEqF32, genF32, Add),

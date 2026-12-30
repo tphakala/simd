@@ -546,6 +546,7 @@ differ from it in the last bits.
 |            | `AddSub(sum, diff, a, b)`             | Fused sum and difference           | 8x / 4x          |
 |            | `CopySign(dst, mag, sign)`            | Magnitude of one slice, sign of another | 8x (AVX) / 4x (SSE2, NEON) |
 |            | `AbsPow34(dst, src)`                  | 3/4 power of the magnitude         | 8x (AVX) / 4x (SSE2, NEON) |
+|            | `Log10FlooredAffine(dst, src, floor, alpha, beta)` | alpha*log10(max(src, floor)) + beta in one pass, for decibel scales | 8x (AVX2+FMA) / 4x (NEON) |
 
 `RealFFT` returns the same result bits on every CPU and architecture (the sign and payload of a NaN aside), while the bits of `STFTPlan.RFFT` depend on the CPU. The operation order is part of the API and is written out in the documentation of the type, so other code can reproduce the results.
 
@@ -1318,7 +1319,7 @@ because the kernels behind it keep the `...AVX` name and only their dispatch
 guard names AVX2. Both packages gate `Sigmoid`, `Tanh`, `Exp`, `Log`, `Pow`,
 `InterleaveN` and `DeinterleaveN` on it; `f32` adds `MinIdxOfSumRows` and `MinIdxOfSumRowsAdd` (unit
 slides), `Int16ToFloat32Scale`, `Float32ToInt16Scale` and `Float32ToUint8Bucket`
-(its kernel is named `...AVX2`) and `ExpE1` (its kernel is named `...AVX2` and also needs FMA), and `f64` adds
+(its kernel is named `...AVX2`) and `ExpE1` and `Log10FlooredAffine` (their kernels are named `...AVX2` and also need FMA), and `f64` adds
 `RealFFTUnpack` and `RealFFTPower`. `cpu.Info()` cannot show this: it collapses
 AVX2 into `AMD64 AVX+FMA`, so an AVX+FMA host without AVX2 (AMD Piledriver and
 Steamroller) reports the same string while taking the Go path for those

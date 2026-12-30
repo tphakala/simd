@@ -792,6 +792,22 @@ func log10_32(dst, src []float32) {
 	log10Go(dst, src)
 }
 
+func log10FlooredAffine32(dst, src []float32, floor, alpha, beta float32) {
+	if hasNEON {
+		log10FlooredAffineFast32(dst, src, floor, alpha, beta)
+		return
+	}
+	log10FlooredAffineGo(dst, src, floor, alpha, beta)
+}
+
+// log10FlooredAffineSIMD32 names the kernel for the code shared with the other architecture.
+func log10FlooredAffineSIMD32(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32) {
+	log10FlooredAffineNEON(dst, src, floor, alpha, beta, k1hi, k1lo, k2)
+}
+
+//go:noescape
+func log10FlooredAffineNEON(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32)
+
 // powOKNEON is powSIMDOK32 for at least 4 elements. It looks at src[0] first, so that a
 // slice of zeros, such as the power spectrum of silence, costs no scan.
 func powOKNEON(src []float32) bool {
