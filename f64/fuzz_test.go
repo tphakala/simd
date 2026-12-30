@@ -373,7 +373,7 @@ func FuzzF64Log(f *testing.F) {
 					if math.Abs(w) > 1e-12 {
 						diff /= math.Abs(w)
 					}
-					if diff > logRelTol64 {
+					if !(diff <= logRelTol64) { // true for a NaN too
 						t.Fatalf("%s[%d](%g): got %v want %v (err %g)", op, i, v[i], g, w, diff)
 					}
 				}
