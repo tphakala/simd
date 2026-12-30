@@ -389,6 +389,40 @@ func TestPowSubnormalBase(t *testing.T) {
 	})
 }
 
+// TestPowSubnormalEdgeExponents checks that a subnormal base gives the bits of math.Pow for the
+// exponents that math.Pow computes without math.Log. One element is less than one vector on every
+// CPU, and the Go loop computes a slice of any length if the exponent is zero or not finite.
+func TestPowSubnormalEdgeExponents(t *testing.T) {
+	inf := math.Inf(1)
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for _, x := range []float64{5e-324, 1e-310, math.Nextafter(dblMinNormal64, 0)} {
+			for _, p := range []float64{0, 1, -1, 0.5, -0.5, 2, -2, inf, -inf, math.NaN()} {
+				want := math.Pow(x, p)
+				got := make([]float64, 1)
+				Pow(got, []float64{x}, p)
+				if !bitsEqF64(got[0], want) {
+					t.Errorf("Pow(%g, %g) = %g, want %g", x, p, got[0], want)
+				}
+				PowElem(got, []float64{x}, []float64{p})
+				if !bitsEqF64(got[0], want) {
+					t.Errorf("PowElem(%g, %g) = %g, want %g", x, p, got[0], want)
+				}
+				if p != 0 && finiteRef(p) {
+					continue
+				}
+				long := slices.Repeat([]float64{x}, 9)
+				PowInPlace(long, p)
+				for i, g := range long {
+					if !bitsEqF64(g, want) {
+						t.Errorf("PowInPlace(%g, %g) of 9 elements: element %d = %g, want %g", x, p, i, g, want)
+					}
+				}
+			}
+		}
+	})
+}
+
 // TestPowOverflowClasses pins the overflow/underflow behavior of the SIMD
 // path: for positive finite bases, results clearly past the overflow limit
 // must come out as +Inf and results clearly past the underflow limit as 0.
