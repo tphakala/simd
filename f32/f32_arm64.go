@@ -3,7 +3,6 @@
 package f32
 
 import (
-	"math"
 	"unsafe"
 
 	"github.com/tphakala/simd/cpu"
@@ -808,37 +807,25 @@ func log10FlooredAffineSIMD32(dst, src []float32, floor, alpha, beta, k1hi, k1lo
 //go:noescape
 func log10FlooredAffineNEON(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32)
 
-// powOKNEON is powSIMDOK32 for at least 4 elements. It looks at src[0] first, so that a
-// slice of zeros, such as the power spectrum of silence, costs no scan.
-func powOKNEON(src []float32) bool {
-	return src[0] > 0 && posFiniteNEON(src)
+// logSIMDOK32 reports whether the pow kernels can run for n elements.
+func logSIMDOK32(n int) bool {
+	return hasNEON && n >= 4
 }
 
-func pow32(dst, src []float32, exp float32) {
-	// A zero or non-finite exponent has whole-slice math.Pow semantics
-	// (for example Pow(x, 0) = 1 even for NaN x); keep those exact.
-	e := float64(exp)
-	if hasNEON && len(dst) >= 4 && exp != 0 && !math.IsNaN(e) && !math.IsInf(e, 0) &&
-		powOKNEON(src[:len(dst)]) {
-		powNEON32(dst, src, exp)
-		return
-	}
-	powGo(dst, src, exp)
-}
-
-func powElem32(dst, base, exp []float32) {
-	if hasNEON && len(dst) >= 4 && powOKNEON(base[:len(dst)]) && allFinite32(exp[:len(dst)]) {
-		powElemNEON32(dst, base, exp)
-		return
-	}
-	powElemGo(dst, base, exp)
-}
+// The names of the kernels for the code in log_dispatch.go.
+func powSIMD32(dst, src []float32, exp float32) { powNEON32(dst, src, exp) }
+func powElemSIMD32(dst, base, exp []float32)    { powElemNEON32(dst, base, exp) }
+func posFiniteSIMD32(a []float32) bool          { return posFiniteNEON(a) }
+func allFiniteSIMD32(a []float32) bool          { return allFiniteNEON(a) }
 
 //go:noescape
 func logNEON32(dst, src []float32, k1hi, k1lo, k2 float32)
 
 //go:noescape
 func posFiniteNEON(a []float32) bool
+
+//go:noescape
+func allFiniteNEON(a []float32) bool
 
 //go:noescape
 func powNEON32(dst, src []float32, exp float32)

@@ -1129,11 +1129,12 @@ func Log10FlooredAffine(dst, src []float32, floor, alpha, beta float32) {
 // math.Pow (Pow(x, 0) = 1, Pow(negative, non-integer) = NaN, Pow(0, negative)
 // = +Inf).
 //
-// On AVX2+FMA and NEON hosts, slices whose elements are all positive and
-// finite are computed with a fused exp(exp*ln(x)) kernel (relative error
-// ~1.4e-5, mirroring the Exp core); overflow yields +Inf and underflow 0,
-// matching math.Pow. Slices containing non-positive, infinite, or NaN bases,
-// and calls with a zero or non-finite exponent, take the exact scalar path.
+// On AVX2+FMA and NEON hosts, a fused exp(exp*ln(x)) kernel computes the
+// positive finite elements (relative error ~1.4e-5, mirroring the Exp core);
+// overflow yields +Inf and underflow 0, as in math.Pow, but a power within that
+// error of either limit can land on the other side of it. math.Pow computes each
+// element that is zero, negative, infinite, or NaN, and all of them if the slice
+// is shorter than one vector or exp is zero or not finite.
 // Allocation-free and safe for concurrent use on disjoint buffers.
 func Pow(dst, src []float32, exp float32) {
 	n := min(len(dst), len(src))
@@ -1153,8 +1154,8 @@ func PowInPlace(a []float32, exp float32) {
 
 // PowElem raises each base to its own exponent: dst[i] = base[i]**exp[i].
 // Processes min(len(dst), len(base), len(exp)) elements; edge cases match
-// math.Pow. The SIMD fast path and its fallback rules match Pow, with the
-// additional requirement that every exponent is finite.
+// math.Pow. The kernel computes each element with a positive finite base and a
+// finite exponent, and math.Pow the others; accuracy and short slices as in Pow.
 func PowElem(dst, base, exp []float32) {
 	n := min(len(dst), len(base), len(exp))
 	if n == 0 {

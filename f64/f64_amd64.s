@@ -5873,9 +5873,68 @@ log64_special8:
     SUBQ $8, CX
     JMP  log64_blocks
 
+// func posFiniteAVX2(a []float64) bool
+// Reports whether every element is positive and finite, for len(a) >= 4. The last block
+// overlaps the one before it.
+TEXT ·posFiniteAVX2(SB), NOSPLIT, $0-25
+    MOVQ a_base+0(FP), SI
+    MOVQ a_len+8(FP), CX
+    VXORPD Y2, Y2, Y2                  // Y2 = 0
+    MOVQ $0x7fefffffffffffff, AX
+    VMOVQ AX, X3
+    VPBROADCASTQ X3, Y3                // Y3 = MaxFloat64
+    VMOVUPD -32(SI)(CX*8), Y1          // last block
+    VCMPPD $30, Y2, Y1, Y0             // x > 0 (GT_OQ); Y0 = and of all masks
+    VCMPPD $18, Y3, Y1, Y1             // x <= MaxFloat64 (LE_OQ)
+    VANDPD Y1, Y0, Y0
+    SUBQ $4, CX
+    JLE  posfinite64_done
+
+posfinite64_loop4:
+    VMOVUPD (SI), Y1
+    VCMPPD $30, Y2, Y1, Y4
+    VCMPPD $18, Y3, Y1, Y1
+    VANDPD Y4, Y0, Y0
+    VANDPD Y1, Y0, Y0
+    ADDQ $32, SI
+    SUBQ $4, CX
+    JGT  posfinite64_loop4
+
+posfinite64_done:
+    VMOVMSKPD Y0, AX
+    CMPL AX, $0xf
+    SETEQ ret+24(FP)
+    VZEROUPPER
+    RET
+
+// func allFiniteAVX2(a []float64) bool
+// Reports whether every element is finite, for len(a) >= 4. x - x is +0 for a finite x
+// and NaN for any other one. The last block overlaps the one before it.
+TEXT ·allFiniteAVX2(SB), NOSPLIT, $0-25
+    MOVQ a_base+0(FP), SI
+    MOVQ a_len+8(FP), CX
+    VMOVUPD -32(SI)(CX*8), Y0          // last block
+    VSUBPD Y0, Y0, Y0                  // Y0 = or of all differences
+    SUBQ $4, CX
+    JLE  allfinite64_done
+
+allfinite64_loop4:
+    VMOVUPD (SI), Y1
+    VSUBPD Y1, Y1, Y1
+    VORPD Y1, Y0, Y0
+    ADDQ $32, SI
+    SUBQ $4, CX
+    JGT  allfinite64_loop4
+
+allfinite64_done:
+    VPTEST Y0, Y0
+    SETEQ ret+24(FP)
+    VZEROUPPER
+    RET
+
 // func powAVX(dst, src []float64, exp float64)
 // Fused pow(x, p) = exp(p*ln(x)) for slices whose elements are all positive
-// and finite (the dispatcher guarantees this, see powSIMDOK64). The log core
+// and finite (the dispatcher guarantees this, see posFinite64). The log core
 // matches logAVX (constants from memory instead of registers); the exp core
 // matches expAVX except y = p*ln(x) is clamped to [-746, 710] (past
 // ln(MaxFloat64) ~ 709.78 and ln of the smallest subnormal ~ -744.44) and
