@@ -424,12 +424,11 @@ func FuzzF64Pow(f *testing.F) {
 				}
 				return
 			}
-			if math.Abs(pw) > 1<<20 && g == want && (h < 4 || !kernel) {
+			huge := math.Abs(pw) > 1<<20 // math.Pow is off by almost 1e-5 for some x next to 1
+			if huge && g == want && (h < 4 || !kernel) {
 				return // math.Pow computes this slice
 			}
-			if x < dblMinNormal64 || math.Abs(pw) > 1<<20 {
-				// math.Pow is wrong for a subnormal x on amd64, see refLn64, and off by almost
-				// 1e-5 for some x next to 1 with a huge exponent.
+			if huge || x < dblMinNormal64 { // math.Pow is wrong for a subnormal x on amd64, see refLn64
 				want = math.Exp(pw * refLn64(x))
 			}
 			if y := pw * refLn64(x); math.Abs(y) > 700 || math.IsNaN(y) {
