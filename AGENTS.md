@@ -168,10 +168,11 @@ compares the name of an amd64 kernel with its body. `TestKernelDispatch` calls
   One of AVX-VNNI-INT8 is always reported, because package cpu has no flag for it.
 - **AVX-512** needs `AVX512F` or `AVX512VL`. That is every instruction with a mask register and
   every one that Go's assembler encodes with EVEX, at any width. Some look like AVX2:
-  `VPSRLD $7, (SI), Y0`, `VPBROADCASTD AX, Y0`, `VPERMQ Y0, Y1, Y2`. The check takes either flag,
-  although most forms without a ZMM register need both, so `hasAVX512` tests both. It does not
-  report a further extension, such as AVX512-VNNI for `VPDPBUSD`, and package cpu has no flag for
-  one.
+  `VPSRLD $7, (SI), Y0`, `VPBROADCASTD AX, Y0`, `VPERMQ Y0, Y1, Y2`. These need
+  `AVX512VL`, which proves `AVX512F` too, like every 128 or 256-bit form of an instruction that also
+  has a 512-bit form. For any other, such as one with a ZMM register, a scalar one or one on mask
+  registers only, the check takes either flag. `hasAVX512` tests both. The check does not report a
+  further extension, such as AVX512-VNNI for `VPDPBUSD`, and package cpu has no flag for one.
 - **BMI1** (`BLSRQ`, `TZCNTQ`), **BMI2** (`SHLXQ`, `MULXQ`) and **LZCNT** each need their own flag.
 - **SSE3, SSSE3, SSE4.1, SSE4.2 and POPCNT** each need their own flag, or `AVX` or a flag
   implying it. A higher SSE level proves the lower ones. **F16C** needs its own flag or an AVX-512

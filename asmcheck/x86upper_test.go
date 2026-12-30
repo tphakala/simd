@@ -230,6 +230,14 @@ func TestScanX86UpperState(t *testing.T) {
 			want: []wantUpperIssue{{"f", 1, X86LegacyWhileDirty, "MOVQ X4, AX"}},
 		},
 		{
+			name: "character as a byte of a hand encoding",
+			src: upperSrc("#define DOT(b) BYTE $0xC4; BYTE $b; BYTE $0x75; BYTE $0x52; BYTE $0xE0",
+				text,
+				`    DOT('\u00E2')`,
+				"    RET"),
+			want: []wantUpperIssue{{"f", 4, X86ReturnWhileDirty, ""}},
+		},
+		{
 			name: "macros with an empty body and a body right behind the name or the list",
 			src: upperSrc("#define empty",
 				`#define STEP\`,
@@ -317,9 +325,11 @@ func TestScanX86UpperStateLegacyClassification(t *testing.T) {
 		{"MOVQ X0<>(SB), AX", false},      // a symbol spelled like a register
 		{"L : MOVQ X0, AX", true},         // Go allows a blank before the colon
 		{"DATA .x.é : MOVQ X0, AX", true}, // and drops the suffixes of a label
-		{"é: a·b: MOVQ X0, AX", true},
+		{"JMP é; é: a·b: MOVQ X0, AX", true},
 		{"MOVQ (DI): X0", true}, // MOVQ X0, (DI)
 		{"MOVQ(DI), X0", true},
+		{"MOVQ':'(DI), X0", true}, // the character is a number
+		{"MOVQ X0 /* x */, AX", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.stmt, func(t *testing.T) {
@@ -352,6 +362,7 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		want string // the error must contain this: the line and the start of the reason
 	}{
 		{"branch to an undefined label", upperSrc(text, "    JNZ nowhere", "    RET"), "line 2: JNZ nowhere: branch target"},
+		{"branch to a label with an interpunct", upperSrc(text, "a·b: JMP a·b"), "line 2: JMP a·b: branch target"},
 		{"CALL", upperSrc(text, "    CALL ·g(SB)", "    RET"), "line 2: CALL ·g(SB): CALL is not modeled"},
 		{"LOOP", upperSrc(text, "top: LOOP top", "    RET"), "line 2: LOOP top: LOOP is not modeled"},
 		{"#ifdef", upperSrc("#ifdef X", text, "    RET"), "line 1: preprocessor directive #ifdef"},
@@ -375,7 +386,7 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"TEXT without the interpunct", upperSrc("TEXT helper<>(SB), NOSPLIT, $0", "    RET"), "line 1: TEXT helper<>(SB), NOSPLIT, $0: TEXT symbol without"},
 		{"instruction before the first TEXT", upperSrc("    MOVQ AX, BX", text, "    RET"), "line 1: MOVQ AX, BX: statement before the first TEXT"},
 		{"instruction from a macro before the first TEXT", upperSrc("#define M(a) MOVQ a, BX", "M(AX)", text, "    RET"), "line 2: MOVQ AX, BX: statement before the first TEXT"},
-		{"block comment", upperSrc(text, "    /* x */ NOP", "    RET"), "line 2: block comments"},
+		{"block comment over two lines", upperSrc(text, "    /* x */ NOP /* y", "    */ RET"), "line 2: block comments"},
 		{"BYTE run that is not VEX3", upperSrc(text, "    BYTE $0x66; BYTE $0x48; BYTE $0x0F; BYTE $0x7E; BYTE $0xC0", "    RET"), "line 2: BYTE run starts with 0x66"},
 		{"BYTE run with a label in the middle", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; a: BYTE $0x52; BYTE $0xE0", "    RET"), "line 2: BYTE run of 3 bytes"},
 		{"BYTE run with an instruction in the middle", upperSrc(text, "    BYTE $0xC4; BYTE $0xE2; BYTE $0x75; NOP; BYTE $0x52; BYTE $0xE0", "    RET"), "line 2: BYTE run of 3 bytes"},
@@ -390,6 +401,7 @@ func TestScanX86UpperStateRejectsUnmodeledSource(t *testing.T) {
 		{"continuation at the end of the source", upperSrc(text, "    RET", "#define F(a) \\"), "line 3: macro F: continuation at the end"},
 		{"macro that produces TEXT", upperSrc("#define T TEXT ·g(SB), NOSPLIT, $0", text, "    T", "    RET"), "line 3: TEXT ·g(SB), NOSPLIT, $0: TEXT produced by macro expansion"},
 		{"unbalanced parentheses in macro arguments", upperSrc("#define F(a) NOP", text, "    F((AX)", "    RET"), "line 3: macro F: unbalanced parentheses"},
+		{"macro that ends in two backslashes", upperSrc(text, `#define M \\`, "    RET"), "line 2: macro M: a backslash"},
 		{"duplicate macro parameter", upperSrc("#define F(a, a) NOP", text, "    RET"), "line 1: macro F: bad parameter"},
 	}
 	for _, tc := range cases {

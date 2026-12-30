@@ -46,6 +46,7 @@ const (
 	featureAVX       = "AVX"
 	featureAVX2      = "AVX2"
 	featureAVX512    = "AVX512F"
+	featureAVX512VL  = "AVX512VL"
 	featureFMA       = string(X86FeatureFMA)
 	featureF16C      = "F16C"
 	featureAVXVNNI   = "AVXVNNI"
@@ -64,10 +65,10 @@ const (
 	featureFCMA     = "FCMA"
 )
 
-// x86Tiers orders the flags so that each of the SSE levels, AVX, AVX2 and AVX-512 is proven by its
-// own flag and by every one behind it. F16C and AVXVNNI stand there only for what they prove.
+// x86Tiers orders the flags so that each of the SSE levels, AVX, AVX2, AVX512F and AVX512VL is proven
+// by its own flag and by every one behind it. F16C and AVXVNNI stand there only for what they prove.
 var x86Tiers = []string{
-	featureSSE3, featureSSSE3, featureSSE41, featureSSE42, featureAVX, featureF16C, featureAVX2, featureAVXVNNI, featureAVX512, "AVX512VL",
+	featureSSE3, featureSSSE3, featureSSE41, featureSSE42, featureAVX, featureF16C, featureAVX2, featureAVXVNNI, featureAVX512, featureAVX512VL,
 }
 
 // tiersFrom returns the flags of x86Tiers from the given one on.
@@ -78,8 +79,8 @@ func tiersFrom(flag string) []string { return x86Tiers[slices.Index(x86Tiers, fl
 //
 // Package cpu sets AVXVNNI only together with AVX2, and F16C only together with AVX. SIMD_DISABLE
 // clears the AVX-512 flags with AVX2, AVX2 with AVX, AVX with any SSE level, and every arm64 flag
-// with NEON. Every part with AVX implements SSE4.2 and POPCNT, and every part with AVX-512 FMA3
-// and F16C.
+// with NEON. Every part with AVX implements SSE4.2 and POPCNT, every part with AVX512F FMA3 and
+// F16C, and every part with AVX512VL AVX512F.
 //
 // FMA does not prove AVX, although package cpu sets it only together with AVX: a guard then names
 // the vector tier that its kernel needs. AVX2 does not prove FMA, because they are two CPUID bits.
@@ -136,16 +137,18 @@ func (k *dispatchKernel) need(use featureUse) {
 //
 // The features of a kernel come from its instructions. Each is spelled like the field of
 // cpu.Features in github.com/tphakala/simd/cpu. On amd64 they are SSE3, SSSE3, SSE41, SSE42, AVX,
-// AVX2, AVX512F, FMA, F16C, AVXVNNI, BMI1, BMI2, LZCNT, POPCNT and PCLMULQDQ, after macro
-// expansion. AVX, AVX2 and AVX-512 are told apart like in ScanX86Source. A hand-encoded
-// instruction counts as AVX2, or as AVXVNNI if it belongs to that extension.
+// AVX2, AVX512F, AVX512VL, FMA, F16C, AVXVNNI, BMI1, BMI2, LZCNT, POPCNT and PCLMULQDQ, after macro
+// expansion. AVX, AVX2 and AVX-512 are told apart like in ScanX86Source. AVX-512 means
+// AVX512VL, which proves AVX512F too, for the 128 and 256-bit forms of an instruction that also has a
+// 512-bit form, and AVX512F for any other. A hand-encoded instruction counts as AVX2, or as AVXVNNI if
+// it belongs to that extension.
 //
 // An arm64 kernel always needs NEON. FP16, DOTPROD and PMULL come from its WORD directives, which
 // are decoded, and from VPMULL. Macros are not expanded there: what the body of a macro needs counts
 // for every kernel of the file.
 //
 // Two features have no field in cpu.Features, so no test proves them: AVXVNNIINT8, for hand-encoded
-// instructions, and FCMA. CheckDispatch reports no other feature, such as AVX512VL, SVE, or the
+// instructions, and FCMA. CheckDispatch reports no other feature, such as AVX512BW, SVE, or the
 // VPCLMULQDQ extension for Y and Z registers.
 //
 // A use of a kernel has to be behind a test of a cpu.X86 field of that package, or of a cpu.ARM64
@@ -291,7 +294,10 @@ func x86Features(instr string) []string {
 	var features []string
 	level, _ := x86InstrLevel(instr)
 	avx, _ := x86InstrNeedsAVX(instr)
+	mnem, _, operands := splitX86Instr(instr)
 	switch {
+	case level == X86LevelAVX512 && isVEXMnemonic(mnem) && !zmmRe.MatchString(operands) && !fixedLengthMnemonics[mnem]:
+		features = append(features, featureAVX512VL) // the 128 or 256-bit form of a wider one
 	case level == X86LevelAVX512:
 		features = append(features, featureAVX512)
 	case level == X86LevelAVX2:
@@ -302,7 +308,6 @@ func x86Features(instr string) []string {
 	if feature, _ := x86InstrFeature(instr); feature != "" {
 		features = append(features, string(feature))
 	}
-	mnem, _, operands := splitX86Instr(instr)
 	canonical := mnem + " " + operands
 	for _, x := range x86Instructions {
 		if x.re.MatchString(canonical) {

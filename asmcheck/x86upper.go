@@ -27,8 +27,8 @@ type X86UpperIssue struct {
 	// line of the outermost invocation in the TEXT. The end of the TEXT takes the
 	// line of its last instruction.
 	Line int
-	// Text is the statement as expanded, with "" for any text in quotes, or
-	// "(end of TEXT)".
+	// Text is the statement as expanded, without comments, with "" for a string and
+	// its value for a character, or "(end of TEXT)".
 	Text string
 	// Kind classifies the finding.
 	Kind X86UpperIssueKind
@@ -128,15 +128,17 @@ var (
 	// the colon and drops suffixes, so DATA.x : is the label DATA. With an operand in
 	// front of the colon it is an instruction.
 	upperLabelRe = regexp.MustCompile(`^([\p{L}_·∕][\p{L}\p{Nd}_·∕]*)(?:\s*\.\s*[\p{L}\p{Nd}_·∕]+)*\s*:`)
-	// upperIdentRe matches a whole identifier.
-	upperIdentRe = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+	// upperIdentRe matches a macro parameter and the label of a branch. An identifier with · or ∕ is
+	// neither: Go replaces these two in the body of a macro, but not in a label or a parameter.
+	upperIdentRe = regexp.MustCompile(`^[\p{L}_][\p{L}\p{Nd}_]*$`)
 	// upperTokenRe splits text into identifier and number tokens the way Go's
 	// asm lexer does: an identifier takes letters, digits, '_', the interpunct
 	// and the division slash, so ·foo, pkg·foo and a∕b·foo are single tokens,
 	// and a number such as 0xF5 is one token.
 	upperTokenRe = regexp.MustCompile(`\p{Nd}[\p{L}\p{Nd}_·∕]*|[\p{L}_·∕][\p{L}\p{Nd}_·∕]*`)
-	// upperQuotedRe matches a string or a character with its quotes.
-	upperQuotedRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
+	// x86NoiseRe matches a string or a character with its quotes, a // comment, and a block comment
+	// that ends on its line. What starts first counts, like in Go's lexer: a // in a string is text.
+	x86NoiseRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|//.*|/\*.*?\*/`)
 	// upperInvocationRe matches a statement that is exactly NAME or NAME(args).
 	// Go's lexer allows whitespace before the parenthesis.
 	upperInvocationRe = regexp.MustCompile(`^([A-Za-z_]\w*)\s*(\((.*)\))?$`)
@@ -217,9 +219,10 @@ type upperParser struct {
 // TEXT, a preprocessor directive other than #define and an #include of textflag.h
 // or go_asm.h, a macro that is not a whole statement behind any labels, such as one
 // that stands for an operand, macros that nest too deep or expand to more than
-// 256 KiB, an instruction before the first TEXT, a block comment, and any hand
-// encoding other than one register-form VEX3 (C4) instruction in opcode map 0F38
-// spelled as five BYTE directives on one line.
+// 256 KiB, an instruction before the first TEXT, a block comment that does not end
+// on its line or is next to an #include, a backslash inside a line of a macro, and
+// any hand encoding other than one register-form VEX3 (C4) instruction in opcode map
+// 0F38 spelled as five BYTE directives on one line.
 func ScanX86UpperState(src string) ([]X86UpperKernel, error) {
 	texts, err := parseX86Texts(src)
 	if err != nil {
@@ -238,9 +241,8 @@ func parseX86Texts(src string) ([]*upperText, error) {
 	p := &upperParser{macros: map[string]*upperMacro{}, cur: &upperText{labels: map[string]int{}}}
 	lines := strings.Split(src, "\n")
 	for i, line := range lines {
-		// Text in quotes can hold a semicolon, a // or the name of a macro.
-		if !strings.HasPrefix(strings.TrimSpace(line), "#include") {
-			lines[i] = upperQuotedRe.ReplaceAllString(line, `""`)
+		if !strings.HasPrefix(strings.TrimSpace(line), "#include") { // the name of a header is in quotes
+			lines[i] = cleanX86Line(line)
 		}
 	}
 	for i := 0; i < len(lines); i++ {
@@ -268,7 +270,8 @@ func parseX86Texts(src string) ([]*upperText, error) {
 }
 
 // upperStripLine removes the // comment and rejects a block comment, which
-// stripAsmComment leaves in place and which could hide an operand.
+// stripAsmComment leaves in place and which could hide an operand. On amd64,
+// cleanX86Line has already removed one that ends on its line.
 func upperStripLine(raw string, line int) (string, error) {
 	s := stripAsmComment(raw)
 	if strings.Contains(s, "/*") || strings.Contains(s, "*/") {
@@ -315,6 +318,9 @@ func (p *upperParser) define(lines []string, i int, line string) (int, error) {
 		cont := strings.HasSuffix(rest, `\`)
 		if cont {
 			rest = strings.TrimSpace(strings.TrimSuffix(rest, `\`))
+		}
+		if strings.Contains(rest, `\`) { // two of them do not continue the macro
+			return i, fmt.Errorf("line %d: macro %s: a backslash inside a line is not modeled", i+1, name)
 		}
 		if rest != "" {
 			mac.body = append(mac.body, rest)
