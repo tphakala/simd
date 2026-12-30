@@ -21,7 +21,6 @@ package asmcheck
 // no build, so it runs everywhere the test suite does.
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -336,7 +335,7 @@ func cleanX86Line(line string) string {
 			return `""`
 		case '\'':
 			r, _, _, _ := strconv.UnquoteChar(s[1:], '\'')
-			return fmt.Sprintf(" %d ", r)
+			return " " + strconv.Itoa(int(r)) + " "
 		}
 		return " "
 	}))
