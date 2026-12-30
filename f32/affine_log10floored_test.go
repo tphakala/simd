@@ -375,7 +375,7 @@ func TestLog10FlooredAffine(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
 		for _, floor := range []float32{1e-10, 0x1p-126, 1, math.MaxFloat32, 0, -3, 1e-41, inf, -inf, nan} {
-			for _, alpha := range []float32{10, -3.3, 0, 1e-40, 3e38, inf, nan} {
+			for _, alpha := range []float32{10, -3.3, 0, 1e-40, 1e37, 3e38, -3e38, inf, nan} {
 				for _, beta := range []float32{0, -20, -3e38, inf} {
 					Log10FlooredAffine(dst, src, floor, alpha, beta)
 					for i, x := range src {
@@ -388,8 +388,7 @@ func TestLog10FlooredAffine(t *testing.T) {
 }
 
 // checkLog10FlooredAffine compares one result with the definition. It skips a result close to the
-// largest float32, and with a floor below the normal range one whose product is close to it or
-// above, because Affine rounds the product to float32.
+// largest float32.
 func checkLog10FlooredAffine(t *testing.T, got, x, floor, alpha, beta float32) {
 	t.Helper()
 	v := x
@@ -403,8 +402,6 @@ func checkLog10FlooredAffine(t *testing.T, got, x, floor, alpha, beta float32) {
 	switch {
 	case math.IsNaN(want):
 		ok = math.IsNaN(float64(got))
-	case floor < 0x1p-126 && !math.IsInf(p, 0) && math.Abs(p) > 0.999*math.MaxFloat32:
-		ok = true
 	case math.Abs(want) > 1.001*math.MaxFloat32:
 		ok = math.IsInf(float64(got), 0) && (got > 0) == (want > 0)
 	case math.Abs(want) > 0.999*math.MaxFloat32:

@@ -1104,13 +1104,13 @@ func Log10Floored(dst, src []float32, floor float32) {
 //
 // It takes one pass where Clamp, Log10 and Affine take three, and its last bits can differ
 // from theirs. The error is at most 5e-7 of |alpha*log10(max(src[i], floor))| + |beta|, unless
-// the result is subnormal.
+// the result is subnormal. A result that close to the largest float32 can overflow.
 //
 // NaN in src gives NaN. +Inf gives alpha*Inf + beta, which for a finite beta is +Inf, -Inf for
 // a negative alpha, or NaN for an alpha of 0. Every other value below floor, -Inf included, counts as floor. A NaN
 // floor is ignored. With a floor below 0x1p-126, the smallest normal float32, the function
-// takes the three passes: a zero that stays gives alpha*(-Inf) + beta, a negative value NaN,
-// and the product with alpha can overflow on its own.
+// takes the three passes: a zero that stays gives alpha*(-Inf) + beta, and a negative value
+// NaN.
 //
 // Uses AVX2+FMA on AMD64 and NEON on ARM64, with a pure Go fallback.
 // Processes min(len(dst), len(src)) elements; in-place safe (dst may alias src).

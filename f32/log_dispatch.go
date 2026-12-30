@@ -47,14 +47,17 @@ func allFinite32(s []float32) bool {
 
 // log10FlooredAffineFast32 is Log10FlooredAffine where the kernels run.
 func log10FlooredAffineFast32(dst, src []float32, floor, alpha, beta float32) {
-	const minNormal = 0x1p-126
+	const (
+		minNormal = 0x1p-126
+		maxAlpha  = 0x1p120 // alpha times a logarithm, at most 45 in size, stays inside float32
+	)
 	switch {
-	case floor < minNormal:
+	case floor >= minNormal && floor <= math.MaxFloat32:
+		log10FlooredAffineBlocks32(dst, src, floor, alpha, beta)
+	case floor < minNormal && math.Abs(float64(alpha)) <= maxAlpha:
 		// Subnormal, zero and negative values can get past this floor.
 		Log10Floored(dst, src, floor)
 		affine32(dst, dst, alpha, beta)
-	case floor <= math.MaxFloat32:
-		log10FlooredAffineBlocks32(dst, src, floor, alpha, beta)
 	default:
 		log10FlooredAffineGo(dst, src, floor, alpha, beta)
 	}
