@@ -356,6 +356,40 @@ func TestPowSpecialValues(t *testing.T) {
 	})
 }
 
+// TestPowSubnormalBase checks subnormal bases in slices from one element, which math.Pow computes, to
+// some with a whole vector for the kernel. math.Pow alone is wrong here on amd64, as math.Log is, see
+// refLn64.
+func TestPowSubnormalBase(t *testing.T) {
+	tests := []struct{ base, exp, want float64 }{
+		{1e-310, 0.3, 1e-93},
+		{1e-310, -0.7, 1e217},
+		{5e-324, 0.1, 4.670662276233893e-33},
+		{5e-324, 0.5, 0x1p-537},
+		{0x1p-1023, -0.25, 0x1.ae89f995ad3adp+255},
+		{1e-310, 1.5, 0},
+		{1e-310, -1.5, math.Inf(1)},
+	}
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for _, tt := range tests {
+			for n := 1; n <= 9; n++ {
+				src, exps := slices.Repeat([]float64{tt.base}, n), slices.Repeat([]float64{tt.exp}, n)
+				dst, inPlace, elem := make([]float64, n), slices.Clone(src), make([]float64, n)
+				Pow(dst, src, tt.exp)
+				PowInPlace(inPlace, tt.exp)
+				PowElem(elem, src, exps)
+				for name, got := range map[string][]float64{"Pow": dst, "PowInPlace": inPlace, "PowElem": elem} {
+					for i, g := range got {
+						if g != tt.want && !(math.Abs(g/tt.want-1) <= powRelTol64) {
+							t.Errorf("%s(%g, %g) of %d elements: element %d = %g, want %g", name, tt.base, tt.exp, n, i, g, tt.want)
+						}
+					}
+				}
+			}
+		}
+	})
+}
+
 // TestPowOverflowClasses pins the overflow/underflow behavior of the SIMD
 // path: for positive finite bases, results clearly past the overflow limit
 // must come out as +Inf and results clearly past the underflow limit as 0.
