@@ -163,6 +163,62 @@ var avx1YmmVPMnemonics = map[string]bool{
 	"VPTEST":     true, // 256-bit form is AVX1
 }
 
+// evexMnemonics are the V-prefixed mnemonics that Go's assembler encodes only with EVEX, so they
+// need AVX-512 whatever their operands. Some, such as VPDPWSSD, have a VEX form in a newer extension,
+// which the assembler does not know. TestEVEXMnemonics compares the list with its opcode table.
+var evexMnemonics = mnemonicSet(`
+	V4FMADDPS V4FMADDSS V4FNMADDPS V4FNMADDSS VALIGND VALIGNQ VBLENDMPD VBLENDMPS VBROADCASTF32X2
+	VBROADCASTF32X4 VBROADCASTF32X8 VBROADCASTF64X2 VBROADCASTF64X4 VBROADCASTI32X2 VBROADCASTI32X4
+	VBROADCASTI32X8 VBROADCASTI64X2 VBROADCASTI64X4 VCOMPRESSPD VCOMPRESSPS VCVTPD2DQ VCVTPD2PS
+	VCVTPD2QQ VCVTPD2UDQ VCVTPD2UDQX VCVTPD2UDQY VCVTPD2UQQ VCVTPS2QQ VCVTPS2UDQ VCVTPS2UQQ
+	VCVTQQ2PD VCVTQQ2PS VCVTQQ2PSX VCVTQQ2PSY VCVTSD2USIL VCVTSD2USIQ VCVTSS2USIL VCVTSS2USIQ
+	VCVTTPD2DQ VCVTTPD2QQ VCVTTPD2UDQ VCVTTPD2UDQX VCVTTPD2UDQY VCVTTPD2UQQ VCVTTPS2QQ VCVTTPS2UDQ
+	VCVTTPS2UQQ VCVTTSD2USIL VCVTTSD2USIQ VCVTTSS2USIL VCVTTSS2USIQ VCVTUDQ2PD VCVTUDQ2PS
+	VCVTUQQ2PD VCVTUQQ2PS VCVTUQQ2PSX VCVTUQQ2PSY VCVTUSI2SDL VCVTUSI2SDQ VCVTUSI2SSL VCVTUSI2SSQ
+	VDBPSADBW VEXP2PD VEXP2PS VEXPANDPD VEXPANDPS VEXTRACTF32X4 VEXTRACTF32X8 VEXTRACTF64X2
+	VEXTRACTF64X4 VEXTRACTI32X4 VEXTRACTI32X8 VEXTRACTI64X2 VEXTRACTI64X4 VFIXUPIMMPD VFIXUPIMMPS
+	VFIXUPIMMSD VFIXUPIMMSS VFPCLASSPDX VFPCLASSPDY VFPCLASSPDZ VFPCLASSPSX VFPCLASSPSY VFPCLASSPSZ
+	VFPCLASSSD VFPCLASSSS VGATHERPF0DPD VGATHERPF0DPS VGATHERPF0QPD VGATHERPF0QPS VGATHERPF1DPD
+	VGATHERPF1DPS VGATHERPF1QPD VGATHERPF1QPS VGETEXPPD VGETEXPPS VGETEXPSD VGETEXPSS VGETMANTPD
+	VGETMANTPS VGETMANTSD VGETMANTSS VINSERTF32X4 VINSERTF32X8 VINSERTF64X2 VINSERTF64X4
+	VINSERTI32X4 VINSERTI32X8 VINSERTI64X2 VINSERTI64X4 VMOVDQA32 VMOVDQA64 VMOVDQU16 VMOVDQU32
+	VMOVDQU64 VMOVDQU8 VP4DPWSSD VP4DPWSSDS VPABSQ VPANDD VPANDND VPANDNQ VPANDQ VPBLENDMB
+	VPBLENDMD VPBLENDMQ VPBLENDMW VPBROADCASTMB2Q VPBROADCASTMW2D VPCMPB VPCMPD VPCMPQ VPCMPUB
+	VPCMPUD VPCMPUQ VPCMPUW VPCMPW VPCOMPRESSB VPCOMPRESSD VPCOMPRESSQ VPCOMPRESSW VPCONFLICTD
+	VPCONFLICTQ VPDPBUSD VPDPBUSDS VPDPWSSD VPDPWSSDS VPERMB VPERMI2B VPERMI2D VPERMI2PD VPERMI2PS
+	VPERMI2Q VPERMI2W VPERMT2B VPERMT2D VPERMT2PD VPERMT2PS VPERMT2Q VPERMT2W VPERMW VPEXPANDB
+	VPEXPANDD VPEXPANDQ VPEXPANDW VPLZCNTD VPLZCNTQ VPMADD52HUQ VPMADD52LUQ VPMAXSQ VPMAXUQ VPMINSQ
+	VPMINUQ VPMOVB2M VPMOVD2M VPMOVDB VPMOVDW VPMOVM2B VPMOVM2D VPMOVM2Q VPMOVM2W VPMOVQ2M VPMOVQB
+	VPMOVQD VPMOVQW VPMOVSDB VPMOVSDW VPMOVSQB VPMOVSQD VPMOVSQW VPMOVSWB VPMOVUSDB VPMOVUSDW
+	VPMOVUSQB VPMOVUSQD VPMOVUSQW VPMOVUSWB VPMOVW2M VPMOVWB VPMULLQ VPMULTISHIFTQB VPOPCNTB
+	VPOPCNTD VPOPCNTQ VPOPCNTW VPORD VPORQ VPROLD VPROLQ VPROLVD VPROLVQ VPRORD VPRORQ VPRORVD
+	VPRORVQ VPSCATTERDD VPSCATTERDQ VPSCATTERQD VPSCATTERQQ VPSHLDD VPSHLDQ VPSHLDVD VPSHLDVQ
+	VPSHLDVW VPSHLDW VPSHRDD VPSHRDQ VPSHRDVD VPSHRDVQ VPSHRDVW VPSHRDW VPSHUFBITQMB VPSLLVW VPSRAQ
+	VPSRAVQ VPSRAVW VPSRLVW VPTERNLOGD VPTERNLOGQ VPTESTMB VPTESTMD VPTESTMQ VPTESTMW VPTESTNMB
+	VPTESTNMD VPTESTNMQ VPTESTNMW VPXORD VPXORQ VRANGEPD VRANGEPS VRANGESD VRANGESS VRCP14PD
+	VRCP14PS VRCP14SD VRCP14SS VRCP28PD VRCP28PS VRCP28SD VRCP28SS VREDUCEPD VREDUCEPS VREDUCESD
+	VREDUCESS VRNDSCALEPD VRNDSCALEPS VRNDSCALESD VRNDSCALESS VRSQRT14PD VRSQRT14PS VRSQRT14SD
+	VRSQRT14SS VRSQRT28PD VRSQRT28PS VRSQRT28SD VRSQRT28SS VSCALEFPD VSCALEFPS VSCALEFSD VSCALEFSS
+	VSCATTERDPD VSCATTERDPS VSCATTERPF0DPD VSCATTERPF0DPS VSCATTERPF0QPD VSCATTERPF0QPS
+	VSCATTERPF1DPD VSCATTERPF1DPS VSCATTERPF1QPD VSCATTERPF1QPS VSCATTERQPD VSCATTERQPS VSHUFF32X4
+	VSHUFF64X2 VSHUFI32X4 VSHUFI64X2
+`)
+
+// mnemonicSet returns the names in a list with blanks between them as a set.
+func mnemonicSet(names string) map[string]bool {
+	set := map[string]bool{}
+	for name := range strings.FieldsSeq(names) {
+		set[name] = true
+	}
+	return set
+}
+
+// immShiftMnemonics are the packed shifts that take an immediate count. The VEX form of that takes
+// its source from a register only.
+var immShiftMnemonics = mnemonicSet(`
+	VPSLLW VPSLLD VPSLLQ VPSLLDQ VPSRLW VPSRLD VPSRLQ VPSRLDQ VPSRAW VPSRAD
+`)
+
 var (
 	// textRe matches a TEXT directive and captures the symbol name. Go asm
 	// spells the package qualifier with an interpunct; a bare "." is accepted
@@ -190,6 +246,14 @@ var (
 	maskOperandRe = regexp.MustCompile(`^K[0-7]$`)
 	// xmmOperandRe matches an operand that is exactly an XMM register.
 	xmmOperandRe = regexp.MustCompile(`^X\d+$`)
+	// highOperandRe matches an operand that is exactly one of the XMM and YMM registers
+	// that only EVEX can encode.
+	highOperandRe = regexp.MustCompile(`^[XY](?:1[6-9]|2\d|3[01])$`)
+	// gpOperandRe matches an operand that is exactly a general-purpose register. Go takes g
+	// for R14.
+	gpOperandRe = regexp.MustCompile(`^(?:[A-D]X|[SD]I|[SB]P|R\d+|g)$`)
+	// addressRe matches the start of an operand that is a number without $. That is an address.
+	addressRe = regexp.MustCompile(`^\s*[-+~]?\d`)
 	// fmaRe matches the FMA3 multiply-add family. The set is closed and regular:
 	// an optional N for the negated forms, ADD or SUB, an optional second ADD or
 	// SUB for the alternating VFMADDSUB/VFMSUBADD pair, one of the three operand
@@ -231,12 +295,35 @@ func stripAsmComment(line string) string {
 	return strings.TrimSpace(line)
 }
 
-// hasMaskOperand reports whether any operand is an AVX-512 opmask register.
-func hasMaskOperand(operands string) bool {
+// hasOperand reports whether re matches any single operand.
+func hasOperand(operands string, re *regexp.Regexp) bool {
 	for op := range strings.SplitSeq(operands, ",") {
-		if maskOperandRe.MatchString(strings.TrimSpace(op)) {
+		if re.MatchString(strings.TrimSpace(op)) {
 			return true
 		}
+	}
+	return false
+}
+
+// isEVEXForm reports whether a mnemonic that has VEX forms gets EVEX because of its operands. These
+// are all such forms in Go's assembler besides the ones with a Z register, a mask, a suffix or a
+// register above 15.
+func isEVEXForm(mnem, operands string) bool {
+	first, rest, _ := strings.Cut(operands, ",")
+	first = strings.TrimSpace(first)
+	switch {
+	case immShiftMnemonics[mnem]:
+		// The source is in memory. A count in memory is the first operand. With a second comma in
+		// rest, the number can be an argument of a macro that stands for the count.
+		second, dst, _ := strings.Cut(rest, ",")
+		return strings.Contains(second, "(") || addressRe.MatchString(second) && !strings.Contains(dst, ",")
+	case mnem == "VPERMQ" || mnem == "VPERMPD":
+		// With the indices in a register, the first operand is the source, in a register or in
+		// memory. In the VEX form it is an immediate, which can have parentheses too.
+		return !strings.HasPrefix(first, "$") &&
+			(ymmRe.MatchString(first) || strings.Contains(first, "(") || addressRe.MatchString(first))
+	case strings.HasPrefix(mnem, "VPBROADCAST"):
+		return gpOperandRe.MatchString(first)
 	}
 	return false
 }
@@ -274,8 +361,17 @@ func x86InstrLevel(instr string) (level X86Level, reason string) {
 	if zmmRe.MatchString(operands) {
 		return X86LevelAVX512, "ZMM operand"
 	}
-	if hasMaskOperand(operands) {
+	if hasOperand(operands, maskOperandRe) {
 		return X86LevelAVX512, "opmask operand"
+	}
+	if hasOperand(operands, highOperandRe) {
+		return X86LevelAVX512, "register above 15 (VEX encodes only 0 to 15)"
+	}
+	if evexMnemonics[mnem] {
+		return X86LevelAVX512, "AVX-512-only mnemonic"
+	}
+	if isEVEXForm(mnem, operands) {
+		return X86LevelAVX512, "operands that " + mnem + " takes only in its AVX-512 form"
 	}
 	if avx2Mnemonics[mnem] {
 		return X86LevelAVX2, "AVX2-only mnemonic"

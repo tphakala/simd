@@ -137,9 +137,8 @@ func (k *dispatchKernel) need(use featureUse) {
 // The features of a kernel come from its instructions. Each is spelled like the field of
 // cpu.Features in github.com/tphakala/simd/cpu. On amd64 they are SSE3, SSSE3, SSE41, SSE42, AVX,
 // AVX2, AVX512F, FMA, F16C, AVXVNNI, BMI1, BMI2, LZCNT, POPCNT and PCLMULQDQ, after macro
-// expansion. AVX, AVX2 and AVX-512 are told apart like in ScanX86Source, so an AVX-512 instruction
-// without a Z register, a mask register or a suffix such as .Z counts as AVX or AVX2. A
-// hand-encoded instruction counts as AVX2, or as AVXVNNI if it belongs to that extension.
+// expansion. AVX, AVX2 and AVX-512 are told apart like in ScanX86Source. A hand-encoded
+// instruction counts as AVX2, or as AVXVNNI if it belongs to that extension.
 //
 // An arm64 kernel always needs NEON. FP16, DOTPROD and PMULL come from its WORD directives, which
 // are decoded, and from VPMULL. Macros are not expanded there: what the body of a macro needs counts

@@ -73,6 +73,7 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.X86.AVXVNNI", ""},
 		{"amd64", "VPADDD Y0, Y1, Y2", "cpu.X86.AVX512F", ""},
 		{"amd64", "VPADDD Z0, Z1, Z2", "cpu.X86.AVXVNNI", "[AVX512F]"},
+		{"amd64", "VPSRLD $17, (DI), Y2", "cpu.X86.AVX2", "[AVX512F]"}, // AVX2 has it for a register only
 		{"amd64", "VFMADD231PS Y0, Y1, Y2", "cpu.X86.AVX2", "[FMA]"},
 		{"amd64", "VFMADD231PS Y0, Y1, Y2", "cpu.X86.AVX && cpu.X86.FMA", ""},
 		{"amd64", "VFMADD231PS Z0, Z1, Z2", "cpu.X86.AVX2 && cpu.X86.FMA", "[AVX512F]"},
