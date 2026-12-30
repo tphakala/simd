@@ -3,6 +3,7 @@ package f32
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -409,7 +410,7 @@ func FuzzF32Log(f *testing.F) {
 					if math.Abs(w) > 1e-6 {
 						diff /= math.Abs(w)
 					}
-					if diff > logRelTol32 {
+					if !(diff <= logRelTol32) { // true for a NaN too
 						t.Fatalf("%s[%d](%g): got %v want %v (err %g)", op, i, v[i], g, w, diff)
 					}
 				}
@@ -436,6 +437,14 @@ func FuzzF32Log(f *testing.F) {
 // powAVX).
 func FuzzF32Pow(f *testing.F) {
 	addByteLenSeeds(f)
+	for _, h := range []int{1, 17} { // an exponent, subnormal bases, and as many exponents
+		v := slices.Concat([]float32{0.3}, slices.Repeat([]float32{1e-40}, h), slices.Repeat([]float32{0.4}, h))
+		raw := make([]byte, 0, 4*len(v))
+		for _, x := range v {
+			raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(x))
+		}
+		f.Add(raw)
+	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		v := f32sBits(raw)
 		if len(v) < 3 {
@@ -467,13 +476,8 @@ func FuzzF32Pow(f *testing.F) {
 			if want != 0 && math.Abs(want) < 2.4e-38 {
 				return // subnormal results lose precision gradually
 			}
-			w := float32(want)
-			diff := math.Abs(float64(g - w))
-			if math.Abs(float64(w)) > 1e-6 {
-				diff /= math.Abs(float64(w))
-			}
-			if diff > powRelTol32 {
-				t.Fatalf("%s[%d](%g, %g): got %v want %v (err %g)", op, i, x, pw, g, w, diff)
+			if re := math.Abs(float64(g)/want - 1); !(re <= powRelTol32) {
+				t.Fatalf("%s[%d](%g, %g): got %v want %v (relErr %g)", op, i, x, pw, g, want, re)
 			}
 		}
 

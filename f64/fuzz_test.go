@@ -373,7 +373,7 @@ func FuzzF64Log(f *testing.F) {
 					if math.Abs(w) > 1e-12 {
 						diff /= math.Abs(w)
 					}
-					if diff > logRelTol64 {
+					if !(diff <= logRelTol64) { // true for a NaN too
 						t.Fatalf("%s[%d](%g): got %v want %v (err %g)", op, i, v[i], g, w, diff)
 					}
 				}
@@ -400,6 +400,17 @@ func FuzzF64Log(f *testing.F) {
 // (see powAVX).
 func FuzzF64Pow(f *testing.F) {
 	addByteLenSeeds(f)
+	for _, v := range [][]float64{ // an exponent, subnormal bases, and as many exponents
+		{0.3, 5e-324, -0.7},
+		{0.3, 1e-310, 5e-324, 0.1, -0.7},
+		{0.3, 1e-310, 5e-324, 1, 0x1p-1023, 2, 0.3, 0.1, -0.7, 0.3, 0.4},
+	} {
+		raw := make([]byte, 0, 8*len(v))
+		for _, x := range v {
+			raw = binary.LittleEndian.AppendUint64(raw, math.Float64bits(x))
+		}
+		f.Add(raw)
+	}
 	kernel := cpu.X86.AVX2 && cpu.X86.FMA || cpu.ARM64.NEON
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		v := f64sBits(raw)
@@ -424,12 +435,11 @@ func FuzzF64Pow(f *testing.F) {
 				}
 				return
 			}
-			if x < dblMinNormal64 || math.Abs(pw) > 1<<20 {
-				if g == want && (h < 4 || !kernel) {
-					return // math.Pow computes this slice
-				}
-				// math.Pow is wrong for a subnormal x on amd64, see refLn64, and off by almost
-				// 1e-5 for some x next to 1 with a huge exponent.
+			huge := math.Abs(pw) > 1<<20 // math.Pow is off by almost 1e-5 for some x next to 1
+			if huge && g == want && (h < 4 || !kernel) {
+				return // math.Pow computes this slice
+			}
+			if huge || x < dblMinNormal64 { // math.Pow is wrong for a subnormal x on amd64, see refLn64
 				want = math.Exp(pw * refLn64(x))
 			}
 			if y := pw * refLn64(x); math.Abs(y) > 700 || math.IsNaN(y) {
@@ -440,12 +450,8 @@ func FuzzF64Pow(f *testing.F) {
 			if want != 0 && math.Abs(want) < 4e-308 {
 				return // subnormal results may flush to 0 in the exp core
 			}
-			diff := math.Abs(g - want)
-			if math.Abs(want) > 1e-12 {
-				diff /= math.Abs(want)
-			}
-			if diff > powRelTol64 {
-				t.Fatalf("%s[%d](%g, %g): got %v want %v (err %g)", op, i, x, pw, g, want, diff)
+			if re := math.Abs(g/want - 1); !(re <= powRelTol64) {
+				t.Fatalf("%s[%d](%g, %g): got %v want %v (relErr %g)", op, i, x, pw, g, want, re)
 			}
 		}
 

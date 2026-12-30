@@ -1087,7 +1087,8 @@ func Log10Floored(dst, src []float64, floor float64) {
 // (~3e-6); overflow yields +Inf and underflow 0, as in math.Pow, but a power
 // within that error of either limit can land on the other side of it. math.Pow
 // computes each element that is zero, negative, infinite, or NaN, and all of them
-// if the slice is shorter than one vector or exp is zero or not finite.
+// if the slice is shorter than one vector or exp is zero or not finite. A
+// subnormal base is normalized first, because math.Pow is wrong for one on amd64.
 // Allocation-free and safe for concurrent use on disjoint buffers.
 func Pow(dst, src []float64, exp float64) {
 	n := min(len(dst), len(src))

@@ -775,20 +775,35 @@ func log10Go(dst, src []float64) {
 	}
 }
 
+// powSubnormal64 is x**exp for a positive subnormal x, where math.Pow inherits
+// the error of math.Log on amd64 (see logSubnormScale64). It splits x into two
+// normal factors below 1. Their powers are on the same side of 1, so one can
+// overflow or underflow only if the product does.
+func powSubnormal64(x, exp float64) float64 {
+	return math.Pow(x*logSubnormScale64, exp) * math.Pow(1/logSubnormScale64, exp)
+}
+
 // powGo raises each element to a scalar power: dst[i] = src[i]**exp.
 // Edge cases follow math.Pow (for example pow(x, 0) = 1, pow(negative,
-// non-integer) = NaN, pow(0, negative) = +Inf).
+// non-integer) = NaN, pow(0, negative) = +Inf). A positive subnormal base goes
+// through powSubnormal64.
 func powGo(dst, src []float64, exp float64) {
 	if len(dst) == 0 {
 		return
 	}
 	_ = src[len(dst)-1]
 	for i := range dst {
-		dst[i] = math.Pow(src[i], exp)
+		x := src[i]
+		if x > 0 && x < dblMinNormal64 {
+			dst[i] = powSubnormal64(x, exp)
+			continue
+		}
+		dst[i] = math.Pow(x, exp)
 	}
 }
 
-// powElemGo raises each base to its own exponent: dst[i] = base[i]**exp[i].
+// powElemGo raises each base to its own exponent: dst[i] = base[i]**exp[i], with
+// the edge cases and the subnormal bases of powGo.
 func powElemGo(dst, base, exp []float64) {
 	if len(dst) == 0 {
 		return
@@ -796,7 +811,12 @@ func powElemGo(dst, base, exp []float64) {
 	_ = base[len(dst)-1]
 	_ = exp[len(dst)-1]
 	for i := range dst {
-		dst[i] = math.Pow(base[i], exp[i])
+		x := base[i]
+		if x > 0 && x < dblMinNormal64 {
+			dst[i] = powSubnormal64(x, exp[i])
+			continue
+		}
+		dst[i] = math.Pow(x, exp[i])
 	}
 }
 
