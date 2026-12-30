@@ -20,29 +20,94 @@ const (
 	logLog10E32 = 0.4342944819032518 // 1/ln(10), rounds to 0x3ede5bd9
 )
 
-// powSIMDOK32 reports whether every element is positive and finite, the
-// precondition for the fused exp(p*ln(x)) kernels. Lanes outside that range
-// have math.Pow edge semantics the kernel does not implement (negative bases
-// with integer exponents, signed zeros, infinities, NaN propagation), so the
-// whole call falls back to the exact scalar path.
-func powSIMDOK32(src []float32) bool {
-	for _, x := range src {
-		if !(x > 0 && x <= math.MaxFloat32) {
-			return false
-		}
-	}
-	return true
+// posFinite32 reports whether x is positive and finite, the bases that the fused
+// exp(p*ln(x)) kernels take. The others have math.Pow edge semantics that the kernels do
+// not implement (negative bases with integer exponents, signed zeros, infinities, NaN
+// propagation).
+func posFinite32(x float32) bool {
+	return x > 0 && x <= math.MaxFloat32
 }
 
-// allFinite32 reports whether every element is finite (PowElem exponents).
-func allFinite32(s []float32) bool {
-	for _, x := range s {
-		d := float64(x)
-		if math.IsNaN(d) || math.IsInf(d, 0) {
-			return false
+// finite32 reports whether x is finite, the exponents that the kernels take.
+func finite32(x float32) bool {
+	return x-x == 0
+}
+
+func pow32(dst, src []float32, exp float32) {
+	if !logSIMDOK32(len(dst)) || !finite32(exp) {
+		powGo(dst, src, exp)
+		return
+	}
+	// The look at src[0] spares a slice of zeros, such as the power spectrum of silence,
+	// the scan.
+	if src[0] > 0 && posFiniteSIMD32(src[:len(dst)]) {
+		powSIMD32(dst, src, exp)
+		return
+	}
+	powRuns32(dst, src, exp)
+}
+
+func powElem32(dst, base, exp []float32) {
+	if !logSIMDOK32(len(dst)) {
+		powElemGo(dst, base, exp)
+		return
+	}
+	if base[0] > 0 && posFiniteSIMD32(base[:len(dst)]) && allFiniteSIMD32(exp[:len(dst)]) {
+		powElemSIMD32(dst, base, exp)
+		return
+	}
+	powElemRuns32(dst, base, exp)
+}
+
+// powRunBlock is the number of elements that the vector scans look at in the search for the
+// end of a run.
+const powRunBlock = 16
+
+// powRuns32 is Pow for a slice with bases that the kernel does not take. math.Pow computes
+// those, and the kernel the runs of other bases between them.
+func powRuns32(dst, src []float32, exp float32) {
+	src = src[:len(dst)]
+	atZero := float32(math.Pow(0, float64(exp))) // once, for silence
+	for i := 0; i < len(src); {
+		for ; i < len(src) && !posFinite32(src[i]); i++ {
+			if math.Float32bits(src[i]) == 0 {
+				dst[i] = atZero
+			} else {
+				dst[i] = float32(math.Pow(float64(src[i]), float64(exp)))
+			}
+		}
+		run := i
+		for len(src)-i >= powRunBlock && posFiniteSIMD32(src[i:i+powRunBlock]) {
+			i += powRunBlock
+		}
+		for i < len(src) && posFinite32(src[i]) {
+			i++
+		}
+		if run < i {
+			powSIMD32(dst[run:i], src[run:i], exp)
 		}
 	}
-	return true
+}
+
+// powElemRuns32 is powRuns32 for PowElem, where an exponent that is not finite needs
+// math.Pow too.
+func powElemRuns32(dst, base, exp []float32) {
+	base, exp = base[:len(dst)], exp[:len(dst)]
+	for i := 0; i < len(base); {
+		for ; i < len(base) && !(posFinite32(base[i]) && finite32(exp[i])); i++ {
+			dst[i] = float32(math.Pow(float64(base[i]), float64(exp[i])))
+		}
+		run := i
+		for len(base)-i >= powRunBlock && posFiniteSIMD32(base[i:i+powRunBlock]) && allFiniteSIMD32(exp[i:i+powRunBlock]) {
+			i += powRunBlock
+		}
+		for i < len(base) && posFinite32(base[i]) && finite32(exp[i]) {
+			i++
+		}
+		if run < i {
+			powElemSIMD32(dst[run:i], base[run:i], exp[run:i])
+		}
+	}
 }
 
 // log10FlooredAffineFast32 is Log10FlooredAffine where the kernels run.

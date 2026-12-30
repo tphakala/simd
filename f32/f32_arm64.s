@@ -5296,9 +5296,322 @@ posfinite_neon_done:
     MOVB R0, ret+24(FP)
     RET
 
+// The wide loops of powNEON32 and powElemNEON32 run 16 lanes per pass, as four groups of 4 lanes
+// whose instructions take turns. One group is a single dependency chain that leaves the
+// pipes idle most of the time. Each group does the operations of the 4 lane loop in the
+// same order, so both give the same bits. The groups use V0-V19, five registers each.
+//
+// POW32_LN16 takes positive finite x and leaves ln(x) in V2, V7, V12 and V17. POW32_EXP16 takes
+// y in V0, V5, V10 and V15 and writes exp(y). Constants: V20 = FLT_MIN, V21 = -32.0,
+// V22 = reduction offset, V23 = exponent mask, V24 = 1.0, V25 = 89.0, V26 = -104.0,
+// V27 = 0.5, and pow32neon_mul in V28 and V29.
+#define POW32_CONST16() \
+    MOVD $log32neon_p16<>(SB), R8 \ // p1..p6
+    MOVD $pow32neon_mul<>(SB), R10 \
+    VLD1 (R10), [V28.S4, V29.S4] \ // V28 = 2^32, 1/120, p0, -; V29 = ln2 lo, ln2 hi, log2(e), ln(2)
+    MOVW $0x00800000, R10 \
+    VDUP R10, V20.S4 \ // V20 = FLT_MIN
+    MOVW $0xc2000000, R10 \
+    VDUP R10, V21.S4 \ // V21 = -32.0
+    MOVW $0x3f350000, R10 \
+    VDUP R10, V22.S4 \ // V22 = reduction offset
+    MOVW $0xff800000, R10 \
+    VDUP R10, V23.S4 \ // V23 = exponent mask
+    MOVW $0x3f800000, R10 \
+    VDUP R10, V24.S4 \ // V24 = 1.0
+    MOVW $0x42b20000, R10 \
+    VDUP R10, V25.S4 \ // V25 = 89.0
+    MOVW $0xc2d00000, R10 \
+    VDUP R10, V26.S4 \ // V26 = -104.0
+    MOVW $0x3f000000, R10 \
+    VDUP R10, V27.S4 // V27 = 0.5
+
+#define POW32_LN16() \
+    FMOVQ.P 16(R1), F0 \ // x (positive finite)
+    FMOVQ.P 16(R1), F5 \
+    FMOVQ.P 16(R1), F10 \
+    FMOVQ.P 16(R1), F15 \
+    WORD $0x6ea0e681 \ // FCMGT V1.4S, V20.4S, V0.4S        mask: x < FLT_MIN
+    WORD $0x6ea5e686 \ // FCMGT V6.4S, V20.4S, V5.4S
+    WORD $0x6eaae68b \ // FCMGT V11.4S, V20.4S, V10.4S
+    WORD $0x6eafe690 \ // FCMGT V16.4S, V20.4S, V15.4S
+    WORD $0x4f9c9002 \ // FMUL V2.4S, V0.4S, V28.S[0]       x * 2^32
+    WORD $0x4f9c90a7 \ // FMUL V7.4S, V5.4S, V28.S[0]
+    WORD $0x4f9c914c \ // FMUL V12.4S, V10.4S, V28.S[0]
+    WORD $0x4f9c91f1 \ // FMUL V17.4S, V15.4S, V28.S[0]
+    WORD $0x4e351c23 \ // AND V3.16B, V1.16B, V21.16B       ebias
+    WORD $0x4e351cc8 \ // AND V8.16B, V6.16B, V21.16B
+    WORD $0x4e351d6d \ // AND V13.16B, V11.16B, V21.16B
+    WORD $0x4e351e12 \ // AND V18.16B, V16.16B, V21.16B
+    WORD $0x6e601c41 \ // BSL V1.16B, V2.16B, V0.16B        xs
+    WORD $0x6e651ce6 \ // BSL V6.16B, V7.16B, V5.16B
+    WORD $0x6e6a1d8b \ // BSL V11.16B, V12.16B, V10.16B
+    WORD $0x6e6f1e30 \ // BSL V16.16B, V17.16B, V15.16B
+    WORD $0x6eb68420 \ // SUB V0.4S, V1.4S, V22.4S          tmp
+    WORD $0x6eb684c5 \ // SUB V5.4S, V6.4S, V22.4S
+    WORD $0x6eb6856a \ // SUB V10.4S, V11.4S, V22.4S
+    WORD $0x6eb6860f \ // SUB V15.4S, V16.4S, V22.4S
+    WORD $0x4e371c02 \ // AND V2.16B, V0.16B, V23.16B
+    WORD $0x4e371ca7 \ // AND V7.16B, V5.16B, V23.16B
+    WORD $0x4e371d4c \ // AND V12.16B, V10.16B, V23.16B
+    WORD $0x4e371df1 \ // AND V17.16B, V15.16B, V23.16B
+    WORD $0x6ea28421 \ // SUB V1.4S, V1.4S, V2.4S           bits(m)
+    WORD $0x6ea784c6 \ // SUB V6.4S, V6.4S, V7.4S
+    WORD $0x6eac856b \ // SUB V11.4S, V11.4S, V12.4S
+    WORD $0x6eb18610 \ // SUB V16.4S, V16.4S, V17.4S
+    WORD $0x4f290400 \ // SSHR V0.4S, V0.4S, #23            e (int32)
+    WORD $0x4f2904a5 \ // SSHR V5.4S, V5.4S, #23
+    WORD $0x4f29054a \ // SSHR V10.4S, V10.4S, #23
+    WORD $0x4f2905ef \ // SSHR V15.4S, V15.4S, #23
+    WORD $0x4e21d800 \ // SCVTF V0.4S, V0.4S                e as float32
+    WORD $0x4e21d8a5 \ // SCVTF V5.4S, V5.4S
+    WORD $0x4e21d94a \ // SCVTF V10.4S, V10.4S
+    WORD $0x4e21d9ef \ // SCVTF V15.4S, V15.4S
+    WORD $0x4e23d403 \ // FADD V3.4S, V0.4S, V3.4S          e = e + ebias
+    WORD $0x4e28d4a8 \ // FADD V8.4S, V5.4S, V8.4S
+    WORD $0x4e2dd54d \ // FADD V13.4S, V10.4S, V13.4S
+    WORD $0x4e32d5f2 \ // FADD V18.4S, V15.4S, V18.4S
+    WORD $0x4eb8d421 \ // FSUB V1.4S, V1.4S, V24.4S         z
+    WORD $0x4eb8d4c6 \ // FSUB V6.4S, V6.4S, V24.4S
+    WORD $0x4eb8d56b \ // FSUB V11.4S, V11.4S, V24.4S
+    WORD $0x4eb8d610 \ // FSUB V16.4S, V16.4S, V24.4S
+    FMOVQ (R8), F0 \ // p1
+    FMOVQ (R8), F5 \
+    FMOVQ (R8), F10 \
+    FMOVQ (R8), F15 \
+    WORD $0x4f9c1820 \ // FMLA V0.4S, V1.4S, V28.S[2]       p1 + p0*z
+    WORD $0x4f9c18c5 \ // FMLA V5.4S, V6.4S, V28.S[2]
+    WORD $0x4f9c196a \ // FMLA V10.4S, V11.4S, V28.S[2]
+    WORD $0x4f9c1a0f \ // FMLA V15.4S, V16.4S, V28.S[2]
+    FMOVQ 16(R8), F2 \ // p2
+    FMOVQ 16(R8), F7 \
+    FMOVQ 16(R8), F12 \
+    FMOVQ 16(R8), F17 \
+    WORD $0x4e21cc02 \ // FMLA V2.4S, V0.4S, V1.4S          p2 + acc*z
+    WORD $0x4e26cca7 \ // FMLA V7.4S, V5.4S, V6.4S
+    WORD $0x4e2bcd4c \ // FMLA V12.4S, V10.4S, V11.4S
+    WORD $0x4e30cdf1 \ // FMLA V17.4S, V15.4S, V16.4S
+    FMOVQ 32(R8), F0 \ // p3
+    FMOVQ 32(R8), F5 \
+    FMOVQ 32(R8), F10 \
+    FMOVQ 32(R8), F15 \
+    WORD $0x4e21cc40 \ // FMLA V0.4S, V2.4S, V1.4S          p3 + acc*z
+    WORD $0x4e26cce5 \ // FMLA V5.4S, V7.4S, V6.4S
+    WORD $0x4e2bcd8a \ // FMLA V10.4S, V12.4S, V11.4S
+    WORD $0x4e30ce2f \ // FMLA V15.4S, V17.4S, V16.4S
+    FMOVQ 48(R8), F2 \ // p4
+    FMOVQ 48(R8), F7 \
+    FMOVQ 48(R8), F12 \
+    FMOVQ 48(R8), F17 \
+    WORD $0x4e21cc02 \ // FMLA V2.4S, V0.4S, V1.4S          p4 + acc*z
+    WORD $0x4e26cca7 \ // FMLA V7.4S, V5.4S, V6.4S
+    WORD $0x4e2bcd4c \ // FMLA V12.4S, V10.4S, V11.4S
+    WORD $0x4e30cdf1 \ // FMLA V17.4S, V15.4S, V16.4S
+    FMOVQ 64(R8), F0 \ // p5
+    FMOVQ 64(R8), F5 \
+    FMOVQ 64(R8), F10 \
+    FMOVQ 64(R8), F15 \
+    WORD $0x4e21cc40 \ // FMLA V0.4S, V2.4S, V1.4S          p5 + acc*z
+    WORD $0x4e26cce5 \ // FMLA V5.4S, V7.4S, V6.4S
+    WORD $0x4e2bcd8a \ // FMLA V10.4S, V12.4S, V11.4S
+    WORD $0x4e30ce2f \ // FMLA V15.4S, V17.4S, V16.4S
+    FMOVQ 80(R8), F2 \ // p6
+    FMOVQ 80(R8), F7 \
+    FMOVQ 80(R8), F12 \
+    FMOVQ 80(R8), F17 \
+    WORD $0x4e21cc02 \ // FMLA V2.4S, V0.4S, V1.4S          p6 + acc*z
+    WORD $0x4e26cca7 \ // FMLA V7.4S, V5.4S, V6.4S
+    WORD $0x4e2bcd4c \ // FMLA V12.4S, V10.4S, V11.4S
+    WORD $0x4e30cdf1 \ // FMLA V17.4S, V15.4S, V16.4S
+    FMOVQ (R5), F0 \ // p7
+    FMOVQ (R5), F5 \
+    FMOVQ (R5), F10 \
+    FMOVQ (R5), F15 \
+    WORD $0x4e21cc40 \ // FMLA V0.4S, V2.4S, V1.4S          p7 + acc*z
+    WORD $0x4e26cce5 \ // FMLA V5.4S, V7.4S, V6.4S
+    WORD $0x4e2bcd8a \ // FMLA V10.4S, V12.4S, V11.4S
+    WORD $0x4e30ce2f \ // FMLA V15.4S, V17.4S, V16.4S
+    FMOVQ (R6), F2 \ // p8
+    FMOVQ (R6), F7 \
+    FMOVQ (R6), F12 \
+    FMOVQ (R6), F17 \
+    WORD $0x4e21cc02 \ // FMLA V2.4S, V0.4S, V1.4S          P(z)
+    WORD $0x4e26cca7 \ // FMLA V7.4S, V5.4S, V6.4S
+    WORD $0x4e2bcd4c \ // FMLA V12.4S, V10.4S, V11.4S
+    WORD $0x4e30cdf1 \ // FMLA V17.4S, V15.4S, V16.4S
+    WORD $0x6e21dc20 \ // FMUL V0.4S, V1.4S, V1.4S          zz
+    WORD $0x6e26dcc5 \ // FMUL V5.4S, V6.4S, V6.4S
+    WORD $0x6e2bdd6a \ // FMUL V10.4S, V11.4S, V11.4S
+    WORD $0x6e30de0f \ // FMUL V15.4S, V16.4S, V16.4S
+    WORD $0x6e20dc24 \ // FMUL V4.4S, V1.4S, V0.4S          z^3
+    WORD $0x6e25dcc9 \ // FMUL V9.4S, V6.4S, V5.4S
+    WORD $0x6e2add6e \ // FMUL V14.4S, V11.4S, V10.4S
+    WORD $0x6e2fde13 \ // FMUL V19.4S, V16.4S, V15.4S
+    WORD $0x6e22dc84 \ // FMUL V4.4S, V4.4S, V2.4S          z^3 * P(z)
+    WORD $0x6e27dd29 \ // FMUL V9.4S, V9.4S, V7.4S
+    WORD $0x6e2cddce \ // FMUL V14.4S, V14.4S, V12.4S
+    WORD $0x6e31de73 \ // FMUL V19.4S, V19.4S, V17.4S
+    WORD $0x4ebbcc04 \ // FMLS V4.4S, V0.4S, V27.4S         -= 0.5*zz
+    WORD $0x4ebbcca9 \ // FMLS V9.4S, V5.4S, V27.4S
+    WORD $0x4ebbcd4e \ // FMLS V14.4S, V10.4S, V27.4S
+    WORD $0x4ebbcdf3 \ // FMLS V19.4S, V15.4S, V27.4S
+    WORD $0x4e21d484 \ // FADD V4.4S, V4.4S, V1.4S          lnm
+    WORD $0x4e26d529 \ // FADD V9.4S, V9.4S, V6.4S
+    WORD $0x4e2bd5ce \ // FADD V14.4S, V14.4S, V11.4S
+    WORD $0x4e30d673 \ // FADD V19.4S, V19.4S, V16.4S
+    WORD $0x4f9d9062 \ // FMUL V2.4S, V3.4S, V29.S[0]       e * ln2lo
+    WORD $0x4f9d9107 \ // FMUL V7.4S, V8.4S, V29.S[0]
+    WORD $0x4f9d91ac \ // FMUL V12.4S, V13.4S, V29.S[0]
+    WORD $0x4f9d9251 \ // FMUL V17.4S, V18.4S, V29.S[0]
+    WORD $0x4e24d442 \ // FADD V2.4S, V2.4S, V4.4S          + lnm
+    WORD $0x4e29d4e7 \ // FADD V7.4S, V7.4S, V9.4S
+    WORD $0x4e2ed58c \ // FADD V12.4S, V12.4S, V14.4S
+    WORD $0x4e33d631 \ // FADD V17.4S, V17.4S, V19.4S
+    WORD $0x4fbd1062 \ // FMLA V2.4S, V3.4S, V29.S[1]       ln(x) = that + e * ln2hi
+    WORD $0x4fbd1107 \ // FMLA V7.4S, V8.4S, V29.S[1]
+    WORD $0x4fbd11ac \ // FMLA V12.4S, V13.4S, V29.S[1]
+    WORD $0x4fbd1251 // FMLA V17.4S, V18.4S, V29.S[1]
+
+#define POW32_EXP16() \
+    WORD $0x4eb9f400 \ // FMIN V0.4S, V0.4S, V25.4S
+    WORD $0x4eb9f4a5 \ // FMIN V5.4S, V5.4S, V25.4S
+    WORD $0x4eb9f54a \ // FMIN V10.4S, V10.4S, V25.4S
+    WORD $0x4eb9f5ef \ // FMIN V15.4S, V15.4S, V25.4S
+    WORD $0x4e3af400 \ // FMAX V0.4S, V0.4S, V26.4S
+    WORD $0x4e3af4a5 \ // FMAX V5.4S, V5.4S, V26.4S
+    WORD $0x4e3af54a \ // FMAX V10.4S, V10.4S, V26.4S
+    WORD $0x4e3af5ef \ // FMAX V15.4S, V15.4S, V26.4S
+    WORD $0x4f9d9801 \ // FMUL V1.4S, V0.4S, V29.S[2]       y * log2e
+    WORD $0x4f9d98a6 \ // FMUL V6.4S, V5.4S, V29.S[2]
+    WORD $0x4f9d994b \ // FMUL V11.4S, V10.4S, V29.S[2]
+    WORD $0x4f9d99f0 \ // FMUL V16.4S, V15.4S, V29.S[2]
+    WORD $0x4e218821 \ // FRINTN V1.4S, V1.4S               k
+    WORD $0x4e2188c6 \ // FRINTN V6.4S, V6.4S
+    WORD $0x4e21896b \ // FRINTN V11.4S, V11.4S
+    WORD $0x4e218a10 \ // FRINTN V16.4S, V16.4S
+    WORD $0x4fbd9822 \ // FMUL V2.4S, V1.4S, V29.S[3]       k * ln2
+    WORD $0x4fbd98c7 \ // FMUL V7.4S, V6.4S, V29.S[3]
+    WORD $0x4fbd996c \ // FMUL V12.4S, V11.4S, V29.S[3]
+    WORD $0x4fbd9a11 \ // FMUL V17.4S, V16.4S, V29.S[3]
+    WORD $0x4ea2d400 \ // FSUB V0.4S, V0.4S, V2.4S          r
+    WORD $0x4ea7d4a5 \ // FSUB V5.4S, V5.4S, V7.4S
+    WORD $0x4eacd54a \ // FSUB V10.4S, V10.4S, V12.4S
+    WORD $0x4eb1d5ef \ // FSUB V15.4S, V15.4S, V17.4S
+    WORD $0x4ea1b821 \ // FCVTZS V1.4S, V1.4S               int(k)
+    WORD $0x4ea1b8c6 \ // FCVTZS V6.4S, V6.4S
+    WORD $0x4ea1b96b \ // FCVTZS V11.4S, V11.4S
+    WORD $0x4ea1ba10 \ // FCVTZS V16.4S, V16.4S
+    FMOVQ 32(R7), F3 \ // 1/24
+    WORD $0x4fbc9002 \ // FMUL V2.4S, V0.4S, V28.S[1]       r * 1/120
+    WORD $0x4fbc90a7 \ // FMUL V7.4S, V5.4S, V28.S[1]
+    WORD $0x4fbc914c \ // FMUL V12.4S, V10.4S, V28.S[1]
+    WORD $0x4fbc91f1 \ // FMUL V17.4S, V15.4S, V28.S[1]
+    WORD $0x4e23d442 \ // FADD V2.4S, V2.4S, V3.4S          + 1/24
+    WORD $0x4e23d4e7 \ // FADD V7.4S, V7.4S, V3.4S
+    WORD $0x4e23d58c \ // FADD V12.4S, V12.4S, V3.4S
+    WORD $0x4e23d631 \ // FADD V17.4S, V17.4S, V3.4S
+    FMOVQ 48(R7), F3 \ // 1/6
+    WORD $0x6e20dc42 \ // FMUL V2.4S, V2.4S, V0.4S
+    WORD $0x6e25dce7 \ // FMUL V7.4S, V7.4S, V5.4S
+    WORD $0x6e2add8c \ // FMUL V12.4S, V12.4S, V10.4S
+    WORD $0x6e2fde31 \ // FMUL V17.4S, V17.4S, V15.4S
+    WORD $0x4e23d442 \ // FADD V2.4S, V2.4S, V3.4S          + 1/6
+    WORD $0x4e23d4e7 \ // FADD V7.4S, V7.4S, V3.4S
+    WORD $0x4e23d58c \ // FADD V12.4S, V12.4S, V3.4S
+    WORD $0x4e23d631 \ // FADD V17.4S, V17.4S, V3.4S
+    WORD $0x4f3f0423 \ // SSHR V3.4S, V1.4S, #1             k1 = k >> 1
+    WORD $0x4f3f04c8 \ // SSHR V8.4S, V6.4S, #1
+    WORD $0x4f3f056d \ // SSHR V13.4S, V11.4S, #1
+    WORD $0x4f3f0612 \ // SSHR V18.4S, V16.4S, #1
+    WORD $0x6e20dc42 \ // FMUL V2.4S, V2.4S, V0.4S
+    WORD $0x6e25dce7 \ // FMUL V7.4S, V7.4S, V5.4S
+    WORD $0x6e2add8c \ // FMUL V12.4S, V12.4S, V10.4S
+    WORD $0x6e2fde31 \ // FMUL V17.4S, V17.4S, V15.4S
+    WORD $0x4e3bd442 \ // FADD V2.4S, V2.4S, V27.4S         + 0.5
+    WORD $0x4e3bd4e7 \ // FADD V7.4S, V7.4S, V27.4S
+    WORD $0x4e3bd58c \ // FADD V12.4S, V12.4S, V27.4S
+    WORD $0x4e3bd631 \ // FADD V17.4S, V17.4S, V27.4S
+    WORD $0x6ea38421 \ // SUB V1.4S, V1.4S, V3.4S           k2 = k - k1
+    WORD $0x6ea884c6 \ // SUB V6.4S, V6.4S, V8.4S
+    WORD $0x6ead856b \ // SUB V11.4S, V11.4S, V13.4S
+    WORD $0x6eb28610 \ // SUB V16.4S, V16.4S, V18.4S
+    WORD $0x6e20dc42 \ // FMUL V2.4S, V2.4S, V0.4S
+    WORD $0x6e25dce7 \ // FMUL V7.4S, V7.4S, V5.4S
+    WORD $0x6e2add8c \ // FMUL V12.4S, V12.4S, V10.4S
+    WORD $0x6e2fde31 \ // FMUL V17.4S, V17.4S, V15.4S
+    WORD $0x4e38d442 \ // FADD V2.4S, V2.4S, V24.4S         + 1
+    WORD $0x4e38d4e7 \ // FADD V7.4S, V7.4S, V24.4S
+    WORD $0x4e38d58c \ // FADD V12.4S, V12.4S, V24.4S
+    WORD $0x4e38d631 \ // FADD V17.4S, V17.4S, V24.4S
+    WORD $0x4f375463 \ // SHL V3.4S, V3.4S, #23
+    WORD $0x4f375508 \ // SHL V8.4S, V8.4S, #23
+    WORD $0x4f3755ad \ // SHL V13.4S, V13.4S, #23
+    WORD $0x4f375652 \ // SHL V18.4S, V18.4S, #23
+    WORD $0x6e20dc42 \ // FMUL V2.4S, V2.4S, V0.4S
+    WORD $0x6e25dce7 \ // FMUL V7.4S, V7.4S, V5.4S
+    WORD $0x6e2add8c \ // FMUL V12.4S, V12.4S, V10.4S
+    WORD $0x6e2fde31 \ // FMUL V17.4S, V17.4S, V15.4S
+    WORD $0x4e38d442 \ // FADD V2.4S, V2.4S, V24.4S         exp(r)
+    WORD $0x4e38d4e7 \ // FADD V7.4S, V7.4S, V24.4S
+    WORD $0x4e38d58c \ // FADD V12.4S, V12.4S, V24.4S
+    WORD $0x4e38d631 \ // FADD V17.4S, V17.4S, V24.4S
+    WORD $0x4eb88463 \ // ADD V3.4S, V3.4S, V24.4S          2^k1 bits
+    WORD $0x4eb88508 \ // ADD V8.4S, V8.4S, V24.4S
+    WORD $0x4eb885ad \ // ADD V13.4S, V13.4S, V24.4S
+    WORD $0x4eb88652 \ // ADD V18.4S, V18.4S, V24.4S
+    WORD $0x4f375421 \ // SHL V1.4S, V1.4S, #23
+    WORD $0x4f3754c6 \ // SHL V6.4S, V6.4S, #23
+    WORD $0x4f37556b \ // SHL V11.4S, V11.4S, #23
+    WORD $0x4f375610 \ // SHL V16.4S, V16.4S, #23
+    WORD $0x6e23dc42 \ // FMUL V2.4S, V2.4S, V3.4S          exp(r) * 2^k1
+    WORD $0x6e28dce7 \ // FMUL V7.4S, V7.4S, V8.4S
+    WORD $0x6e2ddd8c \ // FMUL V12.4S, V12.4S, V13.4S
+    WORD $0x6e32de31 \ // FMUL V17.4S, V17.4S, V18.4S
+    WORD $0x4eb88421 \ // ADD V1.4S, V1.4S, V24.4S          2^k2 bits
+    WORD $0x4eb884c6 \ // ADD V6.4S, V6.4S, V24.4S
+    WORD $0x4eb8856b \ // ADD V11.4S, V11.4S, V24.4S
+    WORD $0x4eb88610 \ // ADD V16.4S, V16.4S, V24.4S
+    WORD $0x6e21dc42 \ // FMUL V2.4S, V2.4S, V1.4S          * 2^k2 = exp(y)
+    WORD $0x6e26dce7 \ // FMUL V7.4S, V7.4S, V6.4S
+    WORD $0x6e2bdd8c \ // FMUL V12.4S, V12.4S, V11.4S
+    WORD $0x6e30de31 \ // FMUL V17.4S, V17.4S, V16.4S
+    FMOVQ.P F2, 16(R0) \
+    FMOVQ.P F7, 16(R0) \
+    FMOVQ.P F12, 16(R0) \
+    FMOVQ.P F17, 16(R0)
+
+// func allFiniteNEON(a []float32) bool
+// Reports whether every element is finite, for len(a) >= 4. Without the sign bit, such a
+// float32 has bits up to 0x7f7fffff. The last block overlaps the one before it.
+TEXT ·allFiniteNEON(SB), NOSPLIT, $0-25
+    MOVD a_base+0(FP), R0
+    MOVD a_len+8(FP), R1
+    ADD R1<<2, R0, R2
+    SUB $16, R2
+    FMOVQ (R2), F0                    // last block
+    VADD V0.S4, V0.S4, V0.S4          // V0 = maximum of 2*bits, which drops the sign
+    SUBS $4, R1
+    BLE allfinite_neon_done
+
+allfinite_neon_loop4:
+    FMOVQ.P 16(R0), F1
+    VADD V1.S4, V1.S4, V1.S4
+    VUMAX V1.S4, V0.S4, V0.S4
+    SUBS $4, R1
+    BGT allfinite_neon_loop4
+
+allfinite_neon_done:
+    WORD $0x6eb0a800                  // UMAXV S0, V0.4S
+    FMOVS F0, R3
+    MOVD $0xff000000, R4              // 2*bits(+Inf)
+    CMPW R4, R3
+    CSET LO, R0
+    MOVB R0, ret+24(FP)
+    RET
+
 // func powNEON32(dst, src []float32, exp float32)
 // Fused pow(x, p) = exp(p*ln(x)) for slices whose elements are all positive
-// and finite (the dispatcher guarantees this, see powSIMDOK32). The log core
+// and finite (the dispatcher guarantees this, see posFinite32). The log core
 // matches logNEON32; the exp core matches expNEON except y = p*ln(x) is
 // clamped to [-104, 89] (past ln(MaxFloat32) and ln of the smallest
 // subnormal) and the 2^k reconstruction is split into
@@ -5317,288 +5630,18 @@ TEXT ·powNEON32(SB), NOSPLIT, $0-52
     CMP $16, R3
     BLT pow32_neon_rest
 
-    // Wide loop: 16 lanes per pass, as four groups of 4 lanes whose instructions take
-    // turns. One group is a single dependency chain that leaves the pipes idle most of the
-    // time. Each group does the operations of the 4 lane loop below in the same order, so
-    // both give the same bits. V0-V19 hold the groups, five registers each.
-    MOVD $log32neon_p16<>(SB), R8     // p1..p6
-    MOVD $pow32neon_mul<>(SB), R10
-    VLD1 (R10), [V28.S4, V29.S4]      // V28 = 2^32, 1/120, p0, -; V29 = ln2 lo, ln2 hi, log2(e), ln(2)
+    // Wide loop, see POW32_LN16
+    POW32_CONST16()
     MOVWU exp+48(FP), R10
     VMOV R10, V28.S[3]                // p
-    MOVW $0x00800000, R10
-    VDUP R10, V20.S4                  // V20 = FLT_MIN
-    MOVW $0xc2000000, R10
-    VDUP R10, V21.S4                  // V21 = -32.0
-    MOVW $0x3f350000, R10
-    VDUP R10, V22.S4                  // V22 = reduction offset
-    MOVW $0xff800000, R10
-    VDUP R10, V23.S4                  // V23 = exponent mask
-    MOVW $0x3f800000, R10
-    VDUP R10, V24.S4                  // V24 = 1.0
-    MOVW $0x42b20000, R10
-    VDUP R10, V25.S4                  // V25 = 89.0
-    MOVW $0xc2d00000, R10
-    VDUP R10, V26.S4                  // V26 = -104.0
-    MOVW $0x3f000000, R10
-    VDUP R10, V27.S4                  // V27 = 0.5
 
 pow32_neon_loop16:
-    FMOVQ.P 16(R1), F0                // x (positive finite)
-    FMOVQ.P 16(R1), F5
-    FMOVQ.P 16(R1), F10
-    FMOVQ.P 16(R1), F15
-    WORD $0x6ea0e681                  // FCMGT V1.4S, V20.4S, V0.4S        mask: x < FLT_MIN
-    WORD $0x6ea5e686                  // FCMGT V6.4S, V20.4S, V5.4S
-    WORD $0x6eaae68b                  // FCMGT V11.4S, V20.4S, V10.4S
-    WORD $0x6eafe690                  // FCMGT V16.4S, V20.4S, V15.4S
-    WORD $0x4f9c9002                  // FMUL V2.4S, V0.4S, V28.S[0]       x * 2^32
-    WORD $0x4f9c90a7                  // FMUL V7.4S, V5.4S, V28.S[0]
-    WORD $0x4f9c914c                  // FMUL V12.4S, V10.4S, V28.S[0]
-    WORD $0x4f9c91f1                  // FMUL V17.4S, V15.4S, V28.S[0]
-    WORD $0x4e351c23                  // AND V3.16B, V1.16B, V21.16B       ebias
-    WORD $0x4e351cc8                  // AND V8.16B, V6.16B, V21.16B
-    WORD $0x4e351d6d                  // AND V13.16B, V11.16B, V21.16B
-    WORD $0x4e351e12                  // AND V18.16B, V16.16B, V21.16B
-    WORD $0x6e601c41                  // BSL V1.16B, V2.16B, V0.16B        xs
-    WORD $0x6e651ce6                  // BSL V6.16B, V7.16B, V5.16B
-    WORD $0x6e6a1d8b                  // BSL V11.16B, V12.16B, V10.16B
-    WORD $0x6e6f1e30                  // BSL V16.16B, V17.16B, V15.16B
-    WORD $0x6eb68420                  // SUB V0.4S, V1.4S, V22.4S          tmp
-    WORD $0x6eb684c5                  // SUB V5.4S, V6.4S, V22.4S
-    WORD $0x6eb6856a                  // SUB V10.4S, V11.4S, V22.4S
-    WORD $0x6eb6860f                  // SUB V15.4S, V16.4S, V22.4S
-    WORD $0x4e371c02                  // AND V2.16B, V0.16B, V23.16B
-    WORD $0x4e371ca7                  // AND V7.16B, V5.16B, V23.16B
-    WORD $0x4e371d4c                  // AND V12.16B, V10.16B, V23.16B
-    WORD $0x4e371df1                  // AND V17.16B, V15.16B, V23.16B
-    WORD $0x6ea28421                  // SUB V1.4S, V1.4S, V2.4S           bits(m)
-    WORD $0x6ea784c6                  // SUB V6.4S, V6.4S, V7.4S
-    WORD $0x6eac856b                  // SUB V11.4S, V11.4S, V12.4S
-    WORD $0x6eb18610                  // SUB V16.4S, V16.4S, V17.4S
-    WORD $0x4f290400                  // SSHR V0.4S, V0.4S, #23            e (int32)
-    WORD $0x4f2904a5                  // SSHR V5.4S, V5.4S, #23
-    WORD $0x4f29054a                  // SSHR V10.4S, V10.4S, #23
-    WORD $0x4f2905ef                  // SSHR V15.4S, V15.4S, #23
-    WORD $0x4e21d800                  // SCVTF V0.4S, V0.4S                e as float32
-    WORD $0x4e21d8a5                  // SCVTF V5.4S, V5.4S
-    WORD $0x4e21d94a                  // SCVTF V10.4S, V10.4S
-    WORD $0x4e21d9ef                  // SCVTF V15.4S, V15.4S
-    WORD $0x4e23d403                  // FADD V3.4S, V0.4S, V3.4S          e = e + ebias
-    WORD $0x4e28d4a8                  // FADD V8.4S, V5.4S, V8.4S
-    WORD $0x4e2dd54d                  // FADD V13.4S, V10.4S, V13.4S
-    WORD $0x4e32d5f2                  // FADD V18.4S, V15.4S, V18.4S
-    WORD $0x4eb8d421                  // FSUB V1.4S, V1.4S, V24.4S         z
-    WORD $0x4eb8d4c6                  // FSUB V6.4S, V6.4S, V24.4S
-    WORD $0x4eb8d56b                  // FSUB V11.4S, V11.4S, V24.4S
-    WORD $0x4eb8d610                  // FSUB V16.4S, V16.4S, V24.4S
-    FMOVQ (R8), F0                    // p1
-    FMOVQ (R8), F5
-    FMOVQ (R8), F10
-    FMOVQ (R8), F15
-    WORD $0x4f9c1820                  // FMLA V0.4S, V1.4S, V28.S[2]       p1 + p0*z
-    WORD $0x4f9c18c5                  // FMLA V5.4S, V6.4S, V28.S[2]
-    WORD $0x4f9c196a                  // FMLA V10.4S, V11.4S, V28.S[2]
-    WORD $0x4f9c1a0f                  // FMLA V15.4S, V16.4S, V28.S[2]
-    FMOVQ 16(R8), F2                  // p2
-    FMOVQ 16(R8), F7
-    FMOVQ 16(R8), F12
-    FMOVQ 16(R8), F17
-    WORD $0x4e21cc02                  // FMLA V2.4S, V0.4S, V1.4S          p2 + acc*z
-    WORD $0x4e26cca7                  // FMLA V7.4S, V5.4S, V6.4S
-    WORD $0x4e2bcd4c                  // FMLA V12.4S, V10.4S, V11.4S
-    WORD $0x4e30cdf1                  // FMLA V17.4S, V15.4S, V16.4S
-    FMOVQ 32(R8), F0                  // p3
-    FMOVQ 32(R8), F5
-    FMOVQ 32(R8), F10
-    FMOVQ 32(R8), F15
-    WORD $0x4e21cc40                  // FMLA V0.4S, V2.4S, V1.4S          p3 + acc*z
-    WORD $0x4e26cce5                  // FMLA V5.4S, V7.4S, V6.4S
-    WORD $0x4e2bcd8a                  // FMLA V10.4S, V12.4S, V11.4S
-    WORD $0x4e30ce2f                  // FMLA V15.4S, V17.4S, V16.4S
-    FMOVQ 48(R8), F2                  // p4
-    FMOVQ 48(R8), F7
-    FMOVQ 48(R8), F12
-    FMOVQ 48(R8), F17
-    WORD $0x4e21cc02                  // FMLA V2.4S, V0.4S, V1.4S          p4 + acc*z
-    WORD $0x4e26cca7                  // FMLA V7.4S, V5.4S, V6.4S
-    WORD $0x4e2bcd4c                  // FMLA V12.4S, V10.4S, V11.4S
-    WORD $0x4e30cdf1                  // FMLA V17.4S, V15.4S, V16.4S
-    FMOVQ 64(R8), F0                  // p5
-    FMOVQ 64(R8), F5
-    FMOVQ 64(R8), F10
-    FMOVQ 64(R8), F15
-    WORD $0x4e21cc40                  // FMLA V0.4S, V2.4S, V1.4S          p5 + acc*z
-    WORD $0x4e26cce5                  // FMLA V5.4S, V7.4S, V6.4S
-    WORD $0x4e2bcd8a                  // FMLA V10.4S, V12.4S, V11.4S
-    WORD $0x4e30ce2f                  // FMLA V15.4S, V17.4S, V16.4S
-    FMOVQ 80(R8), F2                  // p6
-    FMOVQ 80(R8), F7
-    FMOVQ 80(R8), F12
-    FMOVQ 80(R8), F17
-    WORD $0x4e21cc02                  // FMLA V2.4S, V0.4S, V1.4S          p6 + acc*z
-    WORD $0x4e26cca7                  // FMLA V7.4S, V5.4S, V6.4S
-    WORD $0x4e2bcd4c                  // FMLA V12.4S, V10.4S, V11.4S
-    WORD $0x4e30cdf1                  // FMLA V17.4S, V15.4S, V16.4S
-    FMOVQ (R5), F0                    // p7
-    FMOVQ (R5), F5
-    FMOVQ (R5), F10
-    FMOVQ (R5), F15
-    WORD $0x4e21cc40                  // FMLA V0.4S, V2.4S, V1.4S          p7 + acc*z
-    WORD $0x4e26cce5                  // FMLA V5.4S, V7.4S, V6.4S
-    WORD $0x4e2bcd8a                  // FMLA V10.4S, V12.4S, V11.4S
-    WORD $0x4e30ce2f                  // FMLA V15.4S, V17.4S, V16.4S
-    FMOVQ (R6), F2                    // p8
-    FMOVQ (R6), F7
-    FMOVQ (R6), F12
-    FMOVQ (R6), F17
-    WORD $0x4e21cc02                  // FMLA V2.4S, V0.4S, V1.4S          P(z)
-    WORD $0x4e26cca7                  // FMLA V7.4S, V5.4S, V6.4S
-    WORD $0x4e2bcd4c                  // FMLA V12.4S, V10.4S, V11.4S
-    WORD $0x4e30cdf1                  // FMLA V17.4S, V15.4S, V16.4S
-    WORD $0x6e21dc20                  // FMUL V0.4S, V1.4S, V1.4S          zz
-    WORD $0x6e26dcc5                  // FMUL V5.4S, V6.4S, V6.4S
-    WORD $0x6e2bdd6a                  // FMUL V10.4S, V11.4S, V11.4S
-    WORD $0x6e30de0f                  // FMUL V15.4S, V16.4S, V16.4S
-    WORD $0x6e20dc24                  // FMUL V4.4S, V1.4S, V0.4S          z^3
-    WORD $0x6e25dcc9                  // FMUL V9.4S, V6.4S, V5.4S
-    WORD $0x6e2add6e                  // FMUL V14.4S, V11.4S, V10.4S
-    WORD $0x6e2fde13                  // FMUL V19.4S, V16.4S, V15.4S
-    WORD $0x6e22dc84                  // FMUL V4.4S, V4.4S, V2.4S          z^3 * P(z)
-    WORD $0x6e27dd29                  // FMUL V9.4S, V9.4S, V7.4S
-    WORD $0x6e2cddce                  // FMUL V14.4S, V14.4S, V12.4S
-    WORD $0x6e31de73                  // FMUL V19.4S, V19.4S, V17.4S
-    WORD $0x4ebbcc04                  // FMLS V4.4S, V0.4S, V27.4S         -= 0.5*zz
-    WORD $0x4ebbcca9                  // FMLS V9.4S, V5.4S, V27.4S
-    WORD $0x4ebbcd4e                  // FMLS V14.4S, V10.4S, V27.4S
-    WORD $0x4ebbcdf3                  // FMLS V19.4S, V15.4S, V27.4S
-    WORD $0x4e21d484                  // FADD V4.4S, V4.4S, V1.4S          lnm
-    WORD $0x4e26d529                  // FADD V9.4S, V9.4S, V6.4S
-    WORD $0x4e2bd5ce                  // FADD V14.4S, V14.4S, V11.4S
-    WORD $0x4e30d673                  // FADD V19.4S, V19.4S, V16.4S
-    WORD $0x4f9d9062                  // FMUL V2.4S, V3.4S, V29.S[0]       e * ln2lo
-    WORD $0x4f9d9107                  // FMUL V7.4S, V8.4S, V29.S[0]
-    WORD $0x4f9d91ac                  // FMUL V12.4S, V13.4S, V29.S[0]
-    WORD $0x4f9d9251                  // FMUL V17.4S, V18.4S, V29.S[0]
-    WORD $0x4e24d442                  // FADD V2.4S, V2.4S, V4.4S          + lnm
-    WORD $0x4e29d4e7                  // FADD V7.4S, V7.4S, V9.4S
-    WORD $0x4e2ed58c                  // FADD V12.4S, V12.4S, V14.4S
-    WORD $0x4e33d631                  // FADD V17.4S, V17.4S, V19.4S
-    WORD $0x4fbd1062                  // FMLA V2.4S, V3.4S, V29.S[1]       ln(x) = that + e * ln2hi
-    WORD $0x4fbd1107                  // FMLA V7.4S, V8.4S, V29.S[1]
-    WORD $0x4fbd11ac                  // FMLA V12.4S, V13.4S, V29.S[1]
-    WORD $0x4fbd1251                  // FMLA V17.4S, V18.4S, V29.S[1]
+    POW32_LN16()
     WORD $0x4fbc9840                  // FMUL V0.4S, V2.4S, V28.S[3]       y = p * ln(x)
     WORD $0x4fbc98e5                  // FMUL V5.4S, V7.4S, V28.S[3]
     WORD $0x4fbc998a                  // FMUL V10.4S, V12.4S, V28.S[3]
     WORD $0x4fbc9a2f                  // FMUL V15.4S, V17.4S, V28.S[3]
-    WORD $0x4eb9f400                  // FMIN V0.4S, V0.4S, V25.4S
-    WORD $0x4eb9f4a5                  // FMIN V5.4S, V5.4S, V25.4S
-    WORD $0x4eb9f54a                  // FMIN V10.4S, V10.4S, V25.4S
-    WORD $0x4eb9f5ef                  // FMIN V15.4S, V15.4S, V25.4S
-    WORD $0x4e3af400                  // FMAX V0.4S, V0.4S, V26.4S
-    WORD $0x4e3af4a5                  // FMAX V5.4S, V5.4S, V26.4S
-    WORD $0x4e3af54a                  // FMAX V10.4S, V10.4S, V26.4S
-    WORD $0x4e3af5ef                  // FMAX V15.4S, V15.4S, V26.4S
-    WORD $0x4f9d9801                  // FMUL V1.4S, V0.4S, V29.S[2]       y * log2e
-    WORD $0x4f9d98a6                  // FMUL V6.4S, V5.4S, V29.S[2]
-    WORD $0x4f9d994b                  // FMUL V11.4S, V10.4S, V29.S[2]
-    WORD $0x4f9d99f0                  // FMUL V16.4S, V15.4S, V29.S[2]
-    WORD $0x4e218821                  // FRINTN V1.4S, V1.4S               k
-    WORD $0x4e2188c6                  // FRINTN V6.4S, V6.4S
-    WORD $0x4e21896b                  // FRINTN V11.4S, V11.4S
-    WORD $0x4e218a10                  // FRINTN V16.4S, V16.4S
-    WORD $0x4fbd9822                  // FMUL V2.4S, V1.4S, V29.S[3]       k * ln2
-    WORD $0x4fbd98c7                  // FMUL V7.4S, V6.4S, V29.S[3]
-    WORD $0x4fbd996c                  // FMUL V12.4S, V11.4S, V29.S[3]
-    WORD $0x4fbd9a11                  // FMUL V17.4S, V16.4S, V29.S[3]
-    WORD $0x4ea2d400                  // FSUB V0.4S, V0.4S, V2.4S          r
-    WORD $0x4ea7d4a5                  // FSUB V5.4S, V5.4S, V7.4S
-    WORD $0x4eacd54a                  // FSUB V10.4S, V10.4S, V12.4S
-    WORD $0x4eb1d5ef                  // FSUB V15.4S, V15.4S, V17.4S
-    WORD $0x4ea1b821                  // FCVTZS V1.4S, V1.4S               int(k)
-    WORD $0x4ea1b8c6                  // FCVTZS V6.4S, V6.4S
-    WORD $0x4ea1b96b                  // FCVTZS V11.4S, V11.4S
-    WORD $0x4ea1ba10                  // FCVTZS V16.4S, V16.4S
-    WORD $0x4fbc9002                  // FMUL V2.4S, V0.4S, V28.S[1]       r * 1/120
-    WORD $0x4fbc90a7                  // FMUL V7.4S, V5.4S, V28.S[1]
-    WORD $0x4fbc914c                  // FMUL V12.4S, V10.4S, V28.S[1]
-    WORD $0x4fbc91f1                  // FMUL V17.4S, V15.4S, V28.S[1]
-    FMOVQ 32(R7), F3                  // 1/24
-    WORD $0x4e23d442                  // FADD V2.4S, V2.4S, V3.4S          + 1/24
-    WORD $0x4e23d4e7                  // FADD V7.4S, V7.4S, V3.4S
-    WORD $0x4e23d58c                  // FADD V12.4S, V12.4S, V3.4S
-    WORD $0x4e23d631                  // FADD V17.4S, V17.4S, V3.4S
-    WORD $0x6e20dc42                  // FMUL V2.4S, V2.4S, V0.4S
-    WORD $0x6e25dce7                  // FMUL V7.4S, V7.4S, V5.4S
-    WORD $0x6e2add8c                  // FMUL V12.4S, V12.4S, V10.4S
-    WORD $0x6e2fde31                  // FMUL V17.4S, V17.4S, V15.4S
-    FMOVQ 48(R7), F3                  // 1/6
-    WORD $0x4e23d442                  // FADD V2.4S, V2.4S, V3.4S          + 1/6
-    WORD $0x4e23d4e7                  // FADD V7.4S, V7.4S, V3.4S
-    WORD $0x4e23d58c                  // FADD V12.4S, V12.4S, V3.4S
-    WORD $0x4e23d631                  // FADD V17.4S, V17.4S, V3.4S
-    WORD $0x4f3f0423                  // SSHR V3.4S, V1.4S, #1             k1 = k >> 1
-    WORD $0x4f3f04c8                  // SSHR V8.4S, V6.4S, #1
-    WORD $0x4f3f056d                  // SSHR V13.4S, V11.4S, #1
-    WORD $0x4f3f0612                  // SSHR V18.4S, V16.4S, #1
-    WORD $0x6e20dc42                  // FMUL V2.4S, V2.4S, V0.4S
-    WORD $0x6e25dce7                  // FMUL V7.4S, V7.4S, V5.4S
-    WORD $0x6e2add8c                  // FMUL V12.4S, V12.4S, V10.4S
-    WORD $0x6e2fde31                  // FMUL V17.4S, V17.4S, V15.4S
-    WORD $0x4e3bd442                  // FADD V2.4S, V2.4S, V27.4S         + 0.5
-    WORD $0x4e3bd4e7                  // FADD V7.4S, V7.4S, V27.4S
-    WORD $0x4e3bd58c                  // FADD V12.4S, V12.4S, V27.4S
-    WORD $0x4e3bd631                  // FADD V17.4S, V17.4S, V27.4S
-    WORD $0x6ea38421                  // SUB V1.4S, V1.4S, V3.4S           k2 = k - k1
-    WORD $0x6ea884c6                  // SUB V6.4S, V6.4S, V8.4S
-    WORD $0x6ead856b                  // SUB V11.4S, V11.4S, V13.4S
-    WORD $0x6eb28610                  // SUB V16.4S, V16.4S, V18.4S
-    WORD $0x6e20dc42                  // FMUL V2.4S, V2.4S, V0.4S
-    WORD $0x6e25dce7                  // FMUL V7.4S, V7.4S, V5.4S
-    WORD $0x6e2add8c                  // FMUL V12.4S, V12.4S, V10.4S
-    WORD $0x6e2fde31                  // FMUL V17.4S, V17.4S, V15.4S
-    WORD $0x4e38d442                  // FADD V2.4S, V2.4S, V24.4S         + 1
-    WORD $0x4e38d4e7                  // FADD V7.4S, V7.4S, V24.4S
-    WORD $0x4e38d58c                  // FADD V12.4S, V12.4S, V24.4S
-    WORD $0x4e38d631                  // FADD V17.4S, V17.4S, V24.4S
-    WORD $0x4f375463                  // SHL V3.4S, V3.4S, #23
-    WORD $0x4f375508                  // SHL V8.4S, V8.4S, #23
-    WORD $0x4f3755ad                  // SHL V13.4S, V13.4S, #23
-    WORD $0x4f375652                  // SHL V18.4S, V18.4S, #23
-    WORD $0x6e20dc42                  // FMUL V2.4S, V2.4S, V0.4S
-    WORD $0x6e25dce7                  // FMUL V7.4S, V7.4S, V5.4S
-    WORD $0x6e2add8c                  // FMUL V12.4S, V12.4S, V10.4S
-    WORD $0x6e2fde31                  // FMUL V17.4S, V17.4S, V15.4S
-    WORD $0x4e38d442                  // FADD V2.4S, V2.4S, V24.4S         exp(r)
-    WORD $0x4e38d4e7                  // FADD V7.4S, V7.4S, V24.4S
-    WORD $0x4e38d58c                  // FADD V12.4S, V12.4S, V24.4S
-    WORD $0x4e38d631                  // FADD V17.4S, V17.4S, V24.4S
-    WORD $0x4eb88463                  // ADD V3.4S, V3.4S, V24.4S          2^k1 bits
-    WORD $0x4eb88508                  // ADD V8.4S, V8.4S, V24.4S
-    WORD $0x4eb885ad                  // ADD V13.4S, V13.4S, V24.4S
-    WORD $0x4eb88652                  // ADD V18.4S, V18.4S, V24.4S
-    WORD $0x4f375421                  // SHL V1.4S, V1.4S, #23
-    WORD $0x4f3754c6                  // SHL V6.4S, V6.4S, #23
-    WORD $0x4f37556b                  // SHL V11.4S, V11.4S, #23
-    WORD $0x4f375610                  // SHL V16.4S, V16.4S, #23
-    WORD $0x6e23dc42                  // FMUL V2.4S, V2.4S, V3.4S          exp(r) * 2^k1
-    WORD $0x6e28dce7                  // FMUL V7.4S, V7.4S, V8.4S
-    WORD $0x6e2ddd8c                  // FMUL V12.4S, V12.4S, V13.4S
-    WORD $0x6e32de31                  // FMUL V17.4S, V17.4S, V18.4S
-    WORD $0x4eb88421                  // ADD V1.4S, V1.4S, V24.4S          2^k2 bits
-    WORD $0x4eb884c6                  // ADD V6.4S, V6.4S, V24.4S
-    WORD $0x4eb8856b                  // ADD V11.4S, V11.4S, V24.4S
-    WORD $0x4eb88610                  // ADD V16.4S, V16.4S, V24.4S
-    WORD $0x6e21dc42                  // FMUL V2.4S, V2.4S, V1.4S          * 2^k2 = exp(y)
-    WORD $0x6e26dce7                  // FMUL V7.4S, V7.4S, V6.4S
-    WORD $0x6e2bdd8c                  // FMUL V12.4S, V12.4S, V11.4S
-    WORD $0x6e30de31                  // FMUL V17.4S, V17.4S, V16.4S
-    FMOVQ.P F2, 16(R0)
-    FMOVQ.P F7, 16(R0)
-    FMOVQ.P F12, 16(R0)
-    FMOVQ.P F17, 16(R0)
-
+    POW32_EXP16()
     SUB $16, R3
     CMP $16, R3
     BGE pow32_neon_loop16
@@ -5610,28 +5653,21 @@ pow32_neon_rest:
 
     // Pow clamp bounds (see the kernel comment)
     MOVW $0x42b20000, R10
-    VMOV R10, V13.S[0]
-    VDUP V13.S[0], V13.S4             // V13 = 89.0
+    VDUP R10, V13.S4                  // V13 = 89.0
     MOVW $0xc2d00000, R10
-    VMOV R10, V14.S[0]
-    VDUP V14.S[0], V14.S4             // V14 = -104.0
+    VDUP R10, V14.S4                  // V14 = -104.0
 
     // Log-core reduction constants (see logNEON32)
     MOVW $0x3f350000, R10
-    VMOV R10, V15.S[0]
-    VDUP V15.S[0], V15.S4             // V15 = reduction offset
+    VDUP R10, V15.S4                  // V15 = reduction offset
     MOVW $0xff800000, R10
-    VMOV R10, V16.S[0]
-    VDUP V16.S[0], V16.S4             // V16 = exponent mask
+    VDUP R10, V16.S4                  // V16 = exponent mask
     MOVW $0x00800000, R10
-    VMOV R10, V17.S[0]
-    VDUP V17.S[0], V17.S4             // V17 = FLT_MIN
+    VDUP R10, V17.S4                  // V17 = FLT_MIN
     MOVW $0x4f800000, R10
-    VMOV R10, V18.S[0]
-    VDUP V18.S[0], V18.S4             // V18 = 2^32
+    VDUP R10, V18.S4                  // V18 = 2^32
     MOVW $0xc2000000, R10
-    VMOV R10, V19.S[0]
-    VDUP V19.S[0], V19.S4             // V19 = -32.0
+    VDUP R10, V19.S4                  // V19 = -32.0
     FMOVS $1.0, F20
     VDUP V20.S[0], V20.S4             // V20 = 1.0
     FMOVS $0.5, F21
@@ -5639,37 +5675,27 @@ pow32_neon_rest:
 
     // Cephes logf ln(2) hi/lo split and log2(e)
     MOVW $0x3f318000, R10
-    VMOV R10, V22.S[0]
-    VDUP V22.S[0], V22.S4             // V22 = ln2 hi
+    VDUP R10, V22.S4                  // V22 = ln2 hi
     MOVW $0xb95e8083, R10
-    VMOV R10, V23.S[0]
-    VDUP V23.S[0], V23.S4             // V23 = ln2 lo
+    VDUP R10, V23.S4                  // V23 = ln2 lo
     MOVW $0x3fb8aa3b, R10
-    VMOV R10, V24.S[0]
-    VDUP V24.S[0], V24.S4             // V24 = log2(e)
+    VDUP R10, V24.S4                  // V24 = log2(e)
 
     // Cephes logf coefficients p0..p6 (p7/p8 from the table)
     MOVW $0x3d9021bb, R10
-    VMOV R10, V25.S[0]
-    VDUP V25.S[0], V25.S4             // V25 = p0
+    VDUP R10, V25.S4                  // V25 = p0
     MOVW $0xbdebd1b8, R10
-    VMOV R10, V26.S[0]
-    VDUP V26.S[0], V26.S4             // V26 = p1
+    VDUP R10, V26.S4                  // V26 = p1
     MOVW $0x3def251a, R10
-    VMOV R10, V27.S[0]
-    VDUP V27.S[0], V27.S4             // V27 = p2
+    VDUP R10, V27.S4                  // V27 = p2
     MOVW $0xbdfe5d4f, R10
-    VMOV R10, V28.S[0]
-    VDUP V28.S[0], V28.S4             // V28 = p3
+    VDUP R10, V28.S4                  // V28 = p3
     MOVW $0x3e11e9bf, R10
-    VMOV R10, V29.S[0]
-    VDUP V29.S[0], V29.S4             // V29 = p4
+    VDUP R10, V29.S4                  // V29 = p4
     MOVW $0xbe2aae50, R10
-    VMOV R10, V30.S[0]
-    VDUP V30.S[0], V30.S4             // V30 = p5
+    VDUP R10, V30.S4                  // V30 = p5
     MOVW $0x3e4cceac, R10
-    VMOV R10, V31.S[0]
-    VDUP V31.S[0], V31.S4             // V31 = p6
+    VDUP R10, V31.S4                  // V31 = p6
 
     LSR $2, R3, R4
     CBZ R4, pow32_neon_scalar
@@ -5860,7 +5886,8 @@ pow32_neon_done:
 // func powElemNEON32(dst, base, exp []float32)
 // Elementwise pow(base[i], exp[i]) = exp(exp[i]*ln(base[i])). Same cores and
 // preconditions as powNEON32 (all bases positive finite, all exponents
-// finite), with the exponent loaded per lane instead of broadcast.
+// finite), with the exponent loaded per lane instead of broadcast. 16 lanes per
+// pass, then 4, then one at a time.
 TEXT ·powElemNEON32(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
@@ -5870,30 +5897,46 @@ TEXT ·powElemNEON32(SB), NOSPLIT, $0-72
     ADD $16, R5, R6                   // p8 base
     MOVD $log32neon_expc<>(SB), R7    // exp-core constant table
 
+    CMP $16, R3
+    BLT powelem32_neon_rest
+
+    // Wide loop, see POW32_LN16
+    POW32_CONST16()
+
+powelem32_neon_loop16:
+    POW32_LN16()
+    FMOVQ.P 16(R2), F3                // exponents (finite)
+    FMOVQ.P 16(R2), F8
+    FMOVQ.P 16(R2), F13
+    FMOVQ.P 16(R2), F18
+    WORD $0x6e23dc40                  // FMUL V0.4S, V2.4S, V3.4S           y = exp[i] * ln(base[i])
+    WORD $0x6e28dce5                  // FMUL V5.4S, V7.4S, V8.4S
+    WORD $0x6e2ddd8a                  // FMUL V10.4S, V12.4S, V13.4S
+    WORD $0x6e32de2f                  // FMUL V15.4S, V17.4S, V18.4S
+    POW32_EXP16()
+    SUB $16, R3
+    CMP $16, R3
+    BGE powelem32_neon_loop16
+    CBZ R3, powelem32_neon_done
+
+powelem32_neon_rest:
     // Pow clamp bounds
     MOVW $0x42b20000, R10
-    VMOV R10, V13.S[0]
-    VDUP V13.S[0], V13.S4             // V13 = 89.0
+    VDUP R10, V13.S4                  // V13 = 89.0
     MOVW $0xc2d00000, R10
-    VMOV R10, V14.S[0]
-    VDUP V14.S[0], V14.S4             // V14 = -104.0
+    VDUP R10, V14.S4                  // V14 = -104.0
 
     // Log-core reduction constants (see logNEON32)
     MOVW $0x3f350000, R10
-    VMOV R10, V15.S[0]
-    VDUP V15.S[0], V15.S4             // V15 = reduction offset
+    VDUP R10, V15.S4                  // V15 = reduction offset
     MOVW $0xff800000, R10
-    VMOV R10, V16.S[0]
-    VDUP V16.S[0], V16.S4             // V16 = exponent mask
+    VDUP R10, V16.S4                  // V16 = exponent mask
     MOVW $0x00800000, R10
-    VMOV R10, V17.S[0]
-    VDUP V17.S[0], V17.S4             // V17 = FLT_MIN
+    VDUP R10, V17.S4                  // V17 = FLT_MIN
     MOVW $0x4f800000, R10
-    VMOV R10, V18.S[0]
-    VDUP V18.S[0], V18.S4             // V18 = 2^32
+    VDUP R10, V18.S4                  // V18 = 2^32
     MOVW $0xc2000000, R10
-    VMOV R10, V19.S[0]
-    VDUP V19.S[0], V19.S4             // V19 = -32.0
+    VDUP R10, V19.S4                  // V19 = -32.0
     FMOVS $1.0, F20
     VDUP V20.S[0], V20.S4             // V20 = 1.0
     FMOVS $0.5, F21
@@ -5901,37 +5944,27 @@ TEXT ·powElemNEON32(SB), NOSPLIT, $0-72
 
     // Cephes logf ln(2) hi/lo split and log2(e)
     MOVW $0x3f318000, R10
-    VMOV R10, V22.S[0]
-    VDUP V22.S[0], V22.S4             // V22 = ln2 hi
+    VDUP R10, V22.S4                  // V22 = ln2 hi
     MOVW $0xb95e8083, R10
-    VMOV R10, V23.S[0]
-    VDUP V23.S[0], V23.S4             // V23 = ln2 lo
+    VDUP R10, V23.S4                  // V23 = ln2 lo
     MOVW $0x3fb8aa3b, R10
-    VMOV R10, V24.S[0]
-    VDUP V24.S[0], V24.S4             // V24 = log2(e)
+    VDUP R10, V24.S4                  // V24 = log2(e)
 
     // Cephes logf coefficients p0..p6 (p7/p8 from the table)
     MOVW $0x3d9021bb, R10
-    VMOV R10, V25.S[0]
-    VDUP V25.S[0], V25.S4             // V25 = p0
+    VDUP R10, V25.S4                  // V25 = p0
     MOVW $0xbdebd1b8, R10
-    VMOV R10, V26.S[0]
-    VDUP V26.S[0], V26.S4             // V26 = p1
+    VDUP R10, V26.S4                  // V26 = p1
     MOVW $0x3def251a, R10
-    VMOV R10, V27.S[0]
-    VDUP V27.S[0], V27.S4             // V27 = p2
+    VDUP R10, V27.S4                  // V27 = p2
     MOVW $0xbdfe5d4f, R10
-    VMOV R10, V28.S[0]
-    VDUP V28.S[0], V28.S4             // V28 = p3
+    VDUP R10, V28.S4                  // V28 = p3
     MOVW $0x3e11e9bf, R10
-    VMOV R10, V29.S[0]
-    VDUP V29.S[0], V29.S4             // V29 = p4
+    VDUP R10, V29.S4                  // V29 = p4
     MOVW $0xbe2aae50, R10
-    VMOV R10, V30.S[0]
-    VDUP V30.S[0], V30.S4             // V30 = p5
+    VDUP R10, V30.S4                  // V30 = p5
     MOVW $0x3e4cceac, R10
-    VMOV R10, V31.S[0]
-    VDUP V31.S[0], V31.S4             // V31 = p6
+    VDUP R10, V31.S4                  // V31 = p6
 
     LSR $2, R3, R4
     CBZ R4, powelem32_neon_scalar

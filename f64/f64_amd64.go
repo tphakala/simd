@@ -3,7 +3,6 @@
 package f64
 
 import (
-	"math"
 	"unsafe"
 
 	"github.com/tphakala/simd/cpu"
@@ -904,27 +903,20 @@ func log10_64(dst, src []float64) {
 	log10Go(dst, src)
 }
 
-func pow64(dst, src []float64, exp float64) {
-	// A zero or non-finite exponent has whole-slice math.Pow semantics
-	// (for example Pow(x, 0) = 1 even for NaN x); keep those exact.
-	if logSIMDOK(len(dst)) && exp != 0 && !math.IsNaN(exp) && !math.IsInf(exp, 0) &&
-		powSIMDOK64(src[:len(dst)]) {
-		powAVX(dst, src, exp)
-		return
-	}
-	powGo(dst, src, exp)
-}
-
-func powElem64(dst, base, exp []float64) {
-	if logSIMDOK(len(dst)) && powSIMDOK64(base[:len(dst)]) && allFinite64(exp[:len(dst)]) {
-		powElemAVX(dst, base, exp)
-		return
-	}
-	powElemGo(dst, base, exp)
-}
+// The names of the kernels for the code in log_dispatch.go.
+func powSIMD64(dst, src []float64, exp float64) { powAVX(dst, src, exp) }
+func powElemSIMD64(dst, base, exp []float64)    { powElemAVX(dst, base, exp) }
+func posFiniteSIMD64(a []float64) bool          { return posFiniteAVX2(a) }
+func allFiniteSIMD64(a []float64) bool          { return allFiniteAVX2(a) }
 
 //go:noescape
 func logAVX(dst, src []float64, k1hi, k1lo, k2 float64)
+
+//go:noescape
+func posFiniteAVX2(a []float64) bool
+
+//go:noescape
+func allFiniteAVX2(a []float64) bool
 
 //go:noescape
 func powAVX(dst, src []float64, exp float64)

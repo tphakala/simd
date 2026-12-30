@@ -3,6 +3,7 @@
 package f64
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -49,44 +50,75 @@ func fillLogInput(rng *rand.Rand, src []float64) {
 	}
 }
 
-// TestLogWideLoopMatchesBlocks checks that the 8 lane loop of the log kernels gives the bits
-// of the loop with fewer lanes, which a call with 4 elements runs, wherever an element lands
-// in the slice. The slices touch a guard page on one side and then on the other, and each
-// length runs into another slice and in place.
-func TestLogWideLoopMatchesBlocks(t *testing.T) {
+// testWideLoopMatchesBlocks checks that the 8 lane loop of a kernel gives the bits of its loop with
+// fewer lanes, which a call with 4 elements runs, wherever an element lands in the slice. The slices
+// touch a guard page on one side and then on the other, and each length runs into another slice and
+// in place. fill writes the input.
+func testWideLoopMatchesBlocks(t *testing.T, fill func(src []float64), kernel func(dst, src []float64)) {
+	t.Helper()
 	const maxN = 35 // four wide passes, and three elements left over
-	rng := rand.New(rand.NewPCG(439, 0))
 	want, block := make([]float64, maxN), make([]float64, 4)
-	check := func(t *testing.T, log func(dst, src []float64), dst, src []float64) {
-		t.Helper()
-		fillLogInput(rng, src)
-		for i, x := range src {
-			for j := range block {
-				block[j] = x
+	for _, side := range memtest.Sides {
+		srcs, dsts := memtest.Guarded[float64](t, side, maxN), memtest.Guarded[float64](t, side, maxN)
+		for n := 8; n <= maxN; n++ {
+			src := memtest.Touching(srcs, side, n)
+			fill(src)
+			for i, x := range src {
+				for j := range block {
+					block[j] = x
+				}
+				kernel(block, block)
+				want[i] = block[0]
 			}
-			log(block, block)
-			want[i] = block[0]
-		}
-		for _, dst := range [][]float64{dst, src} { // in place last
-			log(dst, src)
-			if i, ok := bitsDiff(dst, want[:len(dst)]); !ok {
-				t.Fatalf("n=%d element %d = %#016x, want %#016x", len(dst), i, math.Float64bits(dst[i]), math.Float64bits(want[i]))
+			for _, dst := range [][]float64{memtest.Touching(dsts, side, n), src} { // in place last
+				kernel(dst, src)
+				if i, ok := bitsDiff(dst, want[:n]); !ok {
+					t.Fatalf("n=%d element %d = %#016x, want %#016x", n, i, math.Float64bits(dst[i]), math.Float64bits(want[i]))
+				}
 			}
 		}
 	}
+}
+
+// TestLogWideLoopMatchesBlocks covers the values that the 8 lane loop of the log kernels takes, and
+// those that send a block of 8 to the loop with fewer lanes.
+func TestLogWideLoopMatchesBlocks(t *testing.T) {
+	rng := rand.New(rand.NewPCG(439, 0))
+	fill := func(src []float64) { fillLogInput(rng, src) }
 	for _, k := range []struct {
 		name string
 		log  func(dst, src []float64)
 	}{{"Log", log64}, {"Log2", log2_64}, {"Log10", log10_64}} {
 		t.Run(k.name, func(t *testing.T) {
-			for _, side := range memtest.Sides {
-				srcs, dsts := memtest.Guarded[float64](t, side, maxN), memtest.Guarded[float64](t, side, maxN)
-				for range 40 {
-					for n := 8; n <= maxN; n++ {
-						check(t, k.log, memtest.Touching(dsts, side, n), memtest.Touching(srcs, side, n))
-					}
-				}
+			for range 40 {
+				testWideLoopMatchesBlocks(t, fill, k.log)
 			}
 		})
 	}
+}
+
+// TestPowWideLoopMatchesBlocks covers the 8 lane loop of the pow kernels on arm64. The input of
+// PowElem is also its exponents, so that a lane that takes a value of another one is noticed.
+func TestPowWideLoopMatchesBlocks(t *testing.T) {
+	special := []uint64{1, 0x000fffffffffffff, 0x0010000000000000, 0x3fe6a09dffffffff, 0x3fe6a09e00000000, 0x3ff0000000000000, 0x7fefffffffffffff}
+	rng := rand.New(rand.NewPCG(331, 0))
+	fill := func(src []float64) {
+		for i := range src {
+			src[i] = math.Float64frombits(1 + rng.Uint64N(0x7fefffffffffffff))
+			switch rng.IntN(8) {
+			case 0:
+				src[i] = math.Float64frombits(special[rng.IntN(len(special))])
+			case 1, 2, 3: // 0.7 to 1.4, where no exponent term hides the bits of the polynomial
+				src[i] = math.Float64frombits(0x3fe6a09e00000000 + rng.Uint64N(1<<52))
+			}
+		}
+	}
+	for _, p := range []float64{0.4, 2, -1.7, 40, 300} {
+		t.Run(fmt.Sprintf("Pow/%v", p), func(t *testing.T) {
+			testWideLoopMatchesBlocks(t, fill, func(dst, src []float64) { Pow(dst, src, p) })
+		})
+	}
+	t.Run("PowElem", func(t *testing.T) {
+		testWideLoopMatchesBlocks(t, fill, func(dst, src []float64) { PowElem(dst, src, src) })
+	})
 }

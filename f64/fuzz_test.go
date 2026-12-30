@@ -389,9 +389,9 @@ func FuzzF64Log(f *testing.F) {
 	})
 }
 
-// FuzzF64Pow differentially fuzzes Pow and PowElem against math.Pow for
-// positive finite bases (the SIMD precondition; other inputs dispatch to the
-// scalar path, which is exercised too via the raw exponent). Lanes whose
+// FuzzF64Pow differentially fuzzes Pow and PowElem against math.Pow. Every second base
+// loses its sign, so that most slices mix runs for the kernel with values for math.Pow,
+// and the latter are compared bit for bit. Lanes of the kernel whose
 // |p*ln(x)| lands near the overflow/underflow thresholds (>700) or whose
 // true result is subnormal are skipped: the kernel's relative error can flip
 // the result class there, and subnormal results lose precision gradually
@@ -407,21 +407,23 @@ func FuzzF64Pow(f *testing.F) {
 		rest := v[1:]
 		h := len(rest) / 2
 		base, exps := rest[:h], rest[h:2*h]
-		for i, x := range base {
-			x = math.Abs(x)
-			if !(x > 0 && x <= math.MaxFloat64) {
-				x = 1.5 + float64(i)
-			}
-			base[i] = x
+		for i := 0; i < h; i += 2 {
+			base[i] = math.Abs(base[i])
 		}
 
 		checkLane := func(op string, i int, x, pw, g float64) {
 			want := math.Pow(x, pw)
-			if math.IsNaN(want) {
-				if !math.IsNaN(g) {
-					t.Fatalf("%s[%d](%g, %g): got %v want NaN", op, i, x, pw, g)
+			if !(x > 0 && x <= math.MaxFloat64) || math.Abs(pw) > math.MaxFloat64 {
+				if !bitsEqF64(g, want) {
+					t.Fatalf("%s[%d](%g, %g): got %v want %v (exact)", op, i, x, pw, g, want)
 				}
 				return
+			}
+			if x < dblMinNormal64 {
+				if g == want {
+					return // a slice shorter than one vector
+				}
+				want = math.Exp(pw * refLn64(x)) // math.Pow is wrong here on amd64, see refLn64
 			}
 			if y := pw * refLn64(x); math.Abs(y) > 700 || math.IsNaN(y) {
 				// Near the exact overflow/underflow thresholds the kernel's

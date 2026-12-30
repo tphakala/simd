@@ -3,7 +3,6 @@
 package f64
 
 import (
-	"math"
 	"unsafe"
 
 	"github.com/tphakala/simd/cpu"
@@ -749,27 +748,25 @@ func log10_64(dst, src []float64) {
 	log10Go(dst, src)
 }
 
-func pow64(dst, src []float64, exp float64) {
-	// A zero or non-finite exponent has whole-slice math.Pow semantics
-	// (for example Pow(x, 0) = 1 even for NaN x); keep those exact.
-	if hasNEON && len(dst) >= 2 && exp != 0 && !math.IsNaN(exp) && !math.IsInf(exp, 0) &&
-		powSIMDOK64(src[:len(dst)]) {
-		powNEON64(dst, src, exp)
-		return
-	}
-	powGo(dst, src, exp)
+// logSIMDOK reports whether the pow kernels can run for n elements.
+func logSIMDOK(n int) bool {
+	return hasNEON && n >= 2
 }
 
-func powElem64(dst, base, exp []float64) {
-	if hasNEON && len(dst) >= 2 && powSIMDOK64(base[:len(dst)]) && allFinite64(exp[:len(dst)]) {
-		powElemNEON64(dst, base, exp)
-		return
-	}
-	powElemGo(dst, base, exp)
-}
+// The names of the kernels for the code in log_dispatch.go.
+func powSIMD64(dst, src []float64, exp float64) { powNEON64(dst, src, exp) }
+func powElemSIMD64(dst, base, exp []float64)    { powElemNEON64(dst, base, exp) }
+func posFiniteSIMD64(a []float64) bool          { return posFiniteNEON(a) }
+func allFiniteSIMD64(a []float64) bool          { return allFiniteNEON(a) }
 
 //go:noescape
 func logNEON64(dst, src []float64, k1hi, k1lo, k2 float64)
+
+//go:noescape
+func posFiniteNEON(a []float64) bool
+
+//go:noescape
+func allFiniteNEON(a []float64) bool
 
 //go:noescape
 func powNEON64(dst, src []float64, exp float64)

@@ -3,6 +3,7 @@
 package f32
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -99,4 +100,27 @@ func TestLog10FlooredAffineTail(t *testing.T) {
 	for range 20 {
 		testWideLoopMatchesBlocks(t, fill, func(dst, src []float32) { Log10FlooredAffine(dst, src, 1e-10, 10, -20) })
 	}
+}
+
+// TestPowWideLoopMatchesBlocks covers the 16 lane loop of the pow kernels. The input of
+// PowElem is also its exponents, so that a lane that takes a value of another one is noticed.
+func TestPowWideLoopMatchesBlocks(t *testing.T) {
+	special := []uint32{1, 0x007fffff, 0x00800000, 0x3f3504f3, 0x3f3504f4, 0x3f800000, 0x7f7fffff}
+	rng := rand.New(rand.NewPCG(331, 0))
+	fill := func(src []float32) {
+		for i := range src {
+			src[i] = randomPositive(rng)
+			if rng.IntN(8) == 0 {
+				src[i] = math.Float32frombits(special[rng.IntN(len(special))])
+			}
+		}
+	}
+	for _, p := range []float32{0.4, 2, -1.7, 40, 300} {
+		t.Run(fmt.Sprintf("Pow/%v", p), func(t *testing.T) {
+			testWideLoopMatchesBlocks(t, fill, func(dst, src []float32) { Pow(dst, src, p) })
+		})
+	}
+	t.Run("PowElem", func(t *testing.T) {
+		testWideLoopMatchesBlocks(t, fill, func(dst, src []float32) { PowElem(dst, src, src) })
+	})
 }

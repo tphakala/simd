@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
@@ -275,45 +276,73 @@ func TestPowKnownAndEdge(t *testing.T) {
 	}
 }
 
-// TestPowEdgeLanesSIMDLength repeats the math.Pow edge cases at a length that
-// engages the SIMD body, so the dispatch-level scalar fallback for slices
-// containing non-positive or non-finite bases is exercised.
-func TestPowEdgeLanesSIMDLength(t *testing.T) {
-	src := []float64{2, -2, 0, math.Inf(1), math.NaN(), 4, 0.5, 9, 16, 25}
-	for _, p := range []float64{0.5, 2, -1, 0, math.NaN(), math.Inf(1)} {
-		dst := make([]float64, len(src))
-		Pow(dst, src, p)
-		for i, x := range src {
-			want := math.Pow(x, p)
-			if math.IsNaN(want) || math.IsInf(want, 0) || want == 0 || x <= 0 {
-				if !bitsEqF64(dst[i], want) {
-					t.Errorf("Pow(%v, %v) = %v, want %v (exact class)", x, p, dst[i], want)
-				}
-				continue
-			}
-			if re := relErrF64(dst[i], want); re > powRelTol64 {
-				t.Errorf("Pow(%v, %v) = %v, want %v (relErr %g)", x, p, dst[i], want, re)
-			}
-		}
-	}
+func finiteRef(x float64) bool { return math.Abs(x) <= math.MaxFloat64 }
 
-	// PowElem with non-finite exponent lanes falls back per the same rule.
-	base := []float64{2, 3, 4, 5, 6, 7, 8, 9}
-	expv := []float64{1, 2, math.NaN(), math.Inf(1), math.Inf(-1), 0.5, 0, -2}
-	dst := make([]float64, len(base))
-	PowElem(dst, base, expv)
+// checkPowSpecialValues checks that pow gives an element outside the range of the kernels the result
+// of math.Pow, and that every other one keeps the bits it has in a slice without such elements. The
+// results go into another slice and over each input. Pow is called with exps[0].
+func checkPowSpecialValues(t *testing.T, name string, pow func(dst, base, exps []float64), base, exps []float64) {
+	t.Helper()
+	cleanBase, cleanExps, special := slices.Clone(base), slices.Clone(exps), make([]bool, len(base))
 	for i := range base {
-		want := math.Pow(base[i], expv[i])
-		if math.IsNaN(want) || math.IsInf(want, 0) || want == 0 {
-			if !bitsEqF64(dst[i], want) {
-				t.Errorf("PowElem(%v, %v) = %v, want %v (exact class)", base[i], expv[i], dst[i], want)
-			}
-			continue
+		if !finiteRef(exps[i]) {
+			cleanExps[i], special[i] = 1, true
 		}
-		if re := relErrF64(dst[i], want); re > powRelTol64 {
-			t.Errorf("PowElem(%v, %v) = %v, want %v (relErr %g)", base[i], expv[i], dst[i], want, re)
+		if !finiteRef(base[i]) || base[i] <= 0 {
+			cleanBase[i], special[i] = 1, true
 		}
 	}
+	want := make([]float64, len(base))
+	pow(want, cleanBase, cleanExps)
+	for i, x := range base {
+		if special[i] || len(base) < 2 { // less than one vector on every CPU
+			want[i] = math.Pow(x, exps[i])
+		}
+	}
+	dst, overBase, overExps := make([]float64, len(base)), slices.Clone(base), slices.Clone(exps)
+	pow(dst, base, exps)
+	pow(overBase, overBase, exps)
+	pow(overExps, base, overExps)
+	for where, got := range map[string][]float64{"another slice": dst, "the bases": overBase, "the exponents": overExps} {
+		for i := range got {
+			if !bitsEqF64(got[i], want[i]) {
+				t.Fatalf("%s into %s: bases %v exponents %v: element %d = %v, want %v", name, where, base, exps, i, got[i], want[i])
+			}
+		}
+	}
+}
+
+// TestPowSpecialValues runs checkPowSpecialValues with special values at random places, one element
+// in 2 or in 12, and in slices with more than one block of the search for runs.
+func TestPowSpecialValues(t *testing.T) {
+	inf, nan := math.Inf(1), math.NaN()
+	bases := []float64{0, math.Copysign(0, -1), -2, -0.5, inf, -inf, nan}
+	exponents := []float64{0.4, 3, -1, 0, inf, -inf, nan}
+	scalar := func(dst, base, exps []float64) { Pow(dst, base, exps[0]) }
+	rng := rand.New(rand.NewPCG(331, 1))
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for i := range 400 {
+			n, oneIn := i/8+1, 4+i%2*20
+			if i >= 320 {
+				n, oneIn = 100+i, 200
+			}
+			base, exps := make([]float64, n), make([]float64, n)
+			for j := range base {
+				base[j], exps[j] = math.Exp(4*rng.Float64()-2), 4*rng.Float64()-2
+				switch rng.IntN(oneIn) {
+				case 0:
+					base[j] = bases[rng.IntN(len(bases))]
+				case 1:
+					exps[j] = exponents[rng.IntN(len(exponents))]
+				}
+			}
+			checkPowSpecialValues(t, "PowElem", PowElem, base, exps)
+			for _, p := range exponents {
+				checkPowSpecialValues(t, "Pow", scalar, base, slices.Repeat([]float64{p}, n))
+			}
+		}
+	})
 }
 
 // TestPowOverflowClasses pins the overflow/underflow behavior of the SIMD

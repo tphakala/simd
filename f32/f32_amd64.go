@@ -3,7 +3,6 @@
 package f32
 
 import (
-	"math"
 	"unsafe"
 
 	"github.com/tphakala/simd/cpu"
@@ -1238,28 +1237,20 @@ func log10FlooredAffineSIMD32(dst, src []float32, floor, alpha, beta, k1hi, k1lo
 //go:noescape
 func log10FlooredAffineAVX2(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32)
 
-func pow32(dst, src []float32, exp float32) {
-	// A zero or non-finite exponent has whole-slice math.Pow semantics
-	// (for example Pow(x, 0) = 1 even for NaN x); keep those exact.
-	e := float64(exp)
-	if logSIMDOK32(len(dst)) && exp != 0 && !math.IsNaN(e) && !math.IsInf(e, 0) &&
-		powSIMDOK32(src[:len(dst)]) {
-		powAVX(dst, src, exp)
-		return
-	}
-	powGo(dst, src, exp)
-}
-
-func powElem32(dst, base, exp []float32) {
-	if logSIMDOK32(len(dst)) && powSIMDOK32(base[:len(dst)]) && allFinite32(exp[:len(dst)]) {
-		powElemAVX(dst, base, exp)
-		return
-	}
-	powElemGo(dst, base, exp)
-}
+// The names of the kernels for the code in log_dispatch.go.
+func powSIMD32(dst, src []float32, exp float32) { powAVX(dst, src, exp) }
+func powElemSIMD32(dst, base, exp []float32)    { powElemAVX(dst, base, exp) }
+func posFiniteSIMD32(a []float32) bool          { return posFiniteAVX2(a) }
+func allFiniteSIMD32(a []float32) bool          { return allFiniteAVX2(a) }
 
 //go:noescape
 func logAVX(dst, src []float32, k1hi, k1lo, k2 float32)
+
+//go:noescape
+func posFiniteAVX2(a []float32) bool
+
+//go:noescape
+func allFiniteAVX2(a []float32) bool
 
 //go:noescape
 func powAVX(dst, src []float32, exp float32)

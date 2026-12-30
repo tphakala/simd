@@ -8923,21 +8923,226 @@ log10fa32_special:
     VBLENDVPS Y5, Y4, Y7, Y7
     JMP  log10fa32_store
 
+// func posFiniteAVX2(a []float32) bool
+// Reports whether every element is positive and finite, for len(a) >= 8. Such a float32
+// has bits 1 to 0x7f7fffff, and bits-1 is at least 0x7f7fffff, unsigned, for every other
+// one. The last block overlaps the one before it.
+TEXT ·posFiniteAVX2(SB), NOSPLIT, $0-25
+    MOVQ a_base+0(FP), SI
+    MOVQ a_len+8(FP), CX
+    VPCMPEQD Y2, Y2, Y2                // Y2 = -1
+    VPADDD -32(SI)(CX*4), Y2, Y0       // Y0 = maximum of bits-1, starting with the last block
+    SUBQ $8, CX
+    JLE  posfinite32_done
+
+posfinite32_loop8:
+    VPADDD (SI), Y2, Y1
+    VPMAXUD Y1, Y0, Y0
+    ADDQ $32, SI
+    SUBQ $8, CX
+    JGT  posfinite32_loop8
+
+posfinite32_done:
+    MOVL $0x7f7ffffe, AX
+    VMOVD AX, X1
+    VPBROADCASTD X1, Y1
+    VPMINUD Y1, Y0, Y1
+    VPCMPEQD Y1, Y0, Y0                // lanes that are not above it
+    VMOVMSKPS Y0, AX
+    CMPL AX, $0xff
+    SETEQ ret+24(FP)
+    VZEROUPPER
+    RET
+
+// func allFiniteAVX2(a []float32) bool
+// Reports whether every element is finite, for len(a) >= 8. x - x is +0 for a finite x
+// and NaN for any other one. The last block overlaps the one before it.
+TEXT ·allFiniteAVX2(SB), NOSPLIT, $0-25
+    MOVQ a_base+0(FP), SI
+    MOVQ a_len+8(FP), CX
+    VMOVUPS -32(SI)(CX*4), Y0          // last block
+    VSUBPS Y0, Y0, Y0                  // Y0 = or of all differences
+    SUBQ $8, CX
+    JLE  allfinite32_done
+
+allfinite32_loop8:
+    VMOVUPS (SI), Y1
+    VSUBPS Y1, Y1, Y1
+    VORPS Y1, Y0, Y0
+    ADDQ $32, SI
+    SUBQ $8, CX
+    JGT  allfinite32_loop8
+
+allfinite32_done:
+    VPTEST Y0, Y0
+    SETEQ ret+24(FP)
+    VZEROUPPER
+    RET
+
+// The wide loops of powAVX and powElemAVX run 16 lanes per pass, as two groups of 8 lanes
+// whose instructions take turns. Each group does the operations of the 8 lane loop in the
+// same order, so both give the same bits. The groups use Y0-Y9, five registers each.
+//
+// POW32_LN16 takes positive finite x and leaves ln(x) in Y4 and Y9. POW32_EXP16 takes y in
+// Y0 and Y5 and writes exp(y). Constants: Y10 = 1.0, Y11 = reduction offset,
+// Y12 = 0xff800000, Y13 = 0.5, Y14 = rounding magic.
+#define POW32_LN16() \
+    VMOVUPS (SI), Y0 \ // x
+    VMOVUPS 32(SI), Y5 \
+    VCMPPS $17, log32_fltmin<>(SB), Y0, Y1 \
+    VCMPPS $17, log32_fltmin<>(SB), Y5, Y6 \
+    VMULPS log32_two32<>(SB), Y0, Y2 \
+    VMULPS log32_two32<>(SB), Y5, Y7 \
+    VBLENDVPS Y1, Y2, Y0, Y0 \ // subnormals pre-scaled
+    VBLENDVPS Y6, Y7, Y5, Y5 \
+    VANDPS log32_negsc<>(SB), Y1, Y4 \ // ebias
+    VANDPS log32_negsc<>(SB), Y6, Y9 \
+    VPSUBD Y11, Y0, Y2 \ // tmp
+    VPSUBD Y11, Y5, Y7 \
+    VPAND Y12, Y2, Y1 \
+    VPAND Y12, Y7, Y6 \
+    VPSUBD Y1, Y0, Y0 \ // m
+    VPSUBD Y6, Y5, Y5 \
+    VPSRAD $23, Y2, Y2 \
+    VPSRAD $23, Y7, Y7 \
+    VCVTDQ2PS Y2, Y2 \
+    VCVTDQ2PS Y7, Y7 \
+    VADDPS Y4, Y2, Y2 \ // e
+    VADDPS Y9, Y7, Y7 \
+    VSUBPS Y10, Y0, Y0 \ // z = m - 1
+    VSUBPS Y10, Y5, Y5 \
+    VMULPS Y0, Y0, Y1 \ // zz
+    VMULPS Y5, Y5, Y6 \
+    VMOVUPS log32_p0<>(SB), Y3 \
+    VMOVUPS log32_p0<>(SB), Y8 \
+    VFMADD213PS log32_p1<>(SB), Y0, Y3 \
+    VFMADD213PS log32_p1<>(SB), Y5, Y8 \
+    VFMADD213PS log32_p2<>(SB), Y0, Y3 \
+    VFMADD213PS log32_p2<>(SB), Y5, Y8 \
+    VFMADD213PS log32_p3<>(SB), Y0, Y3 \
+    VFMADD213PS log32_p3<>(SB), Y5, Y8 \
+    VFMADD213PS log32_p4<>(SB), Y0, Y3 \
+    VFMADD213PS log32_p4<>(SB), Y5, Y8 \
+    VFMADD213PS log32_p5<>(SB), Y0, Y3 \
+    VFMADD213PS log32_p5<>(SB), Y5, Y8 \
+    VFMADD213PS log32_p6<>(SB), Y0, Y3 \
+    VFMADD213PS log32_p6<>(SB), Y5, Y8 \
+    VFMADD213PS log32_p7<>(SB), Y0, Y3 \
+    VFMADD213PS log32_p7<>(SB), Y5, Y8 \
+    VFMADD213PS log32_p8<>(SB), Y0, Y3 \ // P(z)
+    VFMADD213PS log32_p8<>(SB), Y5, Y8 \
+    VMULPS Y0, Y1, Y4 \ // z^3
+    VMULPS Y5, Y6, Y9 \
+    VMULPS Y4, Y3, Y3 \
+    VMULPS Y9, Y8, Y8 \
+    VFNMADD231PS Y13, Y1, Y3 \ // -= 0.5*zz
+    VFNMADD231PS Y13, Y6, Y8 \
+    VADDPS Y0, Y3, Y3 \ // lnm
+    VADDPS Y5, Y8, Y8 \
+    VMULPS log32_ln2lo<>(SB), Y2, Y4 \ // e*ln2lo
+    VMULPS log32_ln2lo<>(SB), Y7, Y9 \
+    VADDPS Y3, Y4, Y4 \
+    VADDPS Y8, Y9, Y9 \
+    VFMADD231PS log32_ln2hi<>(SB), Y2, Y4 \ // ln(x)
+    VFMADD231PS log32_ln2hi<>(SB), Y7, Y9
+
+#define POW32_EXP16() \
+    VMINPS log32_powclamp_hi<>(SB), Y0, Y0 \
+    VMINPS log32_powclamp_hi<>(SB), Y5, Y5 \
+    VMAXPS log32_powclamp_lo<>(SB), Y0, Y0 \
+    VMAXPS log32_powclamp_lo<>(SB), Y5, Y5 \
+    VMULPS exp_log2e<>(SB), Y0, Y1 \
+    VMULPS exp_log2e<>(SB), Y5, Y6 \
+    VADDPS Y14, Y1, Y1 \
+    VADDPS Y14, Y6, Y6 \
+    VSUBPS Y14, Y1, Y1 \ // k
+    VSUBPS Y14, Y6, Y6 \
+    VMULPS exp_ln2<>(SB), Y1, Y2 \
+    VMULPS exp_ln2<>(SB), Y6, Y7 \
+    VSUBPS Y2, Y0, Y0 \ // r
+    VSUBPS Y7, Y5, Y5 \
+    VMULPS exp_c5<>(SB), Y0, Y3 \
+    VMULPS exp_c5<>(SB), Y5, Y8 \
+    VADDPS exp_c4<>(SB), Y3, Y3 \
+    VADDPS exp_c4<>(SB), Y8, Y8 \
+    VMULPS Y0, Y3, Y3 \
+    VMULPS Y5, Y8, Y8 \
+    VADDPS exp_c3<>(SB), Y3, Y3 \
+    VADDPS exp_c3<>(SB), Y8, Y8 \
+    VMULPS Y0, Y3, Y3 \
+    VMULPS Y5, Y8, Y8 \
+    VADDPS Y13, Y3, Y3 \
+    VADDPS Y13, Y8, Y8 \
+    VMULPS Y0, Y3, Y3 \
+    VMULPS Y5, Y8, Y8 \
+    VADDPS Y10, Y3, Y3 \
+    VADDPS Y10, Y8, Y8 \
+    VMULPS Y0, Y3, Y3 \
+    VMULPS Y5, Y8, Y8 \
+    VADDPS Y10, Y3, Y3 \ // exp(r)
+    VADDPS Y10, Y8, Y8 \
+    VCVTPS2DQ Y1, Y1 \ // int(k)
+    VCVTPS2DQ Y6, Y6 \
+    VPSRAD $1, Y1, Y4 \ // k1 = k >> 1
+    VPSRAD $1, Y6, Y9 \
+    VPSUBD Y4, Y1, Y1 \ // k2 = k - k1
+    VPSUBD Y9, Y6, Y6 \
+    VPSLLD $23, Y4, Y4 \
+    VPSLLD $23, Y9, Y9 \
+    VPADDD Y10, Y4, Y4 \ // 2^k1 bits
+    VPADDD Y10, Y9, Y9 \
+    VPSLLD $23, Y1, Y1 \
+    VPSLLD $23, Y6, Y6 \
+    VPADDD Y10, Y1, Y1 \ // 2^k2 bits
+    VPADDD Y10, Y6, Y6 \
+    VMULPS Y4, Y3, Y3 \
+    VMULPS Y9, Y8, Y8 \
+    VMULPS Y1, Y3, Y3 \ // exp(y)
+    VMULPS Y6, Y8, Y8 \
+    VMOVUPS Y3, (DX) \
+    VMOVUPS Y8, 32(DX)
+
 // func powAVX(dst, src []float32, exp float32)
 // Fused pow(x, p) = exp(p*ln(x)) for slices whose elements are all positive
-// and finite (the dispatcher guarantees this, see powSIMDOK32). The log core
+// and finite (the dispatcher guarantees this, see posFinite32). The log core
 // matches logAVX (constants from memory instead of registers); the exp core
 // matches expAVX except y = p*ln(x) is clamped to [-104, 89] (past
 // ln(MaxFloat32) and ln of the smallest subnormal) and the 2^k
 // reconstruction is split into 2^(k>>1) * 2^(k-(k>>1)), so overflow goes to
 // +Inf and underflow degrades gradually through subnormals to 0, matching
 // math.Pow's result classes. Accuracy is ~1.4e-5 relative (log error
-// amplified by |y|, then the exp polynomial). Requires AVX2 and FMA.
+// amplified by |y|, then the exp polynomial). Requires AVX2 and FMA. 16 lanes
+// per pass, then 8, then one at a time.
 TEXT ·powAVX(SB), NOSPLIT, $0-52
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ src_base+24(FP), SI
 
+    CMPQ CX, $16
+    JLT  pow32_rest
+
+    // Wide loop, see POW32_LN16
+    VMOVUPS exp_one<>(SB), Y10         // Y10 = 1.0
+    VMOVUPS log32_off<>(SB), Y11       // Y11 = reduction offset
+    VMOVUPS log32_expmask<>(SB), Y12   // Y12 = 0xff800000
+    VMOVUPS exp_half<>(SB), Y13        // Y13 = 0.5
+    VMOVUPS exp_magic<>(SB), Y14       // Y14 = rounding magic
+    VBROADCASTSS exp+48(FP), Y15       // Y15 = p
+
+pow32_loop16:
+    POW32_LN16()
+    VMULPS Y15, Y4, Y0                 // y = p*ln(x)
+    VMULPS Y15, Y9, Y5
+    POW32_EXP16()
+    ADDQ $64, SI
+    ADDQ $64, DX
+    SUBQ $16, CX
+    CMPQ CX, $16
+    JGE  pow32_loop16
+    TESTQ CX, CX
+    JZ   pow32_done
+
+pow32_rest:
     // Exp-core constants in registers (the log core uses memory operands).
     // The low 128 bits (X7-X15) are reused by the scalar remainder path.
     VBROADCASTSS exp+48(FP), Y7        // Y7 = p
@@ -9128,13 +9333,39 @@ pow32_done:
 // func powElemAVX(dst, base, exp []float32)
 // Elementwise pow(base[i], exp[i]) = exp(exp[i]*ln(base[i])). Same cores and
 // preconditions as powAVX (all bases positive finite, all exponents finite),
-// with the exponent loaded per lane instead of broadcast.
+// with the exponent loaded per lane instead of broadcast. 16 lanes per pass,
+// then 8, then one at a time.
 TEXT ·powElemAVX(SB), NOSPLIT, $0-72
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ base_base+24(FP), SI
     MOVQ exp_base+48(FP), DI
 
+    CMPQ CX, $16
+    JLT  powelem32_rest
+
+    // Wide loop, see POW32_LN16
+    VMOVUPS exp_one<>(SB), Y10         // Y10 = 1.0
+    VMOVUPS log32_off<>(SB), Y11       // Y11 = reduction offset
+    VMOVUPS log32_expmask<>(SB), Y12   // Y12 = 0xff800000
+    VMOVUPS exp_half<>(SB), Y13        // Y13 = 0.5
+    VMOVUPS exp_magic<>(SB), Y14       // Y14 = rounding magic
+
+powelem32_loop16:
+    POW32_LN16()
+    VMULPS (DI), Y4, Y0                // y = exp[i]*ln(base[i])
+    VMULPS 32(DI), Y9, Y5
+    POW32_EXP16()
+    ADDQ $64, SI
+    ADDQ $64, DI
+    ADDQ $64, DX
+    SUBQ $16, CX
+    CMPQ CX, $16
+    JGE  powelem32_loop16
+    TESTQ CX, CX
+    JZ   powelem32_done
+
+powelem32_rest:
     VMOVUPS exp_c5<>(SB), Y8           // Y8 = 1/120
     VMOVUPS exp_c4<>(SB), Y9           // Y9 = 1/24
     VMOVUPS exp_c3<>(SB), Y10          // Y10 = 1/6
