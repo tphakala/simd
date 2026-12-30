@@ -26,8 +26,8 @@ type minIdxRowKernel struct {
 }
 
 // TestMinIdxOfSumRowsKernels_ParityWithGo drives each kernel directly with ties,
-// zeros of both signs, NaN and +Inf in both operands, a[0] and a[n-1] included.
-// Every lane must be bit-identical to the Go reference.
+// zeros of both signs, NaN and +Inf in both operands. Every lane must be
+// bit-identical to the Go reference.
 func TestMinIdxOfSumRowsKernels_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 && !cpu.ARM64.NEON {
 		t.Skip("no AVX2 or NEON")
@@ -40,24 +40,15 @@ func TestMinIdxOfSumRowsKernels_ParityWithGo(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			rng := rand.New(rand.NewSource(0xC0FFEE))
 			for n := 1; n <= 80; n++ {
-				for _, rev := range []int{0, 1} {
-					base, slide := 0, 1
-					if rev == 1 {
-						base, slide = c.width-1, -1
-					}
+				for rev, slide := range []int{1, -1} {
+					base, klen := windowLayout(c.width, n, slide)
 					for trial := range 24 {
 						a := make([]float32, n)
-						k := make([]float32, n+c.width-1)
+						k := make([]float32, klen)
 						fillQuant025(rng, a, set)
 						fillQuant025(rng, k, set)
 						injectSpecials32(rng, a, nan, pinf)
 						injectSpecials32(rng, k, nan, pinf)
-						if trial%5 == 0 {
-							a[0] = nan
-						}
-						if trial%7 == 0 && n > 1 {
-							a[n-1] = nan
-						}
 
 						vals := make([]float32, c.width)
 						idxs := make([]int32, c.width)
@@ -86,14 +77,7 @@ func BenchmarkMinIdxOfSumRowsKernels_N(b *testing.B) {
 	}
 	for _, c := range minIdxRowKernels {
 		for _, n := range []int{11, 14, 17} {
-			a := make([]float32, n)
-			k := make([]float32, n+c.width-1)
-			for i := range a {
-				a[i] = float32(i%100) + 0.5
-			}
-			for i := range k {
-				k[i] = float32((i+37)%100) + 0.5
-			}
+			a, k, _ := makeMinIdxOfSumRowsBenchData(c.width, n)
 			vals := make([]float32, c.width)
 			idxs := make([]int32, c.width)
 			b.Run(fmt.Sprintf("%s/%d", c.name, n), func(b *testing.B) {

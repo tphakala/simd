@@ -348,29 +348,11 @@ func maxIdx32(a []float32) int {
 	return maxIdxGo(a)
 }
 
-// Rows per call of the MinIdxOfSumRows kernels. Each width is also the smallest row
-// count whose last rows a block of that width can cover.
-const (
-	minIdxRows16 = 16
-	minIdxRows8  = 8
-	minIdxRows4  = 4
-
-	minIdxOverlap = 2 // fewest leftover rows for which a block over the last rows pays off
-)
-
 // minIdxOfSumRows32 runs the sliding-window shapes (slide +1 and -1) through the
-// AVX2 kernels in blocks of 16, 8 and 4 rows. Other slides, fewer than 4 rows and
-// a CPU without AVX2 take the Go reference; there is no SSE2 kernel on purpose. All
-// paths are bit-identical (see minIdxOfSumRows8AVX2).
-//
-// Rows left over behind the full blocks go to a block over the last rows of the
-// call, which recomputes some finished rows. Its cost does not depend on how many
-// of its rows are new, so it runs when it replaces more rows than the next narrower
-// block can take, or at least 2 for the narrowest block. A single row is cheaper in
-// Go: covering it with a block cost 10% at 17x17 (#161). Rows are independent, so
-// computing one twice gives the same bits, and its window is already validated. The
-// exception is dst over node (see valsAliasNode): no block overlaps then, but 4 or
-// more leftover rows still go to a narrower full block.
+// AVX2 kernels in blocks of 16, 8 and 4 rows, and leftover rows as minIdxOverlap
+// describes. Other slides, fewer than 4 rows and a CPU without AVX2 take the Go
+// reference; there is no SSE2 kernel on purpose. All paths are bit-identical (see
+// minIdxOfSumRows8AVX2).
 func minIdxOfSumRows32(vals []float32, idxs []int32, node, a, k []float32, base, slide int, limit, sentinel float32) {
 	if m := len(vals); hasAVX2 && m >= minIdxRows4 && (slide == 1 || slide == -1) {
 		rev := 0
@@ -382,18 +364,17 @@ func minIdxOfSumRows32(vals []float32, idxs []int32, node, a, k []float32, base,
 			minIdxOfSumRows16AVX2(&vals[r], &idxs[r], &a[0], len(a), &k[minIdxBlockOff(base, slide, r, minIdxRows16)], rev, nodePtr(node, r), limit, sentinel)
 		}
 		if m-r >= minIdxOverlap {
-			overlap := !valsAliasNode(vals, node)
-			if m-r > minIdxRows16/2 && m >= minIdxRows16 && overlap {
+			if m-r > minIdxRows16/2 && m >= minIdxRows16 && !valsAliasNode(vals, node) {
 				r = m - minIdxRows16
 				minIdxOfSumRows16AVX2(&vals[r], &idxs[r], &a[0], len(a), &k[minIdxBlockOff(base, slide, r, minIdxRows16)], rev, nodePtr(node, r), limit, sentinel)
 				return
 			}
-			for m-r >= minIdxRows8 || m-r > minIdxRows8/2 && m >= minIdxRows8 && overlap {
+			for m-r >= minIdxRows8 || m-r > minIdxRows8/2 && m >= minIdxRows8 && !valsAliasNode(vals, node) {
 				r = min(r, m-minIdxRows8)
 				minIdxOfSumRows8AVX2(&vals[r], &idxs[r], &a[0], len(a), &k[minIdxBlockOff(base, slide, r, minIdxRows8)], rev, nodePtr(node, r), limit, sentinel)
 				r += minIdxRows8
 			}
-			for m-r >= minIdxRows4 || m-r >= minIdxOverlap && overlap {
+			for m-r >= minIdxRows4 || m-r >= minIdxOverlap && !valsAliasNode(vals, node) {
 				r = min(r, m-minIdxRows4)
 				minIdxOfSumRows4AVX2(&vals[r], &idxs[r], &a[0], len(a), &k[minIdxBlockOff(base, slide, r, minIdxRows4)], rev, nodePtr(node, r), limit, sentinel)
 				r += minIdxRows4

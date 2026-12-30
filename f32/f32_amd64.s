@@ -10034,8 +10034,7 @@ minidxofsumrows8_avx2_write:
 
 // func minIdxOfSumRows4AVX2(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
 // The 4-wide (XMM) sibling of minIdxOfSumRows8AVX2: same lane-per-row argmin-of-
-// sum, for calls of 4 to 7 rows and for 2 to 4 rows left over behind wider blocks
-// (11 rows are 8+4, 18 are 16+4, where the second block overlaps the first).
+// sum, four rows per block.
 // The k union is n+3 wide; rev == 1 reverses the four lanes with VPERMILPS imm
 // [3,2,1,0]. This kernel is VEX.128-only (no YMM touched), so VZEROUPPER is not
 // required before RET. The fused epilogue (node != nil) is the 4-lane form of
@@ -10121,10 +10120,8 @@ TEXT ·minIdxOfSumRows16AVX2(SB), NOSPLIT, $0-64
 
     // Candidate 0: bestVal = a[0] + k[0:16], bestIdx = 0, curIdx = 0.
     VBROADCASTSS (SI), Y3
-    VMOVUPS (DI), Y2
-    VMOVUPS 32(DI), Y10
-    VADDPS Y2, Y3, Y0
-    VADDPS Y10, Y3, Y8
+    VADDPS (DI), Y3, Y0
+    VADDPS 32(DI), Y3, Y8
     VPXOR Y1, Y1, Y1
     VPXOR Y9, Y9, Y9
     VPXOR Y6, Y6, Y6
@@ -10136,10 +10133,8 @@ minidxofsumrows16_avx2_loop:
     ADDQ $4, SI
     ADDQ $4, DI
     VBROADCASTSS (SI), Y3          // dup(a[i])
-    VMOVUPS (DI), Y2               // k[i:i+8]
-    VMOVUPS 32(DI), Y10            // k[i+8:i+16]
-    VADDPS Y2, Y3, Y4              // cand = a[i] + kv
-    VADDPS Y10, Y3, Y11
+    VADDPS (DI), Y3, Y4            // cand = a[i] + k[i:i+8]
+    VADDPS 32(DI), Y3, Y11         // a[i] + k[i+8:i+16]
     VPADDD Y7, Y6, Y6              // curIdx++ (before the selects read it)
     VCMPPS $0x11, Y0, Y4, Y5       // mask (cand LT_OQ best)
     VCMPPS $0x11, Y8, Y11, Y12

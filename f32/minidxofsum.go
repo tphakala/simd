@@ -176,7 +176,24 @@ const (
 	// convolveMaxProducts). If minIdxMinRows rows have more sums than that, every part but the last has
 	// that many rows and takes longer.
 	minIdxMaxSums = 1 << 16
-	minIdxMinRows = 16 // the rows of the widest block, minIdxOfSumRows16AVX2
+	minIdxMinRows = minIdxRows16 // the rows of the widest block
+
+	// Rows per call of the block kernels. Each width is also the smallest row count
+	// whose last rows a block of that width can cover. NEON has no 16-row kernel.
+	minIdxRows16 = 16
+	minIdxRows8  = 8
+	minIdxRows4  = 4
+
+	// minIdxOverlap is the fewest leftover rows that the narrowest block takes. Rows
+	// left over behind the full blocks go to a block over the last rows of the call,
+	// which recomputes some finished rows. Its cost does not depend on how many of its
+	// rows are new, so a wider block runs only when it replaces more rows than the next
+	// narrower one can take. A single row is cheaper in Go: covering it with a block
+	// cost 10% at 17x17 (#161). Rows are independent, so computing one twice gives the
+	// same bits, and its window is already validated. The exception is dst over node
+	// (see valsAliasNode): no block overlaps then, but 4 or more leftover rows still go
+	// to a narrower full block.
+	minIdxOverlap = 2
 )
 
 // minIdxOfSumRowsLong computes the rows of a long call in parts, each a whole number of blocks. The last
