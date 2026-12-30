@@ -23,6 +23,7 @@ package asmcheck
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -68,7 +69,7 @@ const X86FeatureFMA X86Feature = "FMA"
 // feature off the level ladder, or both.
 type X86Use struct {
 	Line    int        // 1-based line number in the scanned source
-	Text    string     // the instruction as written, with any comment stripped
+	Text    string     // the instruction as written, without comments, with "" for a string and its value for a character
 	Level   X86Level   // the level the instruction needs
 	Feature X86Feature // an off-ladder feature it needs, or "" for none
 	Reason  string     // why it needs that level or feature
@@ -204,6 +205,33 @@ var evexMnemonics = mnemonicSet(`
 	VSHUFF64X2 VSHUFI32X4 VSHUFI64X2
 `)
 
+// fixedLengthMnemonics are the V-prefixed mnemonics whose EVEX forms never need AVX512VL, because they
+// have one vector length: the scalar instructions, those on a part of an X register, such as VMOVD, and
+// those that are always 512 bits wide, some without a Z register, such as VCVTPD2PS (SI), Y0.
+// TestEVEXMnemonics compares the list with the opcode table of Go's assembler.
+var fixedLengthMnemonics = mnemonicSet(`
+	V4FMADDPS V4FMADDSS V4FNMADDPS V4FNMADDSS VADDSD VADDSS VBROADCASTF32X8 VBROADCASTF64X4
+	VBROADCASTI32X8 VBROADCASTI64X4 VCMPSD VCMPSS VCOMISD VCOMISS VCVTPD2DQ VCVTPD2PS VCVTPD2UDQ
+	VCVTQQ2PS VCVTSD2SI VCVTSD2SIQ VCVTSD2SS VCVTSD2USIL VCVTSD2USIQ VCVTSI2SDL VCVTSI2SDQ
+	VCVTSI2SSL VCVTSI2SSQ VCVTSS2SD VCVTSS2SI VCVTSS2SIQ VCVTSS2USIL VCVTSS2USIQ VCVTTPD2DQ
+	VCVTTPD2UDQ VCVTTSD2SI VCVTTSD2SIQ VCVTTSD2USIL VCVTTSD2USIQ VCVTTSS2SI VCVTTSS2SIQ VCVTTSS2USIL
+	VCVTTSS2USIQ VCVTUQQ2PS VCVTUSI2SDL VCVTUSI2SDQ VCVTUSI2SSL VCVTUSI2SSQ VDIVSD VDIVSS VEXP2PD
+	VEXP2PS VEXTRACTF32X8 VEXTRACTF64X4 VEXTRACTI32X8 VEXTRACTI64X4 VEXTRACTPS VFIXUPIMMSD
+	VFIXUPIMMSS VFMADD132SD VFMADD132SS VFMADD213SD VFMADD213SS VFMADD231SD VFMADD231SS VFMSUB132SD
+	VFMSUB132SS VFMSUB213SD VFMSUB213SS VFMSUB231SD VFMSUB231SS VFNMADD132SD VFNMADD132SS
+	VFNMADD213SD VFNMADD213SS VFNMADD231SD VFNMADD231SS VFNMSUB132SD VFNMSUB132SS VFNMSUB213SD
+	VFNMSUB213SS VFNMSUB231SD VFNMSUB231SS VFPCLASSPDZ VFPCLASSPSZ VFPCLASSSD VFPCLASSSS
+	VGATHERPF0DPD VGATHERPF0DPS VGATHERPF0QPD VGATHERPF0QPS VGATHERPF1DPD VGATHERPF1DPS
+	VGATHERPF1QPD VGATHERPF1QPS VGETEXPSD VGETEXPSS VGETMANTSD VGETMANTSS VINSERTF32X8 VINSERTF64X4
+	VINSERTI32X8 VINSERTI64X4 VINSERTPS VMAXSD VMAXSS VMINSD VMINSS VMOVD VMOVHLPS VMOVHPD VMOVHPS
+	VMOVLHPS VMOVLPD VMOVLPS VMOVQ VMOVSD VMOVSS VMULSD VMULSS VP4DPWSSD VP4DPWSSDS VPEXTRB VPEXTRD
+	VPEXTRQ VPEXTRW VPINSRB VPINSRD VPINSRQ VPINSRW VRANGESD VRANGESS VRCP14SD VRCP14SS VRCP28PD
+	VRCP28PS VRCP28SD VRCP28SS VREDUCESD VREDUCESS VRNDSCALESD VRNDSCALESS VRSQRT14SD VRSQRT14SS
+	VRSQRT28PD VRSQRT28PS VRSQRT28SD VRSQRT28SS VSCALEFSD VSCALEFSS VSCATTERPF0DPD VSCATTERPF0DPS
+	VSCATTERPF0QPD VSCATTERPF0QPS VSCATTERPF1DPD VSCATTERPF1DPS VSCATTERPF1QPD VSCATTERPF1QPS
+	VSQRTSD VSQRTSS VSUBSD VSUBSS VUCOMISD VUCOMISS
+`)
+
 // mnemonicSet returns the names in a list with blanks between them as a set.
 func mnemonicSet(names string) map[string]bool {
 	set := map[string]bool{}
@@ -230,16 +258,18 @@ var (
 	// (VADDPD.RN_SAE, VMOVUPS.Z), also with blanks around the dot, so the
 	// suffix has to be part of the pattern; without it those lines match nothing
 	// and are skipped as though they were not instructions at all. An operand that
-	// starts with a sign or a parenthesis needs no blank in front, as in VPSRLD$1, Y1, Y2.
+	// starts with a sign or a parenthesis needs no blank in front, as in VPSRLD$1, Y1, Y2
+	// and VPADDD((1+1)*8)(DI), Y1, Y2. The pattern takes one pair of parentheses inside another.
 	// NAME(...) with nothing behind it is left out, because it is how a macro is called.
-	instrRe = regexp.MustCompile(`^([A-Z][A-Z0-9]*)((?:\s*\.\s*[A-Z0-9_]+)*)(\s.*|[$*~+'-].*|\([^()]*\)\s*[,:(].*)?$`)
+	instrRe = regexp.MustCompile(`^([A-Z][A-Z0-9]*)((?:\s*\.\s*[A-Z0-9_]+)*)(\s.*|[$*~+-].*|\((?:[^()]|\([^()]*\))*\)\s*[,:(*/%&|^<>+-].*)?$`)
 	// colonPairRe matches two operands with a colon between them. That is an old
 	// spelling with the operands in reverse: MOVQ X1: X0 is MOVQ X0, X1.
 	colonPairRe = regexp.MustCompile(`([^,:]+):([^,:]+)`)
 	// ymmRe matches a YMM register operand.
 	ymmRe = regexp.MustCompile(`\bY\d+\b`)
-	// zmmRe matches a ZMM register operand.
-	zmmRe = regexp.MustCompile(`\bZ\d+\b`)
+	// zmmRe matches a ZMM register, but not a symbol such as ·Z0 or Z32, because an EVEX instruction
+	// without a ZMM register can need AVX512VL.
+	zmmRe = regexp.MustCompile(`(?:^|[^\p{L}\p{Nd}_·∕])Z(?:[12]?\d|3[01])(?:$|[^\p{L}\p{Nd}_·∕])`)
 	// maskOperandRe matches an operand that is exactly an AVX-512 opmask
 	// register. It is applied per operand, not to the whole operand string, so
 	// a symbol that merely happens to be named K1 cannot look like a mask.
@@ -253,7 +283,7 @@ var (
 	// for R14.
 	gpOperandRe = regexp.MustCompile(`^(?:[A-D]X|[SD]I|[SB]P|R\d+|g)$`)
 	// addressRe matches the start of an operand that is a number without $. That is an address.
-	addressRe = regexp.MustCompile(`^\s*[-+~]?\d`)
+	addressRe = regexp.MustCompile(`^[-+~\s]*\d`)
 	// fmaRe matches the FMA3 multiply-add family. The set is closed and regular:
 	// an optional N for the negated forms, ADD or SUB, an optional second ADD or
 	// SUB for the alternating VFMADDSUB/VFMSUBADD pair, one of the three operand
@@ -293,6 +323,22 @@ func stripAsmComment(line string) string {
 		line = line[:i]
 	}
 	return strings.TrimSpace(line)
+}
+
+// cleanX86Line removes from a line of AMD64 assembly the comments, except a block comment that does
+// not end on the line, and the text in quotes, which can hold a comma, a semicolon, a // or the name of
+// a macro. A character is a number, so its value takes its place, with blanks to keep it apart.
+func cleanX86Line(line string) string {
+	return strings.TrimSpace(x86NoiseRe.ReplaceAllStringFunc(line, func(s string) string {
+		switch s[0] {
+		case '"':
+			return `""`
+		case '\'':
+			r, _, _, _ := strconv.UnquoteChar(s[1:], '\'')
+			return " " + strconv.Itoa(int(r)) + " "
+		}
+		return " "
+	}))
 }
 
 // hasOperand reports whether re matches any single operand.
@@ -337,8 +383,7 @@ func splitX86Instr(instr string) (mnem, suffix, operands string) {
 		return "", "", ""
 	}
 	operands = m[3]
-	if strings.Contains(operands, ":") { // rare, and the replacements are slow
-		operands = upperQuotedRe.ReplaceAllString(operands, `""`) // a quoted character can be a colon
+	if strings.Contains(operands, ":") { // rare, and the replacement is slow
 		operands = colonPairRe.ReplaceAllString(operands, "$2,$1")
 	}
 	return m[1], strings.Join(strings.Fields(m[2]), ""), strings.TrimSpace(operands)
@@ -427,7 +472,13 @@ func x86InstrFeature(instr string) (feature X86Feature, reason string) {
 //
 // Macros are not expanded. A statement of the form NAME(...) is taken for a macro
 // call and skipped, so write a blank in front of an operand that starts with a
-// parenthesis, as in VLDMXCSR (AX).
+// parenthesis, as in VLDMXCSR (AX). A macro that is a part of a statement is read as
+// it is written, which can give a wrong rating: VPERMQ SHUF(3, 1, 2, 0), Y1, Y2 counts
+// as AVX-512, because SHUF(...) looks like an address. ScanX86UpperState and
+// CheckDispatch return an error for it.
+//
+// A block comment has to end on its line. If not, its text is read as code, and code
+// behind its end can be missed.
 func ScanX86Source(src string) []X86Kernel {
 	var out []X86Kernel
 	cur := -1
@@ -436,17 +487,14 @@ func ScanX86Source(src string) []X86Kernel {
 		// which the hand-encoded byte runs in i16 use, and labels in front of each.
 		// Classifying the raw line would see only the first statement and treat the
 		// rest as operands. The backslash behind a line of a macro body is not part of it.
-		for stmt := range strings.SplitSeq(strings.TrimSuffix(stripAsmComment(raw), `\`), ";") {
+		for stmt := range strings.SplitSeq(strings.TrimSuffix(cleanX86Line(raw), `\`), ";") {
 			stmt = strings.TrimSpace(stmt)
 			for label := upperLabelRe.FindString(stmt); label != ""; label = upperLabelRe.FindString(stmt) {
 				stmt = strings.TrimSpace(stmt[len(label):])
 			}
 			if m := textRe.FindStringSubmatch(stmt); m != nil {
-				// The semicolon in front of it can be part of a string.
-				if strings.Contains(stripAsmComment(upperQuotedRe.ReplaceAllString(raw, "")), m[0]) {
-					out = append(out, X86Kernel{Name: m[1], Line: i + 1})
-					cur = len(out) - 1
-				}
+				out = append(out, X86Kernel{Name: m[1], Line: i + 1})
+				cur = len(out) - 1
 				continue
 			}
 			if cur < 0 || stmt == "" {

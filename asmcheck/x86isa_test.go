@@ -106,22 +106,31 @@ func TestX86InstrLevelClassification(t *testing.T) {
 		{"VPADDD(DI), Y1, Y2", X86LevelAVX2},
 		{"VPSRLD$1, Y1, Y2", X86LevelAVX2},
 		{"VPADDD-8(DI), Y1, Y2", X86LevelAVX2},
-		{"VMOVUPS K1: ':'(SI), X0", X86LevelAVX512}, // the quoted colon is a number
+		{"VPADDD(DI)(AX*4), Y1, Y2", X86LevelAVX2},
+		{"VPADDD((1+1)*8)(DI), Y1, Y2", X86LevelAVX2},
+		{"VPADDD(8)*4(DI), Y1, Y2", X86LevelAVX2},
+		{"VADDSD.RN_SAE.Z X0, X1, K1, X2", X86LevelAVX512},
+		{"VPSRLD $7, - 8, Y2", X86LevelAVX512},
+		// Quotes and comments: a character is a number.
+		{"VMOVUPS K1: ':'(SI), X0", X86LevelAVX512},
+		{"VPERMQ 'a', Y1, Y2", X86LevelAVX512},
+		{`VPSRLD $'\''+';', (DI), Y2`, X86LevelAVX512},
+		{"VMOVUPS/* don't; // */X0, X16 /* can't */", X86LevelAVX512},
 		// Not an instruction: another name, and the call of a macro.
 		{"VPADDDfoo(DI), Y1, Y2", X86LevelAVX},
-		{"VPSTEP(Y0, Y1)", X86LevelAVX},
+		{"VPSTEP(8(DI), Y1) VPSTEP(Y2, Y3)", X86LevelAVX},
 
 		// A symbol that merely happens to be named K1 is not an opmask operand.
 		{"MOVOU K1<>(SB), X1", X86LevelAVX},
 		{"VMOVUPS zmm_const<>(SB), Y1", X86LevelAVX},
 	}
 	for _, c := range cases {
-		got, reason := x86InstrLevel(c.instr)
-		if got != c.want {
-			t.Errorf("x86InstrLevel(%q) = %v (%s), want %v", c.instr, got, reason, c.want)
+		k := ScanX86Source("TEXT ·f(SB), 4, $0\n" + c.instr)[0]
+		if k.Level != c.want {
+			t.Errorf("%s: level %v, want %v", c.instr, k.Level, c.want)
 		}
-		if got != X86LevelAVX && reason == "" {
-			t.Errorf("x86InstrLevel(%q) reported %v with no reason", c.instr, got)
+		if k.Level != X86LevelAVX && k.Uses[0].Reason == "" {
+			t.Errorf("%s: level %v with no reason", c.instr, k.Level)
 		}
 	}
 }
@@ -142,6 +151,7 @@ func TestX86InstrLevelEVEXForms(t *testing.T) {
 		}
 		check(fmt.Sprintf("VADDPS X%d, X1, X2", n), want)
 		check(fmt.Sprintf("VADDPS Y0, Y1, Y%d", n), want)
+		check(fmt.Sprintf("VMOVUPS (SI), Z%d", n), X86LevelAVX512)
 	}
 	for shift := range strings.FieldsSeq("SLLW SLLD SLLQ SLLDQ SRLW SRLD SRLQ SRLDQ SRAW SRAD") {
 		check("VP"+shift+" $1, (DI)(CX*8), X1", X86LevelAVX512)
@@ -156,8 +166,9 @@ func TestX86InstrLevelEVEXForms(t *testing.T) {
 	}
 }
 
-// TestEVEXMnemonics compares evexMnemonics with the opcode table of Go's assembler, so that a mnemonic
-// that a new Go adds does not go unnoticed. One that an older Go does not have yet is fine.
+// TestEVEXMnemonics compares evexMnemonics and fixedLengthMnemonics with the opcode table of Go's
+// assembler, so that a mnemonic that a new Go adds does not go unnoticed. One that an older Go does
+// not have yet is fine.
 func TestEVEXMnemonics(t *testing.T) {
 	src, err := os.ReadFile(build.Default.GOROOT + "/src/cmd/internal/obj/x86/avx_optabs.go")
 	if err != nil {
@@ -174,6 +185,13 @@ func TestEVEXMnemonics(t *testing.T) {
 			t.Errorf("%s is in evexMnemonics, but the assembler has a VEX form of it", mnem)
 		case !vex && !evexMnemonics[mnem]:
 			t.Errorf("%s is not in evexMnemonics, but the assembler has only an EVEX form of it", mnem)
+		}
+		// The assembler gives scalar instructions 128 bits. A name with an X or Y at its end is the
+		// 128 or 256-bit form of an instruction that has a name for each length.
+		has := func(length string) bool { return bytes.Contains(e[0], []byte("evex"+length)) }
+		fixed := has("512") != has("128") && !has("256") && !strings.HasSuffix(mnem, "X")
+		if fixed != fixedLengthMnemonics[mnem] {
+			t.Errorf("%s in fixedLengthMnemonics: %v, want %v", mnem, !fixed, fixed)
 		}
 	}
 }
@@ -324,7 +342,7 @@ func TestScanX86SourceSplitsStatements(t *testing.T) {
 		text + "\n#define M \\\n    VPADDD Y1: Y2, Y3 \\\n    RET",
 		text + "\n    NOP; é: a·b.c : _:VPADDD Y1: Y2, Y3\n    RET",
 		text + "; VPADDD Y1: Y2, Y3\n    RET",
-		text + "\n    DATA ·s+0(SB)/8, $\"\\\";TEXT ·g\"; VPADDD Y1: Y2, Y3 // no TEXT ·g\n    RET",
+		text + "\n    DATA ·s+0(SB)/8, $\"\\\";TEXT ·g//\"; VPADDD Y1: Y2, Y3 //* no; TEXT ·g */\n    RET",
 		"TEXT ·e(SB), NOSPLIT, $0-0\n    RET; l: " + text + "\n    VPADDD Y1: Y2, Y3\n    RET",
 	} {
 		kernels := ScanX86Source(src)
