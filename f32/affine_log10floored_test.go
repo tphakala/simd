@@ -3,6 +3,7 @@ package f32
 import (
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -222,7 +223,8 @@ func TestLog10FlooredEdgeCases(t *testing.T) {
 	}
 }
 
-// TestLog10FlooredAllocFree asserts zero allocations on every tier.
+// TestLog10FlooredAllocFree asserts zero allocations of Log10Floored and Log10FlooredAffine on
+// every tier.
 func TestLog10FlooredAllocFree(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
@@ -233,6 +235,10 @@ func TestLog10FlooredAllocFree(t *testing.T) {
 		}
 		if got := testing.AllocsPerRun(10, func() { Log10Floored(dst, src, 1e-4) }); got != 0 {
 			t.Errorf("Log10Floored allocated %v times per run, want 0", got)
+		}
+		// 1000 leaves a tail behind the blocks of 16, which has a buffer of its own.
+		if got := testing.AllocsPerRun(10, func() { Log10FlooredAffine(dst, src, 1e-4, 10, 0) }); got != 0 {
+			t.Errorf("Log10FlooredAffine allocated %v times per run, want 0", got)
 		}
 	})
 }
@@ -348,6 +354,95 @@ func FuzzF32Log10Floored(f *testing.F) {
 					t.Fatalf("Log10Floored(finite src=%v, floor=%v) not finite: %v", src[i], floor, g)
 				}
 			}
+		}
+	})
+}
+
+// TestLog10FlooredAffine checks every tier against the definition in float64. The error is at most
+// logRelTol32 of |alpha*log10(x)| + |beta|, whether the two cancel or not. A NaN in src gives a NaN,
+// and a NaN floor counts as no floor.
+func TestLog10FlooredAffine(t *testing.T) {
+	inf, nan := float32(math.Inf(1)), float32(math.NaN())
+	special := []float32{0, -5, -inf, inf, nan, 0x1p-149, 0x1p-126, 1, 0.99999994, 1.0000001, math.MaxFloat32}
+	src := make([]float32, 53) // three blocks of 16 and a tail
+	for i := range src {
+		src[i] = float32(math.Pow(10, float64(i-26)*1.4))
+	}
+	for _, at := range []int{0, 27, 48} { // so that +Inf and NaN lie in both halves of a block and in the tail
+		copy(src[at:], special)
+	}
+	dst := make([]float32, len(src))
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for _, floor := range []float32{1e-10, 0x1p-126, 1, math.MaxFloat32, 0, -3, 1e-41, inf, -inf, nan} {
+			for _, alpha := range []float32{10, -3.3, 0, 1e-40, 3e38, inf, nan} {
+				for _, beta := range []float32{0, -20, -3e38, inf} {
+					Log10FlooredAffine(dst, src, floor, alpha, beta)
+					for i, x := range src {
+						checkLog10FlooredAffine(t, dst[i], x, floor, alpha, beta)
+					}
+				}
+			}
+		}
+	})
+}
+
+// checkLog10FlooredAffine compares one result with the definition. It skips a result close to the
+// largest float32, and with a floor below the normal range one whose product is close to it or
+// above, because Affine rounds the product to float32.
+func checkLog10FlooredAffine(t *testing.T, got, x, floor, alpha, beta float32) {
+	t.Helper()
+	v := x
+	if v < floor {
+		v = floor
+	}
+	p := float64(alpha) * math.Log10(float64(v))
+	want := p + float64(beta)
+	size := math.Abs(p) + math.Abs(float64(beta))
+	var ok bool
+	switch {
+	case math.IsNaN(want):
+		ok = math.IsNaN(float64(got))
+	case floor < 0x1p-126 && !math.IsInf(p, 0) && math.Abs(p) > 0.999*math.MaxFloat32:
+		ok = true
+	case math.Abs(want) > 1.001*math.MaxFloat32:
+		ok = math.IsInf(float64(got), 0) && (got > 0) == (want > 0)
+	case math.Abs(want) > 0.999*math.MaxFloat32:
+		ok = true
+	default:
+		ok = math.Abs(float64(got)-want) <= logRelTol32*size+0x1p-149
+	}
+	if !ok {
+		t.Fatalf("Log10FlooredAffine(%v, floor %v, alpha %v, beta %v) = %v, want %v", x, floor, alpha, beta, got, want)
+	}
+}
+
+// TestLog10FlooredAffineLengths covers an empty slice and slices of different lengths.
+func TestLog10FlooredAffineLengths(t *testing.T) {
+	Log10FlooredAffine(nil, nil, 1e-3, 10, 0)
+	dst := slices.Repeat([]float32{7}, 20)
+	Log10FlooredAffine(dst, make([]float32, 18), 1e-3, 10, 1)
+	want := append(slices.Repeat([]float32{-29}, 18), 7, 7)
+	for i := range dst {
+		if relErrF32(dst[i], want[i]) > logRelTol32 {
+			t.Fatalf("element %d = %v, want %v", i, dst[i], want[i])
+		}
+	}
+}
+
+// FuzzF32Log10FlooredAffine compares arbitrary bit patterns with the definition.
+func FuzzF32Log10FlooredAffine(f *testing.F) {
+	addByteLenSeeds(f)
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		v := f32sBits(raw)
+		if len(v) < 4 {
+			return
+		}
+		src := v[3:]
+		dst := make([]float32, len(src))
+		Log10FlooredAffine(dst, src, v[0], v[1], v[2])
+		for i, x := range src {
+			checkLog10FlooredAffine(t, dst[i], x, v[0], v[1], v[2])
 		}
 	})
 }

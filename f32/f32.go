@@ -30,9 +30,9 @@
 //
 // The element-wise maps may be used fully in place: the destination may alias an
 // input exactly, element for element. This holds for the unary maps (Abs, Neg,
-// Round, Sqrt, Reciprocal, Exp, Log, Log2, Log10, Log10Floored, ExpE1, ReLU,
-// Sigmoid, Tanh, AbsPow34, Scale, AddScalar, Affine, SubFromScalar, Clamp,
-// ClampScale, Pow), for the two-pass
+// Round, Sqrt, Reciprocal, Exp, Log, Log2, Log10, Log10Floored,
+// Log10FlooredAffine, ExpE1, ReLU, Sigmoid, Tanh, AbsPow34, Scale, AddScalar,
+// Affine, SubFromScalar, Clamp, ClampScale, Pow), for the two-pass
 // CumulativeSum and Normalize (dst==a), for the binary maps (Add, Sub, Mul, Div,
 // PowElem, CopySign, AbsSqComplex, where dst may alias any input, or all of them
 // at once), for the fused multiply-add FMA (dst may alias a, b or c), for
@@ -1083,7 +1083,8 @@ func Log10(dst, src []float32) {
 // equivalent to Clamp(dst, src, floor, +Inf) then Log10(dst, dst), bit-identical
 // to that pair on each dispatch path. The clamp and the log run as two passes,
 // not a single fused kernel: the log dominates the cost, and
-// BenchmarkLog10Floored shows what the clamp pass adds.
+// BenchmarkLog10Floored shows what the clamp pass adds. Log10FlooredAffine is a
+// single pass that also applies a scale and an offset.
 // Processes min(len(dst), len(src)) elements; in-place safe (dst may alias src).
 func Log10Floored(dst, src []float32, floor float32) {
 	n := min(len(dst), len(src))
@@ -1095,6 +1096,31 @@ func Log10Floored(dst, src []float32, floor float32) {
 	// domain the clamp introduces no rounding beyond Log10's own.
 	clamp32(dst[:n], src[:n], floor, float32(math.Inf(1)))
 	log10_32(dst[:n], dst[:n])
+}
+
+// Log10FlooredAffine computes dst[i] = alpha*log10(max(src[i], floor)) + beta for every
+// element: the decibel stage of a spectrogram, with alpha 10 for power or 20 for amplitude,
+// beta as the reference offset, and floor as the smallest value that counts.
+//
+// It takes one pass where Clamp, Log10 and Affine take three, and its last bits can differ
+// from theirs. The error is at most 5e-7 of |alpha*log10(max(src[i], floor))| + |beta|, unless
+// the result is subnormal.
+//
+// NaN in src gives NaN. +Inf gives alpha*Inf + beta, which for a finite beta is +Inf, -Inf for
+// a negative alpha, or NaN for an alpha of 0. Every other value below floor, -Inf included, counts as floor. A NaN
+// floor is ignored. With a floor below 0x1p-126, the smallest normal float32, the function
+// takes the three passes: a zero that stays gives alpha*(-Inf) + beta, a negative value NaN,
+// and the product with alpha can overflow on its own.
+//
+// Uses AVX2+FMA on AMD64 and NEON on ARM64, with a pure Go fallback.
+// Processes min(len(dst), len(src)) elements; in-place safe (dst may alias src).
+// Allocation-free.
+func Log10FlooredAffine(dst, src []float32, floor, alpha, beta float32) {
+	n := min(len(dst), len(src))
+	if n == 0 {
+		return
+	}
+	log10FlooredAffine32(dst[:n], src[:n], floor, alpha, beta)
 }
 
 // Pow raises each element to a scalar power: dst[i] = src[i]**exp. The scalar

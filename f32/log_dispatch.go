@@ -44,3 +44,34 @@ func allFinite32(s []float32) bool {
 	}
 	return true
 }
+
+// log10FlooredAffineFast32 is Log10FlooredAffine where the kernels run.
+func log10FlooredAffineFast32(dst, src []float32, floor, alpha, beta float32) {
+	const minNormal = 0x1p-126
+	switch {
+	case floor < minNormal:
+		// Subnormal, zero and negative values can get past this floor.
+		Log10Floored(dst, src, floor)
+		affine32(dst, dst, alpha, beta)
+	case floor <= math.MaxFloat32:
+		log10FlooredAffineBlocks32(dst, src, floor, alpha, beta)
+	default:
+		log10FlooredAffineGo(dst, src, floor, alpha, beta)
+	}
+}
+
+// log10FlooredAffineBlocks32 runs the kernel, which takes blocks of 16 values. The values
+// behind the last block go through it in a block of their own.
+func log10FlooredAffineBlocks32(dst, src []float32, floor, alpha, beta float32) {
+	const lanes = 16
+	n := len(dst) &^ (lanes - 1)
+	if n > 0 {
+		log10FlooredAffineSIMD32(dst[:n], src[:n], floor, alpha, beta, logL102Hi32, logL102Lo32, logLog10E32)
+	}
+	if n < len(dst) {
+		var rest [lanes]float32
+		copy(rest[:], src[n:len(dst)])
+		log10FlooredAffineSIMD32(rest[:], rest[:], floor, alpha, beta, logL102Hi32, logL102Lo32, logLog10E32)
+		copy(dst[n:], rest[:])
+	}
+}

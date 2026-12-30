@@ -82,3 +82,21 @@ func TestLogWideLoopMatchesBlocks(t *testing.T) {
 		})
 	}
 }
+
+// TestLog10FlooredAffineTail checks that an element of Log10FlooredAffine has the same bits in a block
+// of 16 as in the tail behind the blocks, next to NaN and +Inf too.
+func TestLog10FlooredAffineTail(t *testing.T) {
+	special := []uint32{0, 1, 0x7f7fffff, 0x7f800000, 0x7f800001, 0x7fc00000, 0x80000000, 0xbf800000, 0xff800000, 0xffc00000}
+	rng := rand.New(rand.NewPCG(435, 0))
+	fill := func(src []float32) {
+		for i := range src {
+			src[i] = randomPositive(rng)
+			if rng.IntN(16) == 0 {
+				src[i] = math.Float32frombits(special[rng.IntN(len(special))])
+			}
+		}
+	}
+	for range 20 {
+		testWideLoopMatchesBlocks(t, fill, func(dst, src []float32) { Log10FlooredAffine(dst, src, 1e-10, 10, -20) })
+	}
+}
