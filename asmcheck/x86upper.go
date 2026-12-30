@@ -587,15 +587,7 @@ func classifyUpperStmt(stmt string) (n upperNode, emit bool, err error) {
 // isLegacyXMM reports whether an instruction takes the legacy SSE encoding and
 // has an XMM register operand.
 func isLegacyXMM(mnem, operands string) bool {
-	if isVEXMnemonic(mnem) {
-		return false
-	}
-	for op := range strings.SplitSeq(operands, ",") {
-		if xmmOperandRe.MatchString(strings.TrimSpace(op)) {
-			return true
-		}
-	}
-	return false
+	return !isVEXMnemonic(mnem) && hasOperand(operands, xmmOperandRe)
 }
 
 // decodeVEX3 checks that a run of BYTE statements is exactly one register-form

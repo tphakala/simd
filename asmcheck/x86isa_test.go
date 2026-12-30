@@ -1,6 +1,14 @@
 package asmcheck
 
-import "testing"
+import (
+	"bytes"
+	"fmt"
+	"go/build"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
 
 func TestX86InstrLevelClassification(t *testing.T) {
 	cases := []struct {
@@ -68,11 +76,28 @@ func TestX86InstrLevelClassification(t *testing.T) {
 		{"VMOVUPS.Z (SI), K1, Y0", X86LevelAVX512},
 		{"VADDPS.BCST (SI), Y1, Y2", X86LevelAVX512},
 
+		// AVX-512: no Z register, mask or suffix, but Go's assembler has no VEX
+		// form for the mnemonic, for a register above 15, or for these operands.
+		{"VPSRAQ $1, X0, X1", X86LevelAVX512},
+		{"VMOVDQU64 (SI), Y0", X86LevelAVX512},
+		{"VMOVUPS X31, (DI)", X86LevelAVX512},
+		{"VADDPS Y20<>(SB), Y1, Y2", X86LevelAVX},
+		{"VPSRAW $1, tab<>+8(SB), X1", X86LevelAVX512},
+		{"VPSRLD (DI), Y1, Y2", X86LevelAVX2}, // the count is in memory
+		{"VPSRLD $(1+2), X1, X2", X86LevelAVX},
+		{"VPBROADCASTD X1, Y0", X86LevelAVX2},
+		{"VPBROADCASTD (AX), Y0", X86LevelAVX2},
+		{"VPERMQ Y0, Y1, Y2", X86LevelAVX512},
+		{"VPERMPD 32(SI), Y1, Y2", X86LevelAVX512},
+		{"VPERMQ $(1<<4), (SI), Y2", X86LevelAVX2},
+		{"VPERMQ imm, Y1, Y2", X86LevelAVX2}, // a parameter in the body of a macro
+
 		// Other spellings that the assembler takes: A: B for B, A, blanks around the dot
 		// of a suffix, and no blank in front of an operand that starts with a sign.
 		{"VBROADCASTSS Y1: X0", X86LevelAVX2},
 		{"VBROADCASTSS Y1 : (X0)", X86LevelAVX},
 		{"KMOVW K1: K2", X86LevelAVX512},
+		{"VPBROADCASTD Y0: AX", X86LevelAVX512},
 		{"VADDSS . RN_SAE X0, X1, X2", X86LevelAVX512},
 		{"VPADDD(DI), Y1, Y2", X86LevelAVX2},
 		{"VPSRLD$1, Y1, Y2", X86LevelAVX2},
@@ -93,6 +118,58 @@ func TestX86InstrLevelClassification(t *testing.T) {
 		}
 		if got != X86LevelAVX && reason == "" {
 			t.Errorf("x86InstrLevel(%q) reported %v with no reason", c.instr, got)
+		}
+	}
+}
+
+// TestX86InstrLevelEVEXForms goes through the registers above and below 16, the shifts and the
+// broadcasts, which need AVX-512 only with some operands.
+func TestX86InstrLevelEVEXForms(t *testing.T) {
+	check := func(instr string, want X86Level) {
+		t.Helper()
+		if got, reason := x86InstrLevel(instr); got != want {
+			t.Errorf("x86InstrLevel(%q) = %v (%s), want %v", instr, got, reason, want)
+		}
+	}
+	for n := range 32 {
+		want := X86LevelAVX
+		if n > 15 {
+			want = X86LevelAVX512
+		}
+		check(fmt.Sprintf("VADDPS X%d, X1, X2", n), want)
+		check(fmt.Sprintf("VADDPS Y0, Y1, Y%d", n), want)
+	}
+	for shift := range strings.FieldsSeq("SLLW SLLD SLLQ SLLDQ SRLW SRLD SRLQ SRLDQ SRAW SRAD") {
+		check("VP"+shift+" $1, (DI)(CX*8), X1", X86LevelAVX512)
+		check("VP"+shift+" $1, (DI)(CX*8), Y1", X86LevelAVX512)
+		check("VP"+shift+" $1, Y1, Y2", X86LevelAVX2)
+	}
+	for reg := range strings.FieldsSeq("AX BX CX DX SI DI BP SP R8 R9 R10 R11 R12 R13 R14 R15") {
+		for _, size := range []string{"B", "W", "D", "Q"} {
+			check("VPBROADCAST"+size+" "+reg+", X0", X86LevelAVX512)
+			check("VPBROADCAST"+size+" "+reg+", Y0", X86LevelAVX512)
+		}
+	}
+}
+
+// TestEVEXMnemonics compares evexMnemonics with the opcode table of Go's assembler, so that a mnemonic
+// that a new Go adds does not go unnoticed. One that an older Go does not have yet is fine.
+func TestEVEXMnemonics(t *testing.T) {
+	src, err := os.ReadFile(build.Default.GOROOT + "/src/cmd/internal/obj/x86/avx_optabs.go")
+	if err != nil {
+		t.Skipf("no source of the assembler: %v", err)
+	}
+	entries := regexp.MustCompile(`(?s)\{as: A(V\w+),.*?\n\t\}\}`).FindAllSubmatch(src, -1)
+	if len(entries) < len(evexMnemonics) {
+		t.Fatalf("found only %d V mnemonics in the opcode table", len(entries))
+	}
+	for _, e := range entries {
+		mnem, vex := string(e[1]), bytes.Contains(e[0], []byte("| vex"))
+		switch {
+		case vex && evexMnemonics[mnem]:
+			t.Errorf("%s is in evexMnemonics, but the assembler has a VEX form of it", mnem)
+		case !vex && !evexMnemonics[mnem]:
+			t.Errorf("%s is not in evexMnemonics, but the assembler has only an EVEX form of it", mnem)
 		}
 	}
 }
