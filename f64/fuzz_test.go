@@ -424,11 +424,13 @@ func FuzzF64Pow(f *testing.F) {
 				}
 				return
 			}
-			if x < dblMinNormal64 {
+			if x < dblMinNormal64 || math.Abs(pw) > 1<<20 {
 				if g == want && (h < 4 || !kernel) {
 					return // math.Pow computes this slice
 				}
-				want = math.Exp(pw * refLn64(x)) // math.Pow is wrong here on amd64, see refLn64
+				// math.Pow is wrong for a subnormal x on amd64, see refLn64, and off by almost
+				// 1e-5 for some x next to 1 with a huge exponent.
+				want = math.Exp(pw * refLn64(x))
 			}
 			if y := pw * refLn64(x); math.Abs(y) > 700 || math.IsNaN(y) {
 				// Near the exact overflow/underflow thresholds the kernel's
