@@ -270,8 +270,8 @@ func parseX86Texts(src string) ([]*upperText, error) {
 }
 
 // upperStripLine removes the // comment and rejects a block comment, which
-// stripAsmComment leaves in place and which could hide an operand. On amd64,
-// cleanX86Line has already removed one that ends on its line.
+// stripAsmComment leaves in place and which could hide an operand. In
+// parseX86Texts, cleanX86Line has already removed one that ends on its line.
 func upperStripLine(raw string, line int) (string, error) {
 	s := stripAsmComment(raw)
 	if strings.Contains(s, "/*") || strings.Contains(s, "*/") {
