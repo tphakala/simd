@@ -6377,48 +6377,48 @@ expe1neon_body:
 expe1neon_done:
     RET
 
-// func minIdxOfSumRows4NEON(vals []float32, idxs []int32, a, k []float32, rev int, node []float32, limit, sentinel float32)
+// func minIdxOfSumRows4NEON(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
 // Lane-per-row argmin-of-sum for a block of four rows. Each of the four NEON
 // lanes owns one output row and replays the scalar loop exactly: candidate i
-// (i in [0, n), n = len(a)) broadcasts a[i], adds it to the four rows' k values
+// (i in [0, n)) broadcasts a[i], adds it to the four rows' k values
 // with a single FADD (one rounding, never fused), and updates (bestVal, bestIdx)
 // only on a strict FCMGT (bestVal > c). Strict compare keeps first-index-wins on
 // ties, leaves the incumbent on a NaN candidate (FCMGT yields 0 for any NaN
 // operand), and never lets a +Inf pad beat a finite value; the bits match the Go
 // reference lane for lane.
 //
-// The k pointer is pre-sliced by the dispatcher so k[0] is the first address the
-// kernel reads. Both slide signs load k[i:i+4] ascending (the window slides by
-// one element per candidate, so k advances 4 bytes, not 16). For slide == +1 the
-// dispatcher passes row r's window start, lane l reads k[i+l] = row (r+l)'s
-// candidate i, and the union over i in [0,n), l in [0,4) is k indices
-// [off, off+n+2] = exactly rows r..r+3's windows, all range-checked by the
-// wrapper. For slide == -1 it passes row (r+3)'s window start (off-3 >= 0 because
-// the wrapper validated row r+3); the ascending load lands row r+3 in lane 0 and
-// row r in lane 3, so rev == 1 reverses the two result vectors once at store
-// (REV64 + EXT) to restore lane l == row r+l. Either way every read stays inside
-// the union of the four rows' validated windows, so there is no over-read.
+// k points to the first element that the kernel reads (minIdxBlockOff). Both
+// slide signs load k[i:i+4] ascending (the window slides by one element per
+// candidate, so k advances 4 bytes, not 16). For slide == +1 the dispatcher
+// passes row r's window start, lane l reads k[i+l] = row (r+l)'s candidate i, and
+// the union over i in [0,n), l in [0,4) is k indices [off, off+n+2] = exactly
+// rows r..r+3's windows, all range-checked by the wrapper. For slide == -1 it
+// passes row (r+3)'s window start (off-3 >= 0 because the wrapper validated row
+// r+3); the ascending load lands row r+3 in lane 0 and row r in lane 3, so rev ==
+// 1 reverses the two result vectors once at store (REV64 + EXT) to restore lane l
+// == row r+l. Either way every read stays inside the union of the four rows'
+// validated windows, so there is no over-read.
 //
-// Fused mode (len(node) != 0, MinIdxOfSumRowsAdd): after the rev permutation the
+// Fused mode (node != nil, MinIdxOfSumRowsAdd): after the rev permutation the
 // results are in row order, so node[0:4] lines up with the lanes. The epilogue
 // gates on the minimum alone, mask = limit > bestVal (FCMGT, false for NaN), and
 // stores dst = mask ? node+bestVal : sentinel into the vals slot and
 // idx = mask ? bestIdx : -1 into the idxs slot. node+bestVal is one FADD (one
 // rounding); on a dead lane it is computed and discarded by the select, so a NaN
-// there cannot leak. len(node) == 0 skips the epilogue and stores the raw results.
+// there cannot leak. node == nil skips the epilogue and stores the raw results.
 //
 // Epilogue opcodes (hand-encoded as WORDs):
 // FCMGT V19.4S, V17.4S, V0.4S:  mask = limit > bestVal
 // FADD  V16.4S, V16.4S, V0.4S:  node + bestVal
 // BIT   V18.16B, V16.16B, V19.16B: sentinel <- sum where mask
 // ORN   V1.16B, V1.16B, V19.16B: idx = mask ? bestIdx : all ones
-TEXT ·minIdxOfSumRows4NEON(SB), NOSPLIT, $0-136
-    MOVD vals_base+0(FP), R0
-    MOVD idxs_base+24(FP), R1
-    MOVD a_base+48(FP), R2
-    MOVD a_len+56(FP), R3          // R3 = n (dispatcher guarantees n >= 1)
-    MOVD k_base+72(FP), R4
-    MOVD rev+96(FP), R5
+TEXT ·minIdxOfSumRows4NEON(SB), NOSPLIT, $0-64
+    MOVD vals+0(FP), R0
+    MOVD idxs+8(FP), R1
+    MOVD a+16(FP), R2
+    MOVD n+24(FP), R3              // R3 = n (dispatcher guarantees n >= 1)
+    MOVD k+32(FP), R4
+    MOVD rev+40(FP), R5
 
     // Candidate 0: seed bestVal = a[0] + k[0:4], bestIdx = 0, curIdx = 0.
     FMOVS (R2), F3                 // a[0]
@@ -6457,13 +6457,12 @@ minidxrows4_store:
     WORD $0x6E014021              // EXT V1.16B, V1.16B, V1.16B, #8
 
 minidxrows4_epilogue:
-    MOVD node_len+112(FP), R9
-    CBZ R9, minidxrows4_write      // raw mode: store bestVal / bestIdx as is
-    MOVD node_base+104(FP), R8
+    MOVD node+48(FP), R8
+    CBZ R8, minidxrows4_write      // raw mode: store bestVal / bestIdx as is
     VLD1 (R8), [V16.S4]            // node[0:4]
-    FMOVS limit+128(FP), F17
+    FMOVS limit+56(FP), F17
     VDUP V17.S[0], V17.S4          // limit in all lanes
-    FMOVS sentinel+132(FP), F18
+    FMOVS sentinel+60(FP), F18
     VDUP V18.S[0], V18.S4          // sentinel in all lanes
     WORD $0x6EA0E633              // FCMGT V19.4S, V17.4S, V0.4S   mask = limit > bestVal
     WORD $0x4E20D610              // FADD V16.4S, V16.4S, V0.4S    node + bestVal
@@ -6474,6 +6473,89 @@ minidxrows4_epilogue:
 minidxrows4_write:
     VST1 [V0.S4], (R0)             // vals[0:4]
     VST1 [V1.S4], (R1)             // idxs[0:4]
+    RET
+
+// func minIdxOfSumRows8NEON(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
+// Two blocks of minIdxOfSumRows4NEON in one loop, with the same compares and the
+// same k and node layout for eight rows: k[i:i+8] per candidate. The two halves
+// share the broadcast a[i] and curIdx. A single block leaves execution units
+// idle, because each FCMGT waits for the bestVal that the BIT of the candidate
+// before it selects; the second block uses them.
+//
+// Registers: bestVal V0 (rows r..r+3) and V1 (r+4..r+7), bestIdx V16 and V17,
+// curIdx V6. For rev == 1 the first half holds the upper four rows, so the halves
+// change places as well as the lanes.
+TEXT ·minIdxOfSumRows8NEON(SB), NOSPLIT, $0-64
+    MOVD vals+0(FP), R0
+    MOVD idxs+8(FP), R1
+    MOVD a+16(FP), R2
+    MOVD n+24(FP), R3              // n >= 1
+    MOVD k+32(FP), R4
+    MOVD rev+40(FP), R5
+    MOVD node+48(FP), R8
+    MOVD $4, R7                    // k advances one element per candidate
+
+    // Candidate 0: bestVal = a[0] + k[0:8], bestIdx = 0, curIdx = 0.
+    VLD1R.P 4(R2), [V4.S4]
+    VLD1.P (R4)(R7), [V2.S4, V3.S4]
+    WORD $0x4E22D480              // FADD V0.4S, V4.4S, V2.4S
+    WORD $0x4E23D481              // FADD V1.4S, V4.4S, V3.4S
+    VEOR V16.B16, V16.B16, V16.B16
+    VEOR V17.B16, V17.B16, V17.B16
+    VEOR V6.B16, V6.B16, V6.B16
+    MOVW $1, R6
+    VDUP R6, V7.S4                 // the curIdx increment
+
+    SUBS $1, R3, R3
+    BEQ minidxrows8_rev
+
+minidxrows8_loop:
+    VLD1R.P 4(R2), [V4.S4]         // broadcast a[i]
+    VLD1.P (R4)(R7), [V2.S4, V3.S4]    // k[i:i+8]
+    WORD $0x4E22D482              // FADD V2.4S, V4.4S, V2.4S   c = a[i]+kv
+    WORD $0x4E23D483              // FADD V3.4S, V4.4S, V3.4S
+    VADD V7.S4, V6.S4, V6.S4       // curIdx++ (before the selects read it)
+    WORD $0x6EA2E412              // FCMGT V18.4S, V0.4S, V2.4S  mask = bestVal > c
+    WORD $0x6EA3E433              // FCMGT V19.4S, V1.4S, V3.4S
+    VBIT V18.B16, V2.B16, V0.B16   // bestVal = mask ? c : bestVal
+    VBIT V19.B16, V3.B16, V1.B16
+    VBIT V18.B16, V6.B16, V16.B16  // bestIdx = mask ? curIdx : bestIdx
+    VBIT V19.B16, V6.B16, V17.B16
+    SUBS $1, R3, R3
+    BNE minidxrows8_loop
+
+minidxrows8_rev:
+    CBZ R5, minidxrows8_epilogue       // rev == 0: lanes already in row order
+    // rev == 1: reverse the lanes of each half and swap the halves.
+    VREV64 V0.S4, V2.S4
+    VREV64 V1.S4, V3.S4
+    VEXT $8, V3.B16, V3.B16, V0.B16
+    VEXT $8, V2.B16, V2.B16, V1.B16
+    VREV64 V16.S4, V2.S4
+    VREV64 V17.S4, V3.S4
+    VEXT $8, V3.B16, V3.B16, V16.B16
+    VEXT $8, V2.B16, V2.B16, V17.B16
+
+minidxrows8_epilogue:
+    CBZ R8, minidxrows8_write          // raw mode: store bestVal / bestIdx as is
+    VLD1 (R8), [V2.S4, V3.S4]      // node[0:8]
+    FMOVS limit+56(FP), F4
+    VDUP V4.S[0], V4.S4            // limit in all lanes
+    FMOVS sentinel+60(FP), F5
+    WORD $0x6EA0E492              // FCMGT V18.4S, V4.4S, V0.4S  mask = limit > bestVal
+    WORD $0x6EA1E493              // FCMGT V19.4S, V4.4S, V1.4S
+    WORD $0x4E20D442              // FADD V2.4S, V2.4S, V0.4S    node + bestVal
+    WORD $0x4E21D463              // FADD V3.4S, V3.4S, V1.4S
+    VDUP V5.S[0], V0.S4            // sentinel in all lanes
+    VDUP V5.S[0], V1.S4
+    VBIT V18.B16, V2.B16, V0.B16   // sentinel <- sum where mask
+    VBIT V19.B16, V3.B16, V1.B16
+    WORD $0x4EF21E10              // ORN V16.16B, V16.16B, V18.16B  idx = mask ? bestIdx : -1
+    WORD $0x4EF31E31              // ORN V17.16B, V17.16B, V19.16B
+
+minidxrows8_write:
+    VST1 [V0.S4, V1.S4], (R0)
+    VST1 [V16.S4, V17.S4], (R1)
     RET
 
 // biquadmask<> is 8 all-ones words then 8 zero words. The 16- or 32-byte load at byte

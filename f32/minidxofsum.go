@@ -172,11 +172,11 @@ func MinIdxOfSumRowsAdd(dst []float32, idxs []int32, node, a, k []float32, base,
 }
 
 const (
-	// minIdxMaxSums is the work of one part of a long call, about 40 us on a Cortex-A76 (see
+	// minIdxMaxSums is the work of one part of a long call, about 21 us on a Cortex-A76 (see
 	// convolveMaxProducts). If minIdxMinRows rows have more sums than that, every part but the last has
 	// that many rows and takes longer.
 	minIdxMaxSums = 1 << 16
-	minIdxMinRows = 8 // the rows of an AVX2 block, the widest
+	minIdxMinRows = 16 // the rows of the widest block, minIdxOfSumRows16AVX2
 )
 
 // minIdxOfSumRowsLong computes the rows of a long call in parts, each a whole number of blocks. The last

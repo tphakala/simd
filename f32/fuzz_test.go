@@ -618,13 +618,13 @@ func FuzzF32PairSumScaleAdd(f *testing.F) {
 // FuzzF32MinIdxOfSumRowsAdd differentially fuzzes the dispatched
 // MinIdxOfSumRowsAdd against its Go reference and against the composition
 // (MinIdxOfSumRows then the limit gate), then checks that the call with
-// dst == node matches the separate-destination call. Rows run 1..40 so the 8-row,
-// 4-row, overlapping-tail and scalar paths of both kernels are reached; slide is
-// -1, 0 or +1; limit comes from a byte-selected pool that includes NaN.
+// dst == node matches the separate-destination call. Rows run 1..40 so every block
+// width, the overlapping blocks and the scalar path are reached; slide is -1, 0
+// or +1; limit comes from a byte-selected pool that includes NaN.
 func FuzzF32MinIdxOfSumRowsAdd(f *testing.F) {
 	addByteLenSeeds(f)
 	// Seeds that decode to slide +1 and -1 with row counts around the block widths.
-	for _, rows := range []int{4, 6, 8, 12, 14, 19} {
+	for _, rows := range []int{4, 6, 8, 12, 14, 16, 19, 28} {
 		for _, slide := range []byte{2, 0} { // raw[2]%3-1: 2 -> +1, 0 -> -1
 			raw := make([]byte, 4+4*(32+80))
 			for i := range raw {
