@@ -76,6 +76,7 @@ func TestCheckDispatchFeatures(t *testing.T) {
 		{"amd64", "VPSRLD $17, (DI), Y2", "cpu.X86.AVX2", "[AVX512VL]"},       // AVX2 has it for a register only
 		{"amd64", "VPSRLD $17, ·Z0(SB), Y2", "cpu.X86.AVX512F", "[AVX512VL]"}, // not a Z register
 		{"amd64", "VPSRLD $17, Z0·x(SB), Y2", "cpu.X86.AVX512F", "[AVX512VL]"},
+		{"amd64", "VPSRLD $17, Z32(SB), Y2", "cpu.X86.AVX512F", "[AVX512VL]"},
 		{"amd64", "VFPCLASSPDX $1, (DI), K1", "cpu.X86.AVX512F", "[AVX512VL]"},
 		{"amd64", "VADDSD X16, X1, X2", "cpu.X86.AVX512F", ""}, // a scalar instruction
 		{"amd64", "KMOVW K1, K2", "cpu.X86.AVX512F", ""},

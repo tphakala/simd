@@ -151,6 +151,7 @@ func TestX86InstrLevelEVEXForms(t *testing.T) {
 		}
 		check(fmt.Sprintf("VADDPS X%d, X1, X2", n), want)
 		check(fmt.Sprintf("VADDPS Y0, Y1, Y%d", n), want)
+		check(fmt.Sprintf("VMOVUPS (SI), Z%d", n), X86LevelAVX512)
 	}
 	for shift := range strings.FieldsSeq("SLLW SLLD SLLQ SLLDQ SRLW SRLD SRLQ SRLDQ SRAW SRAD") {
 		check("VP"+shift+" $1, (DI)(CX*8), X1", X86LevelAVX512)
