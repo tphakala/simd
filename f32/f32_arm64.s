@@ -4647,8 +4647,8 @@ DATA log32neon_expc<>+0x38(SB)/4, $0x3e2aaaab
 DATA log32neon_expc<>+0x3c(SB)/4, $0x3e2aaaab
 GLOBL log32neon_expc<>(SB), RODATA|NOPTR, $64
 
-// Coefficients p1..p6 of the log core, one vector each, for logNEON32 and the wide loop of
-// powNEON32.
+// Coefficients p1..p6 of the log core, one vector each. logNEON32 and the wide loops of the
+// other kernels with a log core read them.
 DATA log32neon_p16<>+0x00(SB)/8, $0xbdebd1b8bdebd1b8  // p1
 DATA log32neon_p16<>+0x08(SB)/8, $0xbdebd1b8bdebd1b8
 DATA log32neon_p16<>+0x10(SB)/8, $0x3def251a3def251a  // p2
