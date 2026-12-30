@@ -34,7 +34,7 @@ func finite32(x float32) bool {
 }
 
 func pow32(dst, src []float32, exp float32) {
-	if !logSIMDOK32(len(dst)) || !finite32(exp) {
+	if !logSIMDOK32(len(dst)) || exp == 0 || !finite32(exp) {
 		powGo(dst, src, exp)
 		return
 	}
@@ -95,7 +95,11 @@ func powElemRuns32(dst, base, exp []float32) {
 	base, exp = base[:len(dst)], exp[:len(dst)]
 	for i := 0; i < len(base); {
 		for ; i < len(base) && !(posFinite32(base[i]) && finite32(exp[i])); i++ {
-			dst[i] = float32(math.Pow(float64(base[i]), float64(exp[i])))
+			if math.Float32bits(base[i]) == 0 && exp[i] > 0 {
+				dst[i] = 0
+			} else {
+				dst[i] = float32(math.Pow(float64(base[i]), float64(exp[i])))
+			}
 		}
 		run := i
 		for len(base)-i >= powRunBlock && posFiniteSIMD32(base[i:i+powRunBlock]) && allFiniteSIMD32(exp[i:i+powRunBlock]) {

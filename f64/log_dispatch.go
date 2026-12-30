@@ -34,7 +34,7 @@ func finite64(x float64) bool {
 }
 
 func pow64(dst, src []float64, exp float64) {
-	if !logSIMDOK(len(dst)) || !finite64(exp) {
+	if !logSIMDOK(len(dst)) || exp == 0 || !finite64(exp) {
 		powGo(dst, src, exp)
 		return
 	}
@@ -95,7 +95,11 @@ func powElemRuns64(dst, base, exp []float64) {
 	base, exp = base[:len(dst)], exp[:len(dst)]
 	for i := 0; i < len(base); {
 		for ; i < len(base) && !(posFinite64(base[i]) && finite64(exp[i])); i++ {
-			dst[i] = math.Pow(base[i], exp[i])
+			if math.Float64bits(base[i]) == 0 && exp[i] > 0 {
+				dst[i] = 0
+			} else {
+				dst[i] = math.Pow(base[i], exp[i])
+			}
 		}
 		run := i
 		for len(base)-i >= powRunBlock && posFiniteSIMD64(base[i:i+powRunBlock]) && allFiniteSIMD64(exp[i:i+powRunBlock]) {
