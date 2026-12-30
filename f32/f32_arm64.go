@@ -587,57 +587,34 @@ func maxIdx32(a []float32) int {
 	return maxIdxGo(a)
 }
 
-// minIdxOfSumRows32 routes the sliding-window shapes (slide +1 and -1) through
-// the NEON block kernel, four rows per lane-per-row block, and composes any
-// remainder rows with the scalar path. Non-unit slides and a missing NEON stay
-// on the Go reference. All paths are bit-identical (see minIdxOfSumRows4NEON).
-// minIdxRowsNEON is the row-block width of minIdxOfSumRows4NEON (4 rows per
-// call); it doubles as the minimum m the overlapping remainder block can serve.
-const minIdxRowsNEON = 4
-
+// minIdxOfSumRows32 runs the sliding-window shapes (slide +1 and -1) through the
+// NEON kernels in blocks of 8 and 4 rows, and leftover rows as minIdxOverlap
+// describes. Other slides, fewer than 4 rows and disabled NEON take the Go
+// reference. All paths are bit-identical (see minIdxOfSumRows4NEON).
 func minIdxOfSumRows32(vals []float32, idxs []int32, node, a, k []float32, base, slide int, limit, sentinel float32) {
-	if hasNEON && (slide == 1 || slide == -1) {
+	if m := len(vals); hasNEON && m >= minIdxRows4 && (slide == 1 || slide == -1) {
+		rev := 0
+		if slide < 0 {
+			rev = 1
+		}
 		r := 0
-		for ; r+minIdxRowsNEON <= len(vals); r += minIdxRowsNEON {
-			off := base + r*slide
-			nd := nodeRows(node, r, minIdxRowsNEON)
-			if slide == 1 {
-				minIdxOfSumRows4NEON(vals[r:r+minIdxRowsNEON], idxs[r:r+minIdxRowsNEON], a, k[off:], 0, nd, limit, sentinel)
-			} else {
-				minIdxOfSumRows4NEON(vals[r:r+minIdxRowsNEON], idxs[r:r+minIdxRowsNEON], a, k[off-3:], 1, nd, limit, sentinel)
+		for ; m-r >= minIdxRows8; r += minIdxRows8 {
+			minIdxOfSumRows8NEON(&vals[r], &idxs[r], &a[0], len(a), &k[minIdxBlockOff(base, slide, r, minIdxRows8)], rev, nodePtr(node, r), limit, sentinel)
+		}
+		if m-r >= minIdxOverlap {
+			if m-r > minIdxRows8/2 && m >= minIdxRows8 && !valsAliasNode(vals, node) {
+				r = m - minIdxRows8
+				minIdxOfSumRows8NEON(&vals[r], &idxs[r], &a[0], len(a), &k[minIdxBlockOff(base, slide, r, minIdxRows8)], rev, nodePtr(node, r), limit, sentinel)
+				return
+			}
+			for m-r >= minIdxRows4 || m-r >= minIdxOverlap && !valsAliasNode(vals, node) {
+				r = min(r, m-minIdxRows4)
+				minIdxOfSumRows4NEON(&vals[r], &idxs[r], &a[0], len(a), &k[minIdxBlockOff(base, slide, r, minIdxRows4)], rev, nodePtr(node, r), limit, sentinel)
+				r += minIdxRows4
 			}
 		}
-		// The 0-3 leftover rows go through SIMD via one overlapping 4-wide block
-		// ONLY when there are at least 2 of them. The block's cost is dominated by
-		// its fixed column loop and per-row argmin reduction, not the row count, so
-		// it only pays off replacing 2 or 3 scalar rows; a single leftover row is
-		// cheaper scalar (see the AVX2 dispatcher, where covering a lone remainder
-		// row with a block measured +10% at 17x17). Recomputing is bit-identical
-		// (each row is independent and the kernel is pure) and the wrapper already
-		// range-validated every row's window, so the overlap reads stay in bounds.
-		// A single leftover row, or m<4 (no wide-enough block), stays scalar; a
-		// leftover of 0 leaves r == m and skips this block entirely.
-		//
-		// Fused mode adds one condition: with dst aliasing node exactly the
-		// leftover rows stay scalar (see valsAliasNode).
-		if r < len(vals) {
-			m := len(vals)
-			inPlace := valsAliasNode(vals, node)
-			if m >= minIdxRowsNEON && m-r >= 2 && !inPlace {
-				off := base + (m-minIdxRowsNEON)*slide
-				nd := nodeRows(node, m-minIdxRowsNEON, minIdxRowsNEON)
-				if slide == 1 {
-					minIdxOfSumRows4NEON(vals[m-minIdxRowsNEON:], idxs[m-minIdxRowsNEON:], a, k[off:], 0, nd, limit, sentinel)
-				} else {
-					minIdxOfSumRows4NEON(vals[m-minIdxRowsNEON:], idxs[m-minIdxRowsNEON:], a, k[off-3:], 1, nd, limit, sentinel)
-				}
-			} else {
-				if len(node) == 0 {
-					minIdxOfSumRowsGo(vals[r:], idxs[r:], a, k, base+r*slide, slide)
-				} else {
-					minIdxOfSumRowsAddGo(vals[r:], idxs[r:], node[r:], a, k, base+r*slide, slide, limit, sentinel)
-				}
-			}
+		if r < m {
+			minIdxOfSumRowsScalar(vals[r:], idxs[r:], nodeRows(node, r, m-r), a, k, base+r*slide, slide, limit, sentinel)
 		}
 		return
 	}
@@ -645,7 +622,10 @@ func minIdxOfSumRows32(vals []float32, idxs []int32, node, a, k []float32, base,
 }
 
 //go:noescape
-func minIdxOfSumRows4NEON(vals []float32, idxs []int32, a, k []float32, rev int, node []float32, limit, sentinel float32)
+func minIdxOfSumRows8NEON(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
+
+//go:noescape
+func minIdxOfSumRows4NEON(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
 
 func addScaled32(dst []float32, alpha float32, s []float32) {
 	if hasNEON && len(dst) >= 4 {

@@ -9910,8 +9910,8 @@ expe1_done:
     VZEROUPPER
     RET
 
-// minidxones is dup(int32 1): the curIdx increment for VPADDD. The 8-wide kernel
-// loads all 32 bytes (Y7); the 4-wide kernel loads the low 16 bytes (X7).
+// minidxones is dup(int32 1): the curIdx increment for VPADDD. The 16- and 8-row
+// kernels load all 32 bytes (Y7), the 4-row kernel the low 16 bytes (X7).
 DATA minidxones<>+0x00(SB)/4, $0x00000001
 DATA minidxones<>+0x04(SB)/4, $0x00000001
 DATA minidxones<>+0x08(SB)/4, $0x00000001
@@ -9935,42 +9935,48 @@ DATA minidxrev8<>+0x18(SB)/4, $1
 DATA minidxrev8<>+0x1c(SB)/4, $0
 GLOBL minidxrev8<>(SB), RODATA|NOPTR, $32
 
-// func minIdxOfSumRows8AVX2(vals []float32, idxs []int32, a, k []float32, rev int, node []float32, limit, sentinel float32)
+// func minIdxOfSumRows8AVX2(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
 // Lane-per-row argmin-of-sum for a block of eight rows (one per YMM lane). Each
-// lane replays the scalar loop exactly: candidate i (i in [0, n), n = len(a))
+// lane replays the scalar loop exactly: candidate i (i in [0, n))
 // broadcasts a[i], adds it to the eight rows' k values with a single VADDPS (one
-// rounding, never fused), and updates (bestVal, bestIdx) only on a strict VCMPPS
-// LT_OQ (cand < best). Strict compare keeps first-index-wins on ties, and LT_OQ
+// rounding, never fused), and updates bestIdx only on a strict VCMPPS LT_OQ
+// (cand < best). Strict compare keeps first-index-wins on ties, and LT_OQ
 // yields false for any NaN operand, so a NaN candidate never displaces the
 // incumbent and a NaN incumbent is never beaten; a +Inf pad never beats a finite
 // value. The bits match the Go reference lane for lane.
 //
-// The k pointer is pre-sliced by the dispatcher so k[0] is the first address the
-// kernel reads. Both slide signs load k[i:i+8] ascending (the window slides by
-// one element per candidate, so k advances 4 bytes, not 32). For slide == +1 the
-// dispatcher passes row r's window start, lane l reads k[i+l] = row (r+l)'s
-// candidate i, and the union over i in [0,n), l in [0,8) is k indices
-// [off, off+n+6] = exactly rows r..r+7's windows, all range-checked by the
-// wrapper. For slide == -1 it passes row (r+7)'s window start (off-7 >= 0 because
-// the wrapper validated row r+7); the ascending load lands row r+7 in lane 0 and
-// row r in lane 7, so rev == 1 reverses both result vectors once at store
-// (VPERMPS) to restore lane l == row r+l. Either way every read stays inside the
-// union of the eight rows' validated windows, so there is no over-read.
+// bestVal takes VMINPS instead of a blend on that mask, so the next compare waits
+// for one instruction less. MINPS returns its second source when an operand is
+// NaN or both are zero. With the incumbent there, the result is bit for bit
+// cand < best ? cand : best. Go writes the second source first:
+// VMINPS best, cand, best.
 //
-// Fused mode (len(node) != 0, MinIdxOfSumRowsAdd): after the rev permutation the
+// k points to the first element that the kernel reads (minIdxBlockOff). Both
+// slide signs load k[i:i+8] ascending (the window slides by one element per
+// candidate, so k advances 4 bytes, not 32). For slide == +1 the dispatcher
+// passes row r's window start, lane l reads k[i+l] = row (r+l)'s candidate i, and
+// the union over i in [0,n), l in [0,8) is k indices [off, off+n+6] = exactly
+// rows r..r+7's windows, all range-checked by the wrapper. For slide == -1 it
+// passes row (r+7)'s window start (off-7 >= 0 because the wrapper validated row
+// r+7); the ascending load lands row r+7 in lane 0 and row r in lane 7, so rev ==
+// 1 reverses both result vectors once at store (VPERMPS) to restore lane l == row
+// r+l. Either way every read stays inside the union of the eight rows' validated
+// windows, so there is no over-read.
+//
+// Fused mode (node != nil, MinIdxOfSumRowsAdd): after the rev permutation the
 // results are in row order, so node[0:8] lines up with the lanes. The epilogue
 // gates on the minimum alone, mask = bestVal LT_OQ limit (false for NaN), and
 // stores dst = mask ? node+bestVal : sentinel into the vals slot and
 // idx = mask ? bestIdx : -1 into the idxs slot. node+bestVal is one VADDPS (one
 // rounding); on a dead lane it is computed and discarded by the blend, so a NaN
-// there cannot leak. len(node) == 0 skips the epilogue and stores the raw results.
-TEXT ·minIdxOfSumRows8AVX2(SB), NOSPLIT, $0-136
-    MOVQ vals_base+0(FP), AX
-    MOVQ idxs_base+24(FP), BX
-    MOVQ a_base+48(FP), SI
-    MOVQ a_len+56(FP), CX          // CX = n (dispatcher guarantees n >= 1)
-    MOVQ k_base+72(FP), DI
-    MOVQ rev+96(FP), DX
+// there cannot leak. node == nil skips the epilogue and stores the raw results.
+TEXT ·minIdxOfSumRows8AVX2(SB), NOSPLIT, $0-64
+    MOVQ vals+0(FP), AX
+    MOVQ idxs+8(FP), BX
+    MOVQ a+16(FP), SI
+    MOVQ n+24(FP), CX              // CX = n (dispatcher guarantees n >= 1)
+    MOVQ k+32(FP), DI
+    MOVQ rev+40(FP), DX
 
     // Candidate 0: seed bestVal = a[0] + k[0:8], bestIdx = 0, curIdx = 0.
     VBROADCASTSS (SI), Y3          // dup(a[0])
@@ -9992,7 +9998,7 @@ minidxofsumrows8_avx2_loop:
     VADDPS Y2, Y3, Y4              // cand = a[i] + k[i:i+8]
     VPADDD Y7, Y6, Y6              // curIdx++ (before the selects read it)
     VCMPPS $0x11, Y0, Y4, Y5       // Y5 = mask (cand LT_OQ best)
-    VBLENDVPS Y5, Y4, Y0, Y0       // bestVal = mask ? cand : bestVal
+    VMINPS Y0, Y4, Y0              // bestVal = mask ? cand : bestVal
     VBLENDVPS Y5, Y6, Y1, Y1       // bestIdx = mask ? curIdx : bestIdx
     ADDQ $4, SI
     ADDQ $4, DI
@@ -10008,13 +10014,12 @@ minidxofsumrows8_avx2_store:
     VPERMPS Y1, Y8, Y1             // bestIdx lanes reversed
 
 minidxofsumrows8_avx2_epilogue:
-    MOVQ node_len+112(FP), R10
-    TESTQ R10, R10
+    MOVQ node+48(FP), R8
+    TESTQ R8, R8
     JZ    minidxofsumrows8_avx2_write  // raw mode: store bestVal / bestIdx as is
-    MOVQ node_base+104(FP), R8
     VMOVUPS (R8), Y2               // node[0:8]
-    VBROADCASTSS limit+128(FP), Y3
-    VBROADCASTSS sentinel+132(FP), Y4
+    VBROADCASTSS limit+56(FP), Y3
+    VBROADCASTSS sentinel+60(FP), Y4
     VCMPPS $0x11, Y3, Y0, Y5       // Y5 = mask (bestVal LT_OQ limit)
     VADDPS Y0, Y2, Y2              // Y2 = node + bestVal (one rounding)
     VBLENDVPS Y5, Y2, Y4, Y0       // dst = mask ? node+bestVal : sentinel
@@ -10027,22 +10032,20 @@ minidxofsumrows8_avx2_write:
     VZEROUPPER
     RET
 
-// func minIdxOfSumRows4AVX2(vals []float32, idxs []int32, a, k []float32, rev int, node []float32, limit, sentinel float32)
+// func minIdxOfSumRows4AVX2(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
 // The 4-wide (XMM) sibling of minIdxOfSumRows8AVX2: same lane-per-row argmin-of-
-// sum, four rows per block, used for the 4-row sub-block a row count leaves after
-// the 8-wide blocks (a count near 11 to 17 can leave a 4-or-more remainder,
-// e.g. 12 -> 8+4, 14 -> 8+4+2, hence this kernel).
+// sum, four rows per block.
 // The k union is n+3 wide; rev == 1 reverses the four lanes with VPERMILPS imm
 // [3,2,1,0]. This kernel is VEX.128-only (no YMM touched), so VZEROUPPER is not
-// required before RET. The fused epilogue (len(node) != 0) is the 4-lane form of
+// required before RET. The fused epilogue (node != nil) is the 4-lane form of
 // the one documented on minIdxOfSumRows8AVX2.
-TEXT ·minIdxOfSumRows4AVX2(SB), NOSPLIT, $0-136
-    MOVQ vals_base+0(FP), AX
-    MOVQ idxs_base+24(FP), BX
-    MOVQ a_base+48(FP), SI
-    MOVQ a_len+56(FP), CX          // CX = n (dispatcher guarantees n >= 1)
-    MOVQ k_base+72(FP), DI
-    MOVQ rev+96(FP), DX
+TEXT ·minIdxOfSumRows4AVX2(SB), NOSPLIT, $0-64
+    MOVQ vals+0(FP), AX
+    MOVQ idxs+8(FP), BX
+    MOVQ a+16(FP), SI
+    MOVQ n+24(FP), CX              // CX = n (dispatcher guarantees n >= 1)
+    MOVQ k+32(FP), DI
+    MOVQ rev+40(FP), DX
 
     // Candidate 0: seed bestVal = a[0] + k[0:4], bestIdx = 0, curIdx = 0.
     VBROADCASTSS (SI), X3          // dup(a[0])
@@ -10064,7 +10067,7 @@ minidxofsumrows4_avx2_loop:
     VADDPS X2, X3, X4              // cand = a[i] + k[i:i+4]
     VPADDD X7, X6, X6              // curIdx++ (before the selects read it)
     VCMPPS $0x11, X0, X4, X5       // X5 = mask (cand LT_OQ best)
-    VBLENDVPS X5, X4, X0, X0       // bestVal = mask ? cand : bestVal
+    VMINPS X0, X4, X0              // bestVal = mask ? cand : bestVal
     VBLENDVPS X5, X6, X1, X1       // bestIdx = mask ? curIdx : bestIdx
     ADDQ $4, SI
     ADDQ $4, DI
@@ -10079,13 +10082,12 @@ minidxofsumrows4_avx2_store:
     VPERMILPS $0x1B, X1, X1        // bestIdx lanes reversed
 
 minidxofsumrows4_avx2_epilogue:
-    MOVQ node_len+112(FP), R10
-    TESTQ R10, R10
+    MOVQ node+48(FP), R8
+    TESTQ R8, R8
     JZ    minidxofsumrows4_avx2_write  // raw mode: store bestVal / bestIdx as is
-    MOVQ node_base+104(FP), R8
     VMOVUPS (R8), X2               // node[0:4]
-    VBROADCASTSS limit+128(FP), X3
-    VBROADCASTSS sentinel+132(FP), X4
+    VBROADCASTSS limit+56(FP), X3
+    VBROADCASTSS sentinel+60(FP), X4
     VCMPPS $0x11, X3, X0, X5       // X5 = mask (bestVal LT_OQ limit)
     VADDPS X0, X2, X2              // X2 = node + bestVal (one rounding)
     VBLENDVPS X5, X2, X4, X0       // dst = mask ? node+bestVal : sentinel
@@ -10095,6 +10097,87 @@ minidxofsumrows4_avx2_epilogue:
 minidxofsumrows4_avx2_write:
     VMOVUPS X0, (AX)               // vals[0:4]
     VMOVUPS X1, (BX)               // idxs[0:4]
+    RET
+
+// func minIdxOfSumRows16AVX2(vals *float32, idxs *int32, a *float32, n int, k *float32, rev int, node *float32, limit, sentinel float32)
+// Two blocks of minIdxOfSumRows8AVX2 in one loop, with the same compares and the
+// same k and node layout for sixteen rows: k[i:i+16] per candidate. The two
+// halves share the broadcast a[i] and curIdx. A single block leaves execution
+// units idle, because each VCMPPS and VMINPS waits for the bestVal of the
+// candidate before it; the second block uses them.
+//
+// Registers: bestVal Y0 (rows r..r+7) and Y8 (r+8..r+15), bestIdx Y1 and Y9,
+// curIdx Y6. For rev == 1 the first half holds the upper eight rows, so the halves
+// change places as well as the lanes.
+TEXT ·minIdxOfSumRows16AVX2(SB), NOSPLIT, $0-64
+    MOVQ vals+0(FP), AX
+    MOVQ idxs+8(FP), BX
+    MOVQ a+16(FP), SI
+    MOVQ n+24(FP), CX              // CX = n >= 1
+    MOVQ k+32(FP), DI
+    MOVQ rev+40(FP), DX
+    MOVQ node+48(FP), R8
+
+    // Candidate 0: bestVal = a[0] + k[0:16], bestIdx = 0, curIdx = 0.
+    VBROADCASTSS (SI), Y3
+    VADDPS (DI), Y3, Y0
+    VADDPS 32(DI), Y3, Y8
+    VPXOR Y1, Y1, Y1
+    VPXOR Y9, Y9, Y9
+    VPXOR Y6, Y6, Y6
+    VMOVUPS minidxones<>(SB), Y7   // the curIdx increment
+    DECQ CX                        // n-1 remaining candidates
+    JZ   minidxofsumrows16_avx2_rev
+
+minidxofsumrows16_avx2_loop:
+    ADDQ $4, SI
+    ADDQ $4, DI
+    VBROADCASTSS (SI), Y3          // dup(a[i])
+    VADDPS (DI), Y3, Y4            // cand = a[i] + k[i:i+8]
+    VADDPS 32(DI), Y3, Y11         // a[i] + k[i+8:i+16]
+    VPADDD Y7, Y6, Y6              // curIdx++ (before the selects read it)
+    VCMPPS $0x11, Y0, Y4, Y5       // mask (cand LT_OQ best)
+    VCMPPS $0x11, Y8, Y11, Y12
+    VMINPS Y0, Y4, Y0              // bestVal = mask ? cand : bestVal
+    VMINPS Y8, Y11, Y8
+    VBLENDVPS Y5, Y6, Y1, Y1       // bestIdx = mask ? curIdx : bestIdx
+    VBLENDVPS Y12, Y6, Y9, Y9
+    DECQ CX
+    JNZ  minidxofsumrows16_avx2_loop
+
+minidxofsumrows16_avx2_rev:
+    TESTQ DX, DX
+    JZ    minidxofsumrows16_avx2_epilogue
+    // rev == 1: reverse the lanes of each half and swap the halves.
+    VMOVUPS minidxrev8<>(SB), Y2
+    VMOVUPS Y0, Y4
+    VPERMPS Y8, Y2, Y0
+    VPERMPS Y4, Y2, Y8
+    VMOVUPS Y1, Y4
+    VPERMPS Y9, Y2, Y1
+    VPERMPS Y4, Y2, Y9
+
+minidxofsumrows16_avx2_epilogue:
+    TESTQ R8, R8
+    JZ    minidxofsumrows16_avx2_write     // raw mode: store bestVal / bestIdx as is
+    VBROADCASTSS limit+56(FP), Y3
+    VBROADCASTSS sentinel+60(FP), Y4
+    VPCMPEQD Y6, Y6, Y6            // all ones = -1
+    VCMPPS $0x11, Y3, Y0, Y5       // mask (bestVal LT_OQ limit)
+    VCMPPS $0x11, Y3, Y8, Y12
+    VADDPS (R8), Y0, Y2            // node + bestVal
+    VADDPS 32(R8), Y8, Y10
+    VBLENDVPS Y5, Y2, Y4, Y0       // dst = mask ? node+bestVal : sentinel
+    VBLENDVPS Y12, Y10, Y4, Y8
+    VBLENDVPS Y5, Y1, Y6, Y1       // idx = mask ? bestIdx : -1
+    VBLENDVPS Y12, Y9, Y6, Y9
+
+minidxofsumrows16_avx2_write:
+    VMOVUPS Y0, (AX)
+    VMOVUPS Y8, 32(AX)
+    VMOVUPS Y1, (BX)
+    VMOVUPS Y9, 32(BX)
+    VZEROUPPER
     RET
 
 // biquadmask<> is 8 all-ones words then 8 zero words. The 16- or 32-byte load at byte

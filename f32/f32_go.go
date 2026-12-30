@@ -1471,6 +1471,23 @@ func nodeRows(node []float32, r, w int) []float32 {
 	return node[r : r+w]
 }
 
+// nodePtr returns the first node of the block of rows at r, or nil in raw mode.
+func nodePtr(node []float32, r int) *float32 {
+	if len(node) == 0 {
+		return nil
+	}
+	return &node[r]
+}
+
+// minIdxBlockOff returns the first k index that a block of w rows starting at row r
+// reads: the window start of its first row for slide +1, of its last row for -1.
+func minIdxBlockOff(base, slide, r, w int) int {
+	if slide < 0 {
+		return base - r - (w - 1)
+	}
+	return base + r
+}
+
 // biquadCascadeGo is the pure-Go reference for BiquadCascade. It runs the
 // cascade section by section: each section makes one pass with its state in
 // locals, the first over src and the others in place over dst. That order gives
