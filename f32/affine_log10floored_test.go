@@ -1,6 +1,7 @@
 package f32
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"slices"
@@ -358,6 +359,35 @@ func FuzzF32Log10Floored(f *testing.F) {
 	})
 }
 
+// BenchmarkLog10FlooredAffine compares Log10FlooredAffine with the passes it replaces.
+func BenchmarkLog10FlooredAffine(b *testing.B) {
+	variants := []struct {
+		name string
+		fn   func(dst, src []float32)
+	}{
+		{"Log10FlooredThenAffine", func(dst, src []float32) {
+			Log10Floored(dst, src, log10FlooredBenchFloor)
+			Affine(dst, dst, 10, -20)
+		}},
+		{"Log10FlooredAffine", func(dst, src []float32) { Log10FlooredAffine(dst, src, log10FlooredBenchFloor, 10, -20) }},
+	}
+	for _, n := range []int{16, 257, 1025} {
+		src := make([]float32, n)
+		dst := make([]float32, n)
+		for i := range src {
+			src[i] = genF32Pos(i)
+		}
+		for _, v := range variants {
+			b.Run(fmt.Sprintf("n=%d/op=%s", n, v.name), func(b *testing.B) {
+				b.SetBytes(int64(n) * 4 * 2) // read src, write dst
+				for b.Loop() {
+					v.fn(dst, src)
+				}
+			})
+		}
+	}
+}
+
 // TestLog10FlooredAffine checks every tier against the definition in float64. The error is at most
 // logRelTol32 of |alpha*log10(x)| + |beta|, whether the two cancel or not. A NaN in src gives a NaN,
 // and a NaN floor counts as no floor.
@@ -365,8 +395,8 @@ func TestLog10FlooredAffine(t *testing.T) {
 	inf, nan := float32(math.Inf(1)), float32(math.NaN())
 	special := []float32{0, -5, -inf, inf, nan, 0x1p-149, 0x1p-126, 1, 0.99999994, 1.0000001, math.MaxFloat32}
 	src := make([]float32, 53) // three blocks of 16 and a tail
-	for i := range src {
-		src[i] = float32(math.Pow(10, float64(i-26)*1.4))
+	for i := range src {       // out of order, so that the special values do not replace one connected range
+		src[i] = float32(math.Pow(10, float64(i*31%53-26)*1.4))
 	}
 	for _, at := range []int{0, 27, 48} { // so that +Inf and NaN lie in both halves of a block and in the tail
 		copy(src[at:], special)
@@ -414,22 +444,37 @@ func checkLog10FlooredAffine(t *testing.T, got, x, floor, alpha, beta float32) {
 	}
 }
 
-// TestLog10FlooredAffineLengths covers an empty slice and slices of different lengths.
+// TestLog10FlooredAffineLengths covers an empty slice and slices of different lengths. The shorter
+// dst is a view of a longer slice, where a write behind it would not panic.
 func TestLog10FlooredAffineLengths(t *testing.T) {
 	Log10FlooredAffine(nil, nil, 1e-3, 10, 0)
-	dst := slices.Repeat([]float32{7}, 20)
-	Log10FlooredAffine(dst, make([]float32, 18), 1e-3, 10, 1)
 	want := append(slices.Repeat([]float32{-29}, 18), 7, 7)
-	for i := range dst {
-		if relErrF32(dst[i], want[i]) > logRelTol32 {
-			t.Fatalf("element %d = %v, want %v", i, dst[i], want[i])
+	for _, l := range []struct{ dst, src int }{{20, 18}, {18, 20}} {
+		dst := slices.Repeat([]float32{7}, 20)
+		Log10FlooredAffine(dst[:l.dst], make([]float32, l.src), 1e-3, 10, 1)
+		for i := range dst {
+			if !(relErrF32(dst[i], want[i]) <= logRelTol32) { // fails on NaN too
+				t.Fatalf("dst %d src %d: element %d = %v, want %v", l.dst, l.src, i, dst[i], want[i])
+			}
 		}
 	}
 }
 
-// FuzzF32Log10FlooredAffine compares arbitrary bit patterns with the definition.
+// FuzzF32Log10FlooredAffine compares arbitrary bit patterns with the definition. The seeds of its
+// own have a usual floor, alpha and beta, because beta hides the logarithm in the others.
 func FuzzF32Log10FlooredAffine(f *testing.F) {
 	addByteLenSeeds(f)
+	for _, n := range []int{1, 16, 39} {
+		v := []float32{1e-10, 10, -20}
+		for i := range n {
+			v = append(v, genF32Pos(i))
+		}
+		raw := []byte{}
+		for _, x := range v {
+			raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(x))
+		}
+		f.Add(raw)
+	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		v := f32sBits(raw)
 		if len(v) < 4 {
