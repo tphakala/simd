@@ -749,7 +749,8 @@ func BenchmarkFloat32ToInt16Scale(b *testing.B) {
 // minIdxOfSumRowsBenchShapes lists the (rows, n) shapes benchmarked for
 // MinIdxOfSumRows. 11x11 through 17x17 track the motivating workload, where
 // rows and n both run 11 to 17 with slide -1; 8x14 is a single
-// 8-row block, and 32x32, 96x17, 96x96 exercise larger row counts.
+// 8-row block, 28x14 ends in an overlapping 16-row block on AVX2, and 32x32,
+// 96x17, 96x96 exercise larger row counts.
 var minIdxOfSumRowsBenchShapes = [][2]int{
 	{8, 14},
 	{11, 11},
@@ -757,6 +758,7 @@ var minIdxOfSumRowsBenchShapes = [][2]int{
 	{14, 14},
 	{14, 17},
 	{17, 17},
+	{28, 14},
 	{32, 32},
 	{96, 17},
 	{96, 96},
