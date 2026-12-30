@@ -242,6 +242,9 @@ func checkPowSpecialValues(t *testing.T, name string, pow func(dst, base, exps [
 		if special[i] || len(base) < 4 { // less than one vector on every CPU
 			want[i] = float32(math.Pow(float64(x), float64(exps[i])))
 		}
+		if exps[i] == 0 {
+			want[i] = 1
+		}
 	}
 	dst, overBase, overExps := make([]float32, len(base)), slices.Clone(base), slices.Clone(exps)
 	pow(dst, base, exps)
@@ -256,11 +259,12 @@ func checkPowSpecialValues(t *testing.T, name string, pow func(dst, base, exps [
 	}
 }
 
-// TestPowSpecialValues runs checkPowSpecialValues with special values at random places, one element
-// in 2 or in 12, and in slices with more than one block of the search for runs.
+// TestPowSpecialValues runs checkPowSpecialValues with special values at random places, about one
+// element in 2 or in 12, and in slices with more than one block of the search for runs. A base of 1
+// is not special, but there an infinite exponent gives 1 in math.Pow only.
 func TestPowSpecialValues(t *testing.T) {
 	inf, nan := float32(math.Inf(1)), float32(math.NaN())
-	bases := []float32{0, float32(math.Copysign(0, -1)), -2, -0.5, inf, -inf, nan}
+	bases := []float32{0, float32(math.Copysign(0, -1)), -2, -0.5, inf, -inf, nan, 1}
 	exponents := []float32{0.4, 3, -1, 0, inf, -inf, nan}
 	scalar := func(dst, base, exps []float32) { Pow(dst, base, exps[0]) }
 	rng := rand.New(rand.NewPCG(331, 1))
@@ -274,16 +278,23 @@ func TestPowSpecialValues(t *testing.T) {
 			base, exps := make([]float32, n), make([]float32, n)
 			for j := range base {
 				base[j], exps[j] = float32(math.Exp(4*rng.Float64()-2)), float32(4*rng.Float64()-2)
-				switch rng.IntN(oneIn) {
-				case 0:
+				if rng.IntN(oneIn) == 0 {
 					base[j] = bases[rng.IntN(len(bases))]
-				case 1:
+				}
+				if rng.IntN(oneIn) == 0 {
 					exps[j] = exponents[rng.IntN(len(exponents))]
 				}
 			}
 			checkPowSpecialValues(t, "PowElem", PowElem, base, exps)
 			for _, p := range exponents {
 				checkPowSpecialValues(t, "Pow", scalar, base, slices.Repeat([]float32{p}, n))
+			}
+		}
+		for i := range 40 { // only the exponent of the base of 1 is special
+			for _, p := range []float32{inf, -inf, nan} {
+				base, exps := slices.Repeat([]float32{1.5}, 40), slices.Repeat([]float32{0.4}, 40)
+				base[i], exps[i] = 1, p
+				checkPowSpecialValues(t, "PowElem", PowElem, base, exps)
 			}
 		}
 	})
@@ -468,6 +479,8 @@ func TestLogPowAllocFree(t *testing.T) {
 	for i := range src {
 		src[i] = float32(i) + 1
 	}
+	zero := slices.Clone(src)
+	zero[50] = 0
 	dst := make([]float32, 128)
 	exp := make([]float32, 128)
 	for i := range exp {
@@ -482,6 +495,8 @@ func TestLogPowAllocFree(t *testing.T) {
 		{"Log10", func() { Log10(dst, src) }},
 		{"Pow", func() { Pow(dst, src, 0.35) }},
 		{"PowElem", func() { PowElem(dst, src, exp) }},
+		{"Pow, zero base", func() { Pow(dst, zero, 0.35) }},
+		{"PowElem, zero base", func() { PowElem(dst, zero, exp) }},
 		{"LogInPlace", func() { LogInPlace(dst) }},
 		{"PowInPlace", func() { PowInPlace(dst, 2) }},
 	}
@@ -509,9 +524,23 @@ func BenchmarkPow(b *testing.B) {
 	for i := range src {
 		src[i] = 1e-3 + float32(i)*0.7
 	}
-	dst := make([]float32, len(src))
-	b.ReportAllocs()
-	for b.Loop() {
-		Pow(dst, src, 0.35)
+	zero := slices.Clone(src)
+	zero[500] = 0
+	dst, exp := make([]float32, len(src)), slices.Repeat([]float32{0.35}, len(src))
+	for _, c := range []struct {
+		name string
+		fn   func()
+	}{
+		{"Pow", func() { Pow(dst, src, 0.35) }},
+		{"Pow/zero", func() { Pow(dst, zero, 0.35) }},
+		{"PowElem", func() { PowElem(dst, src, exp) }},
+		{"PowElem/zero", func() { PowElem(dst, zero, exp) }},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				c.fn()
+			}
+		})
 	}
 }
