@@ -301,8 +301,9 @@ func TestPowSpecialValues(t *testing.T) {
 }
 
 // TestPowOverflowClasses pins the overflow/underflow behavior of the SIMD
-// path: for positive finite bases, results that overflow in math.Pow must
-// come out as +Inf and results that underflow must come out as 0.
+// path: for positive finite bases, results clearly past the overflow limit
+// must come out as +Inf and results clearly past the underflow limit as 0.
+// Closer to a limit the class can differ from that of math.Pow.
 func TestPowOverflowClasses(t *testing.T) {
 	src := []float32{1e30, 1e-30, 2, 0.5, 1e10, 1e-10, 3, 7}
 	for _, p := range []float32{3, -3, 20, -20} {
