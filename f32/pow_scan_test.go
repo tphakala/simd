@@ -62,6 +62,7 @@ func TestPowKernelLengths(t *testing.T) {
 				{"Pow", func() { Pow(dst, src, p) }, public},
 				{"PowElem", func() { PowElem(dst, src, e) }, public},
 			} {
+				clear(dst)
 				c.fn()
 				for i := range dst {
 					if dst[i] != c.want[i] {
