@@ -249,8 +249,11 @@ var (
 	// highOperandRe matches an operand that is exactly one of the XMM and YMM registers
 	// that only EVEX can encode.
 	highOperandRe = regexp.MustCompile(`^[XY](?:1[6-9]|2\d|3[01])$`)
-	// gpOperandRe matches an operand that is exactly a general-purpose register.
-	gpOperandRe = regexp.MustCompile(`^(?:[A-D]X|[SD]I|[SB]P|R\d+)$`)
+	// gpOperandRe matches an operand that is exactly a general-purpose register. Go takes g
+	// for R14.
+	gpOperandRe = regexp.MustCompile(`^(?:[A-D]X|[SD]I|[SB]P|R\d+|g)$`)
+	// addressRe matches the start of an operand that is a number without $. That is an address.
+	addressRe = regexp.MustCompile(`^\s*[-+~]?\d`)
 	// fmaRe matches the FMA3 multiply-add family. The set is closed and regular:
 	// an optional N for the negated forms, ADD or SUB, an optional second ADD or
 	// SUB for the alternating VFMADDSUB/VFMSUBADD pair, one of the three operand
@@ -310,12 +313,15 @@ func isEVEXForm(mnem, operands string) bool {
 	first = strings.TrimSpace(first)
 	switch {
 	case immShiftMnemonics[mnem]:
-		second, _, _ := strings.Cut(rest, ",")
-		return strings.Contains(second, "(") // memory; a count in memory is the first operand
+		// The source is in memory. A count in memory is the first operand. With a second comma in
+		// rest, the number can be an argument of a macro that stands for the count.
+		second, dst, _ := strings.Cut(rest, ",")
+		return strings.Contains(second, "(") || addressRe.MatchString(second) && !strings.Contains(dst, ",")
 	case mnem == "VPERMQ" || mnem == "VPERMPD":
 		// With the indices in a register, the first operand is the source, in a register or in
 		// memory. In the VEX form it is an immediate, which can have parentheses too.
-		return !strings.HasPrefix(first, "$") && (ymmRe.MatchString(first) || strings.Contains(first, "("))
+		return !strings.HasPrefix(first, "$") &&
+			(ymmRe.MatchString(first) || strings.Contains(first, "(") || addressRe.MatchString(first))
 	case strings.HasPrefix(mnem, "VPBROADCAST"):
 		return gpOperandRe.MatchString(first)
 	}

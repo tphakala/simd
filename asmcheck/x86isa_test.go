@@ -88,9 +88,13 @@ func TestX86InstrLevelClassification(t *testing.T) {
 		{"VPBROADCASTD X1, Y0", X86LevelAVX2},
 		{"VPBROADCASTD (AX), Y0", X86LevelAVX2},
 		{"VPERMQ Y0, Y1, Y2", X86LevelAVX512},
-		{"VPERMPD 32(SI), Y1, Y2", X86LevelAVX512},
+		{"VPERMPD (SI), Y1, Y2", X86LevelAVX512},
 		{"VPERMQ $(1<<4), (SI), Y2", X86LevelAVX2},
-		{"VPERMQ imm, Y1, Y2", X86LevelAVX2}, // a parameter in the body of a macro
+		{"VPERMQ imm, Y1, Y2", X86LevelAVX2},    // a parameter in the body of a macro
+		{"VPERMQ 0xD8, Y1, Y2", X86LevelAVX512}, // without the $ it is an address
+		{"VPSRLD $7, -8, X2", X86LevelAVX512},
+		{"VPSRLD $ROT(32, 7), Y1, Y2", X86LevelAVX2}, // the 7 is not an operand
+		{"VPBROADCASTQ g, X0", X86LevelAVX512},       // another name of R14
 
 		// Other spellings that the assembler takes: A: B for B, A, blanks around the dot
 		// of a suffix, and no blank in front of an operand that starts with a sign.
