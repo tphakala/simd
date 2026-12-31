@@ -32,12 +32,16 @@ func TestConvolveDecimate_LongCallCanBeStopped(t *testing.T) {
 	})
 }
 
+// TestConvolveValidMaxAbs_LongCallCanBeStopped covers many outputs, and a filter so long that a few
+// outputs are a long call. The kernel of ARM64 computes fewer than 8 outputs one at a time.
 func TestConvolveValidMaxAbs_LongCallCanBeStopped(t *testing.T) {
 	stoptest.Run(t, func() {
-		stoptest.HalfwayMaxAbs(t, ConvolveValidMaxAbs)
-		stoptest.HalfwayMaxAbs(t, func(signal, kernel []float32) float32 {
-			return ConvolveValidMaxAbsMulti(signal, [][]float32{kernel})
-		})
+		for _, c := range []struct{ outputs, taps int }{{1 << 14, 1 << 9}, {7, 1 << 20}} {
+			stoptest.HalfwayMaxAbs(t, c.outputs, c.taps, ConvolveValidMaxAbs)
+			stoptest.HalfwayMaxAbs(t, c.outputs, c.taps, func(signal, kernel []float32) float32 {
+				return ConvolveValidMaxAbsMulti(signal, [][]float32{kernel})
+			})
+		}
 	})
 }
 

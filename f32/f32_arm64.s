@@ -4243,23 +4243,138 @@ cd_neon_store:
 cd_neon_done:
     RET
 
+// CONVOLVE8 computes 8 neighbouring outputs of a valid convolution. An output is the dot product of its
+// window with the same 8 partial sums as dotProductNEON, added up in the same order with the same operand
+// order, so it has the same bits.
+//
+// R1 is the signal at the first output, R2 the kernel and R3 the number of taps, at least 4. The outputs
+// come back in V16 and V17. R5 to R7, V0 to V9 and V18 to V31 are overwritten. A TEXT can use the macro
+// once, because of its labels.
+//
+// V16-V31 hold the partial sums, one lane per output and two registers per partial sum. V8 and V9 hold
+// taps. S(t) is the vector of 4 samples that starts at tap t of the first window: tap t multiplies S(t)
+// for outputs 0 to 3 and S(t+4) for outputs 4 to 7. So every vector serves two taps, and in the steps of 4
+// and 8 taps V0-V7 keep it from one to the other instead of loading it again. In a step of 8 taps S8 to
+// S11 replace S0 to S3 after their last use, and are S0 to S3 of the next one.
+//
+// The steps of 8 taps add to all partial sums. Behind them 4 to 7 are added to 0 to 3, as after the loop
+// of dotProductNEON, and 4 more taps go to 0 to 3. The reduction is (sum 0 + sum 1) + (sum 2 + sum 3), as
+// FADDP does it for one output. The last 1 to 3 taps are added to the result one by one.
+#define CONVOLVE8 \
+    MOVD R1, R5 \
+    MOVD R2, R6 \
+    VEOR V16.B16, V16.B16, V16.B16 \
+    VEOR V17.B16, V17.B16, V17.B16 \
+    VEOR V18.B16, V18.B16, V18.B16 \
+    VEOR V19.B16, V19.B16, V19.B16 \
+    VEOR V20.B16, V20.B16, V20.B16 \
+    VEOR V21.B16, V21.B16, V21.B16 \
+    VEOR V22.B16, V22.B16, V22.B16 \
+    VEOR V23.B16, V23.B16, V23.B16 \
+    FMOVQ (R5), F0 \ // S0 to S3
+    FMOVQ 4(R5), F1 \
+    FMOVQ 8(R5), F2 \
+    FMOVQ 12(R5), F3 \
+    LSR $3, R3, R7 \ // passes of 8 taps
+    CBZ R7, cv8_rem4 \
+    VEOR V24.B16, V24.B16, V24.B16 \
+    VEOR V25.B16, V25.B16, V25.B16 \
+    VEOR V26.B16, V26.B16, V26.B16 \
+    VEOR V27.B16, V27.B16, V27.B16 \
+    VEOR V28.B16, V28.B16, V28.B16 \
+    VEOR V29.B16, V29.B16, V29.B16 \
+    VEOR V30.B16, V30.B16, V30.B16 \
+    VEOR V31.B16, V31.B16, V31.B16 \
+cv8_loop8: \
+    VLD1.P 32(R6), [V8.S4, V9.S4] \
+    FMOVQ 16(R5), F4 \
+    FMOVQ 20(R5), F5 \
+    WORD $0x4f881010 \ // FMLA V16.4S, V0.4S, V8.S[0]
+    WORD $0x4f881091 \ // FMLA V17.4S, V4.4S, V8.S[0]
+    FMOVQ 24(R5), F6 \
+    FMOVQ 32(R5), F0 \
+    WORD $0x4fa81032 \ // FMLA V18.4S, V1.4S, V8.S[1]
+    WORD $0x4fa810b3 \ // FMLA V19.4S, V5.4S, V8.S[1]
+    FMOVQ 28(R5), F7 \
+    FMOVQ 36(R5), F1 \
+    WORD $0x4f881854 \ // FMLA V20.4S, V2.4S, V8.S[2]
+    WORD $0x4f8818d5 \ // FMLA V21.4S, V6.4S, V8.S[2]
+    FMOVQ 40(R5), F2 \
+    WORD $0x4fa81876 \ // FMLA V22.4S, V3.4S, V8.S[3]
+    WORD $0x4fa818f7 \ // FMLA V23.4S, V7.4S, V8.S[3]
+    FMOVQ 44(R5), F3 \
+    WORD $0x4f891098 \ // FMLA V24.4S, V4.4S, V9.S[0]
+    WORD $0x4f891019 \ // FMLA V25.4S, V0.4S, V9.S[0]
+    WORD $0x4fa910ba \ // FMLA V26.4S, V5.4S, V9.S[1]
+    WORD $0x4fa9103b \ // FMLA V27.4S, V1.4S, V9.S[1]
+    WORD $0x4f8918dc \ // FMLA V28.4S, V6.4S, V9.S[2]
+    WORD $0x4f89185d \ // FMLA V29.4S, V2.4S, V9.S[2]
+    WORD $0x4fa918fe \ // FMLA V30.4S, V7.4S, V9.S[3]
+    WORD $0x4fa9187f \ // FMLA V31.4S, V3.4S, V9.S[3]
+    ADD $32, R5 \
+    SUB $1, R7 \
+    CBNZ R7, cv8_loop8 \
+    WORD $0x4e38d610 \ // FADD V16.4S, V16.4S, V24.4S
+    WORD $0x4e39d631 \ // FADD V17.4S, V17.4S, V25.4S
+    WORD $0x4e3ad652 \ // FADD V18.4S, V18.4S, V26.4S
+    WORD $0x4e3bd673 \ // FADD V19.4S, V19.4S, V27.4S
+    WORD $0x4e3cd694 \ // FADD V20.4S, V20.4S, V28.4S
+    WORD $0x4e3dd6b5 \ // FADD V21.4S, V21.4S, V29.4S
+    WORD $0x4e3ed6d6 \ // FADD V22.4S, V22.4S, V30.4S
+    WORD $0x4e3fd6f7 \ // FADD V23.4S, V23.4S, V31.4S
+cv8_rem4: \
+    TBZ $2, R3, cv8_reduce \
+    VLD1.P 16(R6), [V8.S4] \
+    FMOVQ 16(R5), F4 \
+    FMOVQ 20(R5), F5 \
+    FMOVQ 24(R5), F6 \
+    FMOVQ 28(R5), F7 \
+    WORD $0x4f881010 \ // FMLA V16.4S, V0.4S, V8.S[0]
+    WORD $0x4f881091 \ // FMLA V17.4S, V4.4S, V8.S[0]
+    WORD $0x4fa81032 \ // FMLA V18.4S, V1.4S, V8.S[1]
+    WORD $0x4fa810b3 \ // FMLA V19.4S, V5.4S, V8.S[1]
+    WORD $0x4f881854 \ // FMLA V20.4S, V2.4S, V8.S[2]
+    WORD $0x4f8818d5 \ // FMLA V21.4S, V6.4S, V8.S[2]
+    WORD $0x4fa81876 \ // FMLA V22.4S, V3.4S, V8.S[3]
+    WORD $0x4fa818f7 \ // FMLA V23.4S, V7.4S, V8.S[3]
+    ADD $16, R5 \
+cv8_reduce: \
+    WORD $0x4e32d610 \ // FADD V16.4S, V16.4S, V18.4S
+    WORD $0x4e33d631 \ // FADD V17.4S, V17.4S, V19.4S
+    WORD $0x4e36d692 \ // FADD V18.4S, V20.4S, V22.4S
+    WORD $0x4e37d6b3 \ // FADD V19.4S, V21.4S, V23.4S
+    WORD $0x4e32d610 \ // FADD V16.4S, V16.4S, V18.4S
+    WORD $0x4e33d631 \ // FADD V17.4S, V17.4S, V19.4S
+    AND $3, R3, R7 \
+    CBZ R7, cv8_done \
+cv8_tail: \
+    VLD1R.P 4(R6), [V8.S4] \
+    VLD1 (R5), [V0.S4, V1.S4] \
+    ADD $4, R5 \
+    WORD $0x4f881010 \ // FMLA V16.4S, V0.4S, V8.S[0]
+    WORD $0x4f881031 \ // FMLA V17.4S, V1.4S, V8.S[0]
+    SUB $1, R7 \
+    CBNZ R7, cv8_tail \
+cv8_done:
+
 // func convolveValidMaxAbsNEON(signal, kernel []float32) float32
 //
-// Fused valid convolution + abs-max: returns max_i |dot(signal[i:i+kLen], kernel)|
-// over the n = len(signal)-kLen+1 windows. The inner dot replicates
-// convolveDecimateNEON (two FMLA accumulators, 8/4/scalar reduction, FADDP), so
-// each window is bit-identical to dotProductNEON / ConvolveValid; the per-window
-// store is replaced by FABS into a running max (F6). Caller guarantees kLen >= 4
-// and len(signal) >= kLen (kLen < 4 takes the Go fallback), so n >= 1.
+// The largest magnitude among the n = len(signal)-len(kernel)+1 outputs of the valid convolution. 8
+// outputs at a time come from CONVOLVE8, the 1 to 7 that are left from a loop with the sums of
+// dotProductNEON, so every output has the bits that convolveValidNEON gives it. A NaN output makes the
+// result NaN: FMAX and FMAXV pass it on, their NM forms would drop it.
+//
+// The caller guarantees len(kernel) >= 4 and len(signal) >= len(kernel), so n >= 1.
 TEXT ·convolveValidMaxAbsNEON(SB), NOSPLIT, $0-52
-    MOVD signal_base+0(FP), R11    // R11 = &signal[pos], advances 4 bytes/output
-    MOVD signal_len+8(FP), R10
-    MOVD kernel_base+24(FP), R12
-    MOVD kernel_len+32(FP), R13     // R13 = kLen
+    LDP signal_base+0(FP), (R11, R10)  // R11 = &signal[pos], advances 4 bytes/output
+    LDP kernel_base+24(FP), (R12, R13) // R13 = kLen
 
     SUB R13, R10                   // signal_len - kLen
     ADD $1, R10                    // R10 = n
     VEOR V6.B16, V6.B16, V6.B16    // running max F6 = 0
+
+    CMP $8, R10
+    BGE cvma_neon_blocks
 
 cvma_neon_outer:
     MOVD R11, R0                   // R0 = &signal[pos]
@@ -4323,8 +4438,32 @@ cvma_neon_absmax:
     SUB $1, R10
     CBNZ R10, cvma_neon_outer
 
+cvma_neon_done:
     FMOVS F6, ret+48(FP)
     RET
+
+cvma_neon_blocks:
+    // Out of line, so that a call with fewer than 8 outputs falls through to its loop.
+    MOVD R11, R1
+    MOVD R12, R2
+    MOVD R13, R3
+    LSR $3, R10, R4                // blocks of 8 outputs
+    VEOR V12.B16, V12.B16, V12.B16 // maximum of the blocks, per lane
+
+cvma_neon_block:
+    CONVOLVE8
+    WORD $0x4ea0fa10             // FABS V16.4S, V16.4S
+    WORD $0x4ea0fa31             // FABS V17.4S, V17.4S
+    WORD $0x4e31f610             // FMAX V16.4S, V16.4S, V17.4S
+    WORD $0x4e30f58c             // FMAX V12.4S, V12.4S, V16.4S
+    ADD $32, R1
+    SUB $1, R4
+    CBNZ R4, cvma_neon_block
+    WORD $0x6e30f986             // FMAXV S6, V12.4S
+    MOVD R1, R11
+    AND $7, R10
+    CBNZ R10, cvma_neon_outer
+    B cvma_neon_done
 
 // ============================================================================
 // INTERLEAVE / DEINTERLEAVE N=6 and N=8 (profiling-gated, 5.1/7.1 audio)
@@ -7358,15 +7497,7 @@ bqc8neon_done:
 
 // func convolveValidNEON(dst, signal, kernel []float32)
 //
-// Valid convolution, 8 neighbouring outputs per block. An output is the dot product of its window
-// with the same 8 partial sums as dotProductNEON, added up in the same order with the same operand
-// order, so it has the same bits. V16-V31 hold the partial sums, one lane per output and two
-// registers per partial sum. V8 and V9 hold taps. S(t) is the vector of 4 samples that starts at tap t
-// of the first window: tap t multiplies S(t) for outputs 0 to 3 and S(t+4) for outputs 4 to 7. So every
-// vector serves two taps, and in the steps of 4 and 8 taps V0-V7 keep it from one to the other instead
-// of loading it again.
-// R0 is dst, R1 the signal at the first output of the block, R2 the kernel, R3 kLen, R4 the blocks
-// left, R5/R6 the signal and kernel cursors, R7 the loop count.
+// Valid convolution in blocks of 8 outputs, see CONVOLVE8. R0 is dst and R4 the number of blocks left.
 //
 // The caller guarantees that len(dst) is a multiple of 8 and at least 8, len(kernel) >= 4 and
 // len(signal) >= len(dst)+len(kernel)-1. A block loads all of its windows before it stores.
@@ -7379,113 +7510,8 @@ TEXT ·convolveValidNEON(SB), NOSPLIT, $0-72
     LSR $3, R4                     // blocks of 8 outputs
 
 cv_neon_block:
-    MOVD R1, R5
-    MOVD R2, R6
-    VEOR V16.B16, V16.B16, V16.B16
-    VEOR V17.B16, V17.B16, V17.B16
-    VEOR V18.B16, V18.B16, V18.B16
-    VEOR V19.B16, V19.B16, V19.B16
-    VEOR V20.B16, V20.B16, V20.B16
-    VEOR V21.B16, V21.B16, V21.B16
-    VEOR V22.B16, V22.B16, V22.B16
-    VEOR V23.B16, V23.B16, V23.B16
+    CONVOLVE8
 
-    // S0 to S3. From here to the scalar tail they are in V0 to V3.
-    FMOVQ (R5), F0
-    FMOVQ 4(R5), F1
-    FMOVQ 8(R5), F2
-    FMOVQ 12(R5), F3
-    LSR $3, R3, R7                 // passes of 8 taps
-    CBZ R7, cv_neon_rem4
-    VEOR V24.B16, V24.B16, V24.B16
-    VEOR V25.B16, V25.B16, V25.B16
-    VEOR V26.B16, V26.B16, V26.B16
-    VEOR V27.B16, V27.B16, V27.B16
-    VEOR V28.B16, V28.B16, V28.B16
-    VEOR V29.B16, V29.B16, V29.B16
-    VEOR V30.B16, V30.B16, V30.B16
-    VEOR V31.B16, V31.B16, V31.B16
-
-cv_neon_loop8:
-    VLD1.P 32(R6), [V8.S4, V9.S4]
-    // Taps 0 to 3: S0 to S3 and S4 to S7. S8 to S11 replace S0 to S3 after their last use.
-    FMOVQ 16(R5), F4
-    FMOVQ 20(R5), F5
-    WORD $0x4f881010             // FMLA V16.4S, V0.4S, V8.S[0]
-    WORD $0x4f881091             // FMLA V17.4S, V4.4S, V8.S[0]
-    FMOVQ 24(R5), F6
-    FMOVQ 32(R5), F0
-    WORD $0x4fa81032             // FMLA V18.4S, V1.4S, V8.S[1]
-    WORD $0x4fa810b3             // FMLA V19.4S, V5.4S, V8.S[1]
-    FMOVQ 28(R5), F7
-    FMOVQ 36(R5), F1
-    WORD $0x4f881854             // FMLA V20.4S, V2.4S, V8.S[2]
-    WORD $0x4f8818d5             // FMLA V21.4S, V6.4S, V8.S[2]
-    FMOVQ 40(R5), F2
-    WORD $0x4fa81876             // FMLA V22.4S, V3.4S, V8.S[3]
-    WORD $0x4fa818f7             // FMLA V23.4S, V7.4S, V8.S[3]
-    FMOVQ 44(R5), F3
-    // Taps 4 to 7: S4 to S7 and S8 to S11, which are S0 to S3 of the next pass.
-    WORD $0x4f891098             // FMLA V24.4S, V4.4S, V9.S[0]
-    WORD $0x4f891019             // FMLA V25.4S, V0.4S, V9.S[0]
-    WORD $0x4fa910ba             // FMLA V26.4S, V5.4S, V9.S[1]
-    WORD $0x4fa9103b             // FMLA V27.4S, V1.4S, V9.S[1]
-    WORD $0x4f8918dc             // FMLA V28.4S, V6.4S, V9.S[2]
-    WORD $0x4f89185d             // FMLA V29.4S, V2.4S, V9.S[2]
-    WORD $0x4fa918fe             // FMLA V30.4S, V7.4S, V9.S[3]
-    WORD $0x4fa9187f             // FMLA V31.4S, V3.4S, V9.S[3]
-    ADD $32, R5
-    SUB $1, R7
-    CBNZ R7, cv_neon_loop8
-
-    // Partial sums 0 to 3 += 4 to 7, as after the loop of dotProductNEON.
-    WORD $0x4e38d610             // FADD V16.4S, V16.4S, V24.4S
-    WORD $0x4e39d631             // FADD V17.4S, V17.4S, V25.4S
-    WORD $0x4e3ad652             // FADD V18.4S, V18.4S, V26.4S
-    WORD $0x4e3bd673             // FADD V19.4S, V19.4S, V27.4S
-    WORD $0x4e3cd694             // FADD V20.4S, V20.4S, V28.4S
-    WORD $0x4e3dd6b5             // FADD V21.4S, V21.4S, V29.4S
-    WORD $0x4e3ed6d6             // FADD V22.4S, V22.4S, V30.4S
-    WORD $0x4e3fd6f7             // FADD V23.4S, V23.4S, V31.4S
-
-cv_neon_rem4:
-    TBZ $2, R3, cv_neon_reduce
-    VLD1.P 16(R6), [V8.S4]
-    FMOVQ 16(R5), F4
-    FMOVQ 20(R5), F5
-    FMOVQ 24(R5), F6
-    FMOVQ 28(R5), F7
-    WORD $0x4f881010             // FMLA V16.4S, V0.4S, V8.S[0]
-    WORD $0x4f881091             // FMLA V17.4S, V4.4S, V8.S[0]
-    WORD $0x4fa81032             // FMLA V18.4S, V1.4S, V8.S[1]
-    WORD $0x4fa810b3             // FMLA V19.4S, V5.4S, V8.S[1]
-    WORD $0x4f881854             // FMLA V20.4S, V2.4S, V8.S[2]
-    WORD $0x4f8818d5             // FMLA V21.4S, V6.4S, V8.S[2]
-    WORD $0x4fa81876             // FMLA V22.4S, V3.4S, V8.S[3]
-    WORD $0x4fa818f7             // FMLA V23.4S, V7.4S, V8.S[3]
-    ADD $16, R5
-
-cv_neon_reduce:
-    // (sum 0 + sum 1) + (sum 2 + sum 3), as FADDP does it for one output.
-    WORD $0x4e32d610             // FADD V16.4S, V16.4S, V18.4S
-    WORD $0x4e33d631             // FADD V17.4S, V17.4S, V19.4S
-    WORD $0x4e36d692             // FADD V18.4S, V20.4S, V22.4S
-    WORD $0x4e37d6b3             // FADD V19.4S, V21.4S, V23.4S
-    WORD $0x4e32d610             // FADD V16.4S, V16.4S, V18.4S
-    WORD $0x4e33d631             // FADD V17.4S, V17.4S, V19.4S
-    AND $3, R3, R7
-    CBZ R7, cv_neon_store
-
-cv_neon_tail:
-    VLD1R.P 4(R6), [V8.S4]
-    VLD1 (R5), [V0.S4, V1.S4]
-    ADD $4, R5
-    WORD $0x4f881010             // FMLA V16.4S, V0.4S, V8.S[0]
-    WORD $0x4f881031             // FMLA V17.4S, V1.4S, V8.S[0]
-    SUB $1, R7
-    CBNZ R7, cv_neon_tail
-
-cv_neon_store:
     VST1.P [V16.S4, V17.S4], 32(R0)
     ADD $32, R1
     SUB $1, R4

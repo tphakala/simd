@@ -68,12 +68,11 @@ func Halfway[T int32 | float32 | float64](t *testing.T, n int, call func(dst []T
 }
 
 // HalfwayMaxAbs is [Halfway] for the largest absolute output of a valid convolution, which has no
-// dst. The kernel is all ones, and signal is 0 until this goroutine changes it during the call. The
-// first output is 2 if the call has not started by then. The last one is 1 if the call has not ended
-// when the world runs again. So the result is 1 only if the world stopped in the middle.
-func HalfwayMaxAbs[T float32 | float64](t *testing.T, maxAbs func(signal, kernel []T) T) {
+// dst. It needs at least two outputs. The kernel is all ones, and signal is 0 until this goroutine changes
+// it during the call. The first output is 2 if the call has not started by then. The last one is 1 if the
+// call has not ended when the world runs again. So the result is 1 only if the world stopped in the middle.
+func HalfwayMaxAbs[T float32 | float64](t *testing.T, outputs, taps int, maxAbs func(signal, kernel []T) T) {
 	t.Helper()
-	const outputs, taps = 1 << 14, 1 << 9
 	const notStarted, stopped = 2, 1
 	signal, kernel := make([]T, outputs+taps-1), slices.Repeat([]T{1}, taps)
 	retry(t, outputs, func() bool {
