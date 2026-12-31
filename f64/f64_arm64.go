@@ -3,6 +3,7 @@
 package f64
 
 import (
+	"math"
 	"unsafe"
 
 	"github.com/tphakala/simd/cpu"
@@ -351,7 +352,8 @@ func autocorrPassNEON(out, x, y []float64, regs int) {
 //go:noescape
 func autocorrStepNEON(acc, y, win *float64, n, regs int)
 
-// convolveBlock is the number of outputs that convolveValidNEON computes at a time.
+// convolveBlock is the number of outputs that convolveValidNEON and convolveValidMaxAbsNEON compute at a
+// time.
 const convolveBlock = 8
 
 // convolveValid64 gives every output the bits of dotProduct of its window, however long dst is.
@@ -410,6 +412,9 @@ func convolveDecimate64(dst, signal, kernel []float64, factor, phase int) {
 
 func convolveValidMaxAbs64(signal, kernel []float64) float64 {
 	if (len(signal)-len(kernel))*len(kernel) > convolveMaxProducts {
+		if hasNEON && len(kernel) >= 2 {
+			return convolveValidMaxAbsBlocks(signal, kernel)
+		}
 		return convolveValidMaxAbsLong(signal, kernel)
 	}
 	// Mirror dotProduct's NEON threshold (>= 2) so the fused kernel and
@@ -418,6 +423,29 @@ func convolveValidMaxAbs64(signal, kernel []float64) float64 {
 		return convolveValidMaxAbsNEON(signal, kernel)
 	}
 	return convolveValidMaxAbsGo(signal, kernel)
+}
+
+// convolveValidMaxAbsBlocks is convolveValidMaxAbsLong for the NEON kernel: every part but the last has
+// whole blocks. It treats a part that is NaN in the same way.
+func convolveValidMaxAbsBlocks(signal, kernel []float64) float64 {
+	outputs := len(signal) - len(kernel) + 1
+	part := max(convolveMaxProducts/(convolveBlock*len(kernel)), 1) * convolveBlock
+	m := math.NaN() // any part replaces it
+	for i := 0; i < outputs; i += part {
+		pm := convolveValidMaxAbsBlocksPart(signal[i:min(i+part, outputs)+len(kernel)-1], kernel)
+		if pm > m || m != m { // m != m is true for NaN
+			m = pm
+		}
+	}
+	return m
+}
+
+// convolveValidMaxAbsBlocksPart has a stack check, where the runtime can stop the goroutine. It calls the
+// kernel and not convolveValidMaxAbs64: one block can have more than convolveMaxProducts products.
+//
+//go:noinline
+func convolveValidMaxAbsBlocksPart(signal, kernel []float64) float64 {
+	return convolveValidMaxAbsNEON(signal, kernel)
 }
 
 //go:noescape

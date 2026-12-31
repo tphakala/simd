@@ -2,6 +2,7 @@ package f32
 
 import (
 	"math"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -40,13 +41,15 @@ func TestConvolveValidMaxAbs(t *testing.T) {
 	}
 }
 
-// TestConvolveValidMaxAbs_OutputsAroundParts covers calls around one and two parts of
-// convolveValidMaxAbsLong. With 32 taps the first call that it splits has part+2 outputs. The only
-// output that is not 0 is the first or the last one of a part or of the call, so a part that is too
-// short loses it. The second filter is so long that a part has one output, which must not be split
-// again.
+// TestConvolveValidMaxAbs_OutputsAroundParts covers calls around one and two parts of a long call. The
+// only output that is not 0 is the first or the last one of a part or of the call, so a part that is too
+// short loses it. A part has the outputs of the table on ARM64, where it consists of blocks of 8, and
+// convolveMaxProducts/taps elsewhere, which is the same for 32 taps. The last filter is so long that one
+// output has too many products, which must not be split again.
 func TestConvolveValidMaxAbs_OutputsAroundParts(t *testing.T) {
-	for _, c := range []struct{ taps, part int }{{32, convolveMaxProducts / 32}, {convolveMaxProducts + 1, 1}} {
+	for _, c := range []struct{ taps, part int }{
+		{32, convolveMaxProducts / 32}, {48, convolveMaxProducts / 48 &^ 7}, {convolveMaxProducts/8 + 1, 8}, {convolveMaxProducts + 1, 1},
+	} {
 		kernel := make([]float32, c.taps)
 		kernel[0] = 1
 		for _, n := range []int{c.part, c.part + 1, c.part + 2, 2 * c.part, 2*c.part + 7} {
@@ -163,17 +166,18 @@ func TestConvolveValidMaxAbsMultiPanic(t *testing.T) {
 }
 
 func TestConvolveValidMaxAbsNoAlloc(t *testing.T) {
-	signal := make([]float32, 1<<15) // enough for a call in parts
-	for i := range signal {
-		signal[i] = float32(i%9) - 4
-	}
-	kernel := []float32{0.1, -0.2, 0.3, -0.4}
-	if n := testing.AllocsPerRun(10, func() { _ = ConvolveValidMaxAbs(signal, kernel) }); n != 0 {
-		t.Errorf("ConvolveValidMaxAbs allocated %v, want 0", n)
-	}
 	kernels := [][]float32{{0.1, -0.2, 0.3, -0.4}, {0.2, 0.2, 0.2, 0.2}}
-	if n := testing.AllocsPerRun(10, func() { _ = ConvolveValidMaxAbsMulti(signal, kernels) }); n != 0 {
-		t.Errorf("ConvolveValidMaxAbsMulti allocated %v, want 0", n)
+	for _, samples := range []int{26, 1 << 15} { // the second one is enough for a call in parts
+		signal := make([]float32, samples)
+		for i := range signal {
+			signal[i] = float32(i%9) - 4
+		}
+		if n := testing.AllocsPerRun(10, func() { _ = ConvolveValidMaxAbs(signal, kernels[0]) }); n != 0 {
+			t.Errorf("ConvolveValidMaxAbs of %d samples allocated %v, want 0", samples, n)
+		}
+		if n := testing.AllocsPerRun(10, func() { _ = ConvolveValidMaxAbsMulti(signal, kernels) }); n != 0 {
+			t.Errorf("ConvolveValidMaxAbsMulti of %d samples allocated %v, want 0", samples, n)
+		}
 	}
 }
 
@@ -212,6 +216,51 @@ func TestConvolveValidMaxAbsScalarOracle(t *testing.T) {
 			if d := math.Abs(float64(got - want)); d > 1e-4*(1+float64(want)) {
 				t.Errorf("sl=%d kl=%d: got %v want(scalar) %v diff=%g", sl, kl, got, want, d)
 			}
+		}
+	}
+}
+
+// TestConvolveValidMaxAbs_PeakAtEveryOutput puts the peak at each output in turn, with either sign, so that
+// an output that the kernel leaves out, or takes with the wrong sign, shows. The peak has to have the bits
+// of that output of ConvolveValid. The last filter is long enough for parts of one block.
+func TestConvolveValidMaxAbs_PeakAtEveryOutput(t *testing.T) {
+	rng := rand.New(rand.NewPCG(4, 60))
+	check := func(taps, outputs int) {
+		t.Helper()
+		signal, kernel := make([]float32, outputs+taps-1), make([]float32, taps)
+		for i := range signal {
+			signal[i] = float32(rng.Float64() - 0.5)
+		}
+		for i := range kernel {
+			kernel[i] = float32(rng.Float64() - 0.5)
+		}
+		kernel[0] = 1
+		out := make([]float32, outputs)
+		for peak := range outputs {
+			quiet := signal[peak]
+			signal[peak] = float32(taps + 10)
+			if peak%2 == 1 {
+				signal[peak] = -signal[peak]
+			}
+			ConvolveValid(out, signal, kernel)
+			want := float32(math.Abs(float64(out[peak])))
+			if scalarMaxAbs(out) != want {
+				t.Fatalf("%d taps, %d outputs: output %d is not the peak", taps, outputs, peak)
+			}
+			if got := ConvolveValidMaxAbs(signal, kernel); got != want {
+				t.Fatalf("%d taps, %d outputs, peak at output %d: got %v, want %v", taps, outputs, peak, got, want)
+			}
+			signal[peak] = quiet
+		}
+	}
+	for taps := 1; taps <= 40; taps++ {
+		for outputs := 1; outputs <= 26; outputs++ {
+			check(taps, outputs)
+		}
+	}
+	for _, taps := range []int{255, 512, convolveMaxProducts/8 + 1} {
+		for _, outputs := range []int{7, 8, 9, 16, 23} {
+			check(taps, outputs)
 		}
 	}
 }
