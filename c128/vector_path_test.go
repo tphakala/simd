@@ -18,10 +18,10 @@ import (
 // because only the Go fallback runs.
 //
 // complex128 is laid out as interleaved [re, im] float64 pairs. The widest kernel
-// stride is 4 elements (AVX-512); the length set covers one, two and several
+// stride is 4 elements (AVX-512 and NEON); the length set covers one, two and several
 // blocks plus odd remainders.
 
-// vpLens are lengths at or beyond every SIMD stride (NEON/AVX = 2, AVX-512 = 4),
+// vpLens are lengths at or beyond every SIMD stride (AVX = 2, AVX-512 = 4, NEON = 2 or 4),
 // with non-multiples so the remainder path is always taken too.
 var vpLens = []int{4, 5, 6, 7, 8, 9, 11, 16, 17, 23, 32, 33}
 
