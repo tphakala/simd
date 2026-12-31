@@ -385,7 +385,8 @@ func convolveValid32Go(dst, signal, kernel []float32) {
 
 // convolveValidMaxAbsGo is the Go-level fused fallback for ConvolveValidMaxAbs:
 // it loops over the dispatched dotProduct and folds the abs-max in, so it is
-// bit-identical to max|ConvolveValid output| on every backend. The dedicated convolveValidMaxAbs* kernels supersede it where present.
+// bit-identical to max|ConvolveValid output| on every backend. The dedicated
+// convolveValidMaxAbs* kernels supersede it where present.
 func convolveValidMaxAbsGo(signal, kernel []float32) float32 {
 	kLen := len(kernel)
 	validLen := len(signal) - kLen + 1
