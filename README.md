@@ -1338,7 +1338,8 @@ without AVX2 runs its SSE2 kernels, not Go. `f32.BiquadCascadeN`'s pair kernel n
 
 ARM64 runs NEON kernels throughout (`md5` alone uses the general-purpose registers), with an FP16 (FEAT_FP16) fast path in `f16`
 and FP16-widened variants elsewhere, plus an SDOT (FEAT_DotProd) fast path for
-`i8.DotProduct` (base-NEON `SMULL`/`SADALP` on cores without it). **SVE/SVE2 is detected but unused:** there are
+`i8.DotProduct` (base-NEON `SMULL`/`SADALP` on cores without it). `c128.Mul` and `c128.MulConj`
+have a second NEON kernel for cores with FEAT_DotProd, with the same results, NaN bit patterns aside. **SVE/SVE2 is detected but unused:** there are
 no SVE kernels yet, so an SVE-capable host (Graviton 3, Neoverse V1) still runs the
 NEON path, and `cpu.Info()` annotates this as `ARM64 NEON+FP16 (SVE detected, unused)`.
 

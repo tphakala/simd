@@ -4,24 +4,36 @@ package c128
 
 import "github.com/tphakala/simd/cpu"
 
-var (
-	hasNEON = cpu.ARM64.NEON
-)
+// hasDotProd selects the interleaved kernels of Mul and MulConj. They have no dot product instruction:
+// the flag stands for a core of ARMv8.2 or later, such as the Cortex-A76 and those of Apple. The other
+// kernels of the two use LD2 and ST2, which is faster on the Cortex-A53 and A72 and slower on the
+// Cortex-A76, where LD2 takes twice the time of a plain load. The results are the same, NaN bit
+// patterns aside.
+var hasDotProd = cpu.ARM64.NEON && cpu.ARM64.DOTPROD
+
+// hasNEON selects every other kernel.
+var hasNEON = cpu.ARM64.NEON
 
 func mul128(dst, a, b []complex128) {
-	if hasNEON && len(dst) >= 1 {
+	switch {
+	case hasDotProd:
+		mulInterleavedNEON(dst, a, b)
+	case hasNEON:
 		mulNEON(dst, a, b)
-		return
+	default:
+		mulGo(dst, a, b)
 	}
-	mulGo(dst, a, b)
 }
 
 func mulConj128(dst, a, b []complex128) {
-	if hasNEON && len(dst) >= 1 {
+	switch {
+	case hasDotProd:
+		mulConjInterleavedNEON(dst, a, b)
+	case hasNEON:
 		mulConjNEON(dst, a, b)
-		return
+	default:
+		mulConjGo(dst, a, b)
 	}
-	mulConjGo(dst, a, b)
 }
 
 func dotProduct128(a, b []complex128) complex128 {
@@ -39,7 +51,7 @@ func dotProductConj128(a, b []complex128) complex128 {
 }
 
 func scale128(dst, a []complex128, s complex128) {
-	if hasNEON && len(dst) >= 1 {
+	if hasNEON {
 		scaleNEON(dst, a, s)
 		return
 	}
@@ -47,7 +59,7 @@ func scale128(dst, a []complex128, s complex128) {
 }
 
 func add128(dst, a, b []complex128) {
-	if hasNEON && len(dst) >= 1 {
+	if hasNEON {
 		addNEON(dst, a, b)
 		return
 	}
@@ -55,7 +67,7 @@ func add128(dst, a, b []complex128) {
 }
 
 func sub128(dst, a, b []complex128) {
-	if hasNEON && len(dst) >= 1 {
+	if hasNEON {
 		subNEON(dst, a, b)
 		return
 	}
@@ -63,7 +75,7 @@ func sub128(dst, a, b []complex128) {
 }
 
 func abs128(dst []float64, a []complex128) {
-	if hasNEON && len(dst) >= 1 {
+	if hasNEON {
 		absNEON(dst, a)
 		return
 	}
@@ -71,7 +83,7 @@ func abs128(dst []float64, a []complex128) {
 }
 
 func absSq128(dst []float64, a []complex128) {
-	if hasNEON && len(dst) >= 1 {
+	if hasNEON {
 		absSqNEON(dst, a)
 		return
 	}
@@ -79,7 +91,7 @@ func absSq128(dst []float64, a []complex128) {
 }
 
 func conj128(dst, a []complex128) {
-	if hasNEON && len(dst) >= 1 {
+	if hasNEON {
 		conjNEON(dst, a)
 		return
 	}
@@ -87,7 +99,7 @@ func conj128(dst, a []complex128) {
 }
 
 func fromReal128(dst []complex128, src []float64) {
-	if hasNEON && len(dst) >= 1 {
+	if hasNEON {
 		fromRealNEON(dst, src)
 		return
 	}
@@ -104,6 +116,12 @@ func mulNEON(dst, a, b []complex128)
 
 //go:noescape
 func mulConjNEON(dst, a, b []complex128)
+
+//go:noescape
+func mulInterleavedNEON(dst, a, b []complex128)
+
+//go:noescape
+func mulConjInterleavedNEON(dst, a, b []complex128)
 
 //go:noescape
 func dotProductNEON(a, b []complex128) complex128

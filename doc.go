@@ -35,8 +35,10 @@
 //   - ARM64: NEON/ASIMD throughout (2x float64, 4x float32), with an FP16
 //     (FEAT_FP16) fast path in the f16 package and an SDOT (FEAT_DotProd) fast
 //     path for i8.DotProduct, and SMLAL/SMLAL2 widening multiply-accumulate
-//     for i16.DotProduct. SVE/SVE2 is detected by cpu.Info() but no SVE
-//     kernels exist yet, so SVE hosts run the NEON path.
+//     for i16.DotProduct. c128.Mul and c128.MulConj have a second kernel for
+//     cores with FEAT_DotProd, with the same results, NaN bit patterns aside.
+//     SVE/SVE2 is detected by cpu.Info() but no SVE kernels exist yet, so SVE
+//     hosts run the NEON path.
 //   - ARM (32-bit, Linux, GOARM=6 or later): ARMv6 kernels for i16.DotProduct,
 //     i16.DotProductUnsafe and i16.XCorr (SMLAD), i16.DotProductShifted (SMLAWB, SMLAWT),
 //     i32.ScaleQ31 and i32.GainQ31 (SMMUL), i32.DotProduct (SMLAL), cint.Mul,
