@@ -351,12 +351,55 @@ func autocorrPassNEON(out, x, y []float64, regs int) {
 //go:noescape
 func autocorrStepNEON(acc, y, win *float64, n, regs int)
 
+// convolveBlock is the number of outputs that convolveValidNEON computes at a time.
+const convolveBlock = 8
+
+// convolveValid64 gives every output the bits of dotProduct of its window, however long dst is.
 func convolveValid64(dst, signal, kernel []float64) {
-	// Convolution as sliding dot products
 	kLen := len(kernel)
+	// Mirror dotProduct's NEON length threshold (>= 2). Where this is false, dotProduct runs
+	// dotProductGo, and so does convolveValid64Go.
+	if kLen >= 2 && hasNEON {
+		if len(dst)*kLen > convolveMaxProducts {
+			convolveValidLong(dst, signal, kernel)
+			return
+		}
+		n := len(dst) &^ (convolveBlock - 1)
+		if n > 0 {
+			convolveValidNEON(dst[:n], signal, kernel)
+		}
+		// The outputs that do not fill a block. With factor 1 and phase 0 the decimating kernel is
+		// valid convolution, and one call of it computes all of them.
+		if n < len(dst) {
+			convolveDecimateNEON(dst[n:], signal[n:], kernel, 1, 0)
+		}
+		return
+	}
+	convolveValid64Go(dst, signal, kernel)
+}
+
+// convolveValidLong computes a call with more than convolveMaxProducts products: the whole blocks in
+// parts, each through a function with a stack check, then the outputs that are left, each through
+// dotProduct.
+func convolveValidLong(dst, signal, kernel []float64) {
+	kLen := len(kernel)
+	part := max(convolveMaxProducts/(convolveBlock*kLen), 1) * convolveBlock
+	for len(dst) >= convolveBlock {
+		n := min(len(dst)&^(convolveBlock-1), part)
+		convolveValidPart(dst[:n], signal, kernel)
+		dst, signal = dst[n:], signal[n:]
+	}
 	for i := range dst {
 		dst[i] = dotProduct(signal[i:i+kLen], kernel)
 	}
+}
+
+// convolveValidPart has a stack check, where the runtime can stop the goroutine. It calls the kernel
+// and not convolveValid64: one block can have more than convolveMaxProducts products.
+//
+//go:noinline
+func convolveValidPart(dst, signal, kernel []float64) {
+	convolveValidNEON(dst, signal, kernel)
 }
 
 func convolveDecimate64(dst, signal, kernel []float64, factor, phase int) {
@@ -373,14 +416,16 @@ func convolveValidMaxAbs64(signal, kernel []float64) float64 {
 	if (len(signal)-len(kernel))*len(kernel) > convolveMaxProducts {
 		return convolveValidMaxAbsLong(signal, kernel)
 	}
-	// Mirror dotProduct's NEON threshold (>= 2) so the fused kernel and the
-	// per-window dotProduct in ConvolveValid pick the same backend, keeping the
-	// peak bit-identical.
+	// Mirror dotProduct's NEON threshold (>= 2) so the fused kernel and
+	// ConvolveValid pick the same backend, keeping the peak bit-identical.
 	if hasNEON && len(kernel) >= 2 {
 		return convolveValidMaxAbsNEON(signal, kernel)
 	}
 	return convolveValidMaxAbsGo(signal, kernel)
 }
+
+//go:noescape
+func convolveValidNEON(dst, signal, kernel []float64)
 
 //go:noescape
 func convolveValidMaxAbsNEON(signal, kernel []float64) float64

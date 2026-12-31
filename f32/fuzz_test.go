@@ -270,6 +270,10 @@ func FuzzF32Convolve(f *testing.F) {
 			}
 		}
 
+		// For any bit pattern, each output has the bits of the dot product of its window.
+		bits := f32sBits(raw)
+		checkConvolveValid(t, bits[kLen:], bits[:kLen], validLen)
+
 		// ConvolveDecimate with derived factor/phase.
 		factor := 1 + int(raw[1])%4
 		phase := int(raw[2]) % factor
@@ -315,7 +319,7 @@ func FuzzF32ConvolveMaxAbs(f *testing.F) {
 		if len(signal) < kLen {
 			return
 		}
-		// ConvolveValid and ConvolveValidMaxAbs share the dispatched dotProduct,
+		// ConvolveValid and ConvolveValidMaxAbs both give the bits of dotProduct,
 		// so the fused peak equals max|ConvolveValid output| exactly.
 		out := make([]float32, len(signal)-kLen+1)
 		ConvolveValid(out, signal, kernel)

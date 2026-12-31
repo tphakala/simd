@@ -32,7 +32,7 @@ func TestConvolveValidMaxAbs(t *testing.T) {
 			}
 			got := ConvolveValidMaxAbs(signal, kernel)
 			want := refConvolveValidMaxAbs(signal, kernel)
-			// Both paths run the same dispatched dotProduct, so they match exactly.
+			// Both paths give the bits of dotProduct, so they match exactly.
 			if got != want {
 				t.Errorf("sl=%d kl=%d: got %v want %v", sl, kl, got, want)
 			}

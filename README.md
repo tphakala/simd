@@ -1132,12 +1132,15 @@ each window's reduce, so it removes the per-output dispatch and slice-header
 overhead, the per-output store to a scratch buffer, and the separate scalar
 abs-max scan a consumer writes today. The inner dot replicates `dotProduct`
 exactly, so the peak is bit-identical to `ConvolveValid` into a temporary slice
-followed by a `MaxAbs` over it, as long as no output is NaN. Versus that
-materialized baseline (and the Go-level fusion that just loops over
+followed by a `MaxAbs` over it, as long as no output is NaN. On AMD64, versus
+that materialized baseline (and the Go-level fusion that just loops over
 `dotProduct`), the fused kernel runs roughly
 1.4x-2.2x faster for 16-64 tap kernels, the largest win at short kernels where
 the per-output overhead dominates the MAC work (AVX2; FMA-less CPUs use the SSE
-kernel, ARM64 uses NEON). `ConvolveValidMaxAbsMulti` takes the N phase kernels of
+kernel). ARM64 uses NEON, where `ConvolveValid` computes 8 outputs at a time and
+this function one: on a Raspberry Pi 3, 4 and 5, with 4 to 128 taps and 8 or 512
+outputs, `ConvolveValid` into a slice followed by `MaxAbs` is 1.3 to 5.5 times
+faster than the fused form. `ConvolveValidMaxAbsMulti` takes the N phase kernels of
 a polyphase oversampling FIR and returns the single peak of the reconstructed
 signal in one call, which is the canonical true-peak (ITU-R BS.1770 / EBU R 128)
 primitive. The standalone `MaxAbs` reduction (`VANDPD`+`VMAXPD` on AVX2,

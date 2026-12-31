@@ -384,9 +384,8 @@ func convolveValid32Go(dst, signal, kernel []float32) {
 }
 
 // convolveValidMaxAbsGo is the Go-level fused fallback for ConvolveValidMaxAbs:
-// it loops over the dispatched dotProduct (matching convolveValid32) and folds
-// the abs-max in, so it is bit-identical to max|ConvolveValid output| on every
-// backend. The dedicated convolveValidMaxAbs* kernels supersede it where present.
+// it loops over the dispatched dotProduct and folds the abs-max in, so it is
+// bit-identical to max|ConvolveValid output| on every backend. The dedicated convolveValidMaxAbs* kernels supersede it where present.
 func convolveValidMaxAbsGo(signal, kernel []float32) float32 {
 	kLen := len(kernel)
 	validLen := len(signal) - kLen + 1
@@ -407,7 +406,9 @@ func convolveValidMaxAbsGo(signal, kernel []float32) float32 {
 // computes in one call, one output aside. The runtime cannot stop a goroutine in assembly, so a
 // garbage collection has to wait until the kernel returns: about 0.1 ms on a Cortex-A76 for 4 taps, and
 // less for more of them up to 65536. A call for a longer filter computes one output, however long that
-// takes, and steps of ConvolveDecimate that miss the cache take longer too.
+// takes, and steps of ConvolveDecimate that miss the cache take longer too. The ARM64 kernel of
+// ConvolveValid is held to it up to 8192 taps. It computes 8 outputs at a time, so above that one call
+// of it has more products.
 const convolveMaxProducts = 1 << 16
 
 // convolveValidMaxAbsLong splits a call that has more products. convolveValidMaxAbs32 hands it the
