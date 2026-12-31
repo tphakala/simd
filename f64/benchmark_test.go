@@ -609,7 +609,7 @@ func BenchmarkAutocorrelate(b *testing.B) {
 
 func BenchmarkConvolveValid(b *testing.B) {
 	signalSizes := []int{1024, 4096, 16384}
-	kernelSizes := []int{16, 64, 256}
+	kernelSizes := []int{4, 16, 64, 256}
 
 	for _, sigSize := range signalSizes {
 		for _, kerSize := range kernelSizes {
@@ -640,6 +640,27 @@ func BenchmarkConvolveValid(b *testing.B) {
 					convolveValid64Go(dst, signal, kernel)
 				}
 				b.SetBytes(int64(dstSize * kerSize * 8))
+			})
+		}
+	}
+}
+
+// BenchmarkConvolveValid_FewOutputs measures calls with few outputs, where the cost around the dot
+// products counts most.
+func BenchmarkConvolveValid_FewOutputs(b *testing.B) {
+	for _, taps := range []int{2, 4, 8, 16} {
+		for _, outputs := range []int{1, 7, 8, 9, 16} {
+			signal, kernel, dst := make([]float64, outputs+taps-1), make([]float64, taps), make([]float64, outputs)
+			for i := range signal {
+				signal[i] = float64(i%100) + 0.5
+			}
+			for i := range kernel {
+				kernel[i] = float64(i%10) + 0.1
+			}
+			b.Run(fmt.Sprintf("out%d_ker%d", outputs, taps), func(b *testing.B) {
+				for b.Loop() {
+					ConvolveValid(dst, signal, kernel)
+				}
 			})
 		}
 	}

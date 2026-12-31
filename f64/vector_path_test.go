@@ -423,6 +423,7 @@ func TestVectorPathEveryTier(t *testing.T) {
 		t.Run("Variance", TestVectorPathVariance64)
 		t.Run("Interleave2", TestVectorPathInterleave2_64)
 		t.Run("MaxAbs", TestMaxAbsParity)
+		t.Run("ConvolveValid", TestConvolveValid_MatchesDotProductUnsafe)
 		t.Run("ConvolveDecimate", TestConvolveDecimate_MatchesDotProductUnsafe)
 		t.Run("ConvolveValidMaxAbs", TestConvolveValidMaxAbs)
 		t.Run("Activations", TestVectorPathActivations64)

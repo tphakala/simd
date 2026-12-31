@@ -1132,12 +1132,15 @@ each window's reduce, so it removes the per-output dispatch and slice-header
 overhead, the per-output store to a scratch buffer, and the separate scalar
 abs-max scan a consumer writes today. The inner dot replicates `dotProduct`
 exactly, so the peak is bit-identical to `ConvolveValid` into a temporary slice
-followed by a `MaxAbs` over it, as long as no output is NaN. Versus that
-materialized baseline (and the Go-level fusion that just loops over
+followed by a `MaxAbs` over it, as long as no output is NaN. On AMD64, versus
+that materialized baseline (and the Go-level fusion that just loops over
 `dotProduct`), the fused kernel runs roughly
 1.4x-2.2x faster for 16-64 tap kernels, the largest win at short kernels where
 the per-output overhead dominates the MAC work (AVX2; FMA-less CPUs use the SSE
-kernel, ARM64 uses NEON). `ConvolveValidMaxAbsMulti` takes the N phase kernels of
+kernel). ARM64 uses NEON, where `ConvolveValid` computes 8 outputs at a time and
+this function one: on a Raspberry Pi 3, 4 and 5, with 4 to 128 taps and 8 or 512
+outputs, `ConvolveValid` into a slice followed by `MaxAbs` is 1.4 to 7 times
+faster than the fused form. `ConvolveValidMaxAbsMulti` takes the N phase kernels of
 a polyphase oversampling FIR and returns the single peak of the reconstructed
 signal in one call, which is the canonical true-peak (ITU-R BS.1770 / EBU R 128)
 primitive. The standalone `MaxAbs` reduction (`VANDPD`+`VMAXPD` on AVX2,
@@ -1194,14 +1197,16 @@ on a Raspberry Pi 5):
 
 #### Comparison vs Pure Go
 
-| Operation        | Size | SIMD   | Pure Go | Speedup  |
-| ---------------- | ---- | ------ | ------- | -------- |
-| DotProduct (f32) | 128  | 27 ns  | 112 ns  | **4.1x** |
-| DotProduct (f32) | 1024 | 167 ns | 861 ns  | **5.2x** |
-| DotProduct (f64) | 128  | 47 ns  | 111 ns  | **2.4x** |
-| DotProduct (f64) | 1024 | 327 ns | 861 ns  | **2.6x** |
-| Add (f32)        | 1024 | 248 ns | 863 ns  | **3.5x** |
-| Sum (f32)        | 1024 | 220 ns | 862 ns  | **3.9x** |
+| Operation           | Size          | SIMD    | Pure Go | Speedup   |
+| ------------------- | ------------- | ------- | ------- | --------- |
+| DotProduct (f32)    | 128           | 27 ns   | 112 ns  | **4.1x**  |
+| DotProduct (f32)    | 1024          | 167 ns  | 861 ns  | **5.2x**  |
+| DotProduct (f64)    | 128           | 47 ns   | 111 ns  | **2.4x**  |
+| DotProduct (f64)    | 1024          | 327 ns  | 861 ns  | **2.6x**  |
+| Add (f32)           | 1024          | 248 ns  | 863 ns  | **3.5x**  |
+| Sum (f32)           | 1024          | 220 ns  | 862 ns  | **3.9x**  |
+| ConvolveValid (f32) | 4096, 64 taps | 17.9 µs | 239 µs  | **13.4x** |
+| ConvolveValid (f64) | 4096, 64 taps | 30.8 µs | 239 µs  | **7.8x**  |
 
 ### int32 (i32) - SIMD vs Pure Go (1000 elements)
 
@@ -1251,7 +1256,8 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
   Go toolchains because Go 1.26 generates tighter code for the scalar reference loops,
   which speeds up the pure-Go baseline the SIMD path is measured against.
 
-- **ARM64**: NEON SIMD provides substantial speedups over pure Go across all operations:
+- **ARM64**: NEON SIMD provides substantial speedups over pure Go. In the Comparison vs
+  Pure Go table `ConvolveValid` gains most, and the other operations are:
   - float32: **3.5x - 5.2x** faster (4 elements per 128-bit vector)
   - float64: **2.4x - 2.6x** faster (2 elements per 128-bit vector)
 
@@ -1269,7 +1275,8 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
   pinned to one P-core, and speedups computed from the rounded nanoseconds shown,
   so for those four rows the division can be checked by hand. The i16 `XCorr`
   rows were re-measured under each host's default governor, the AMD64 column with
-  `SIMD_DISABLE=avxvnni` so that it shows the AVX2 tier.
+  `SIMD_DISABLE=avxvnni` so that it shows the AVX2 tier. The ARM64 `ConvolveValid`
+  rows were measured with Go 1.27 under the default governor.
 
 ## Known Limitations
 

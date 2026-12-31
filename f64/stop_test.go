@@ -10,8 +10,8 @@ import (
 	"github.com/tphakala/simd/internal/stoptest"
 )
 
-// TestConvolveValid_LongCallCanBeStopped fails when dotProduct has no stack check, because it is
-// inlined or marked //go:nosplit.
+// TestConvolveValid_LongCallCanBeStopped fails on amd64 when dotProduct has no stack check, because it
+// is inlined or marked //go:nosplit, and on arm64 when convolveValidLong does not split the call.
 func TestConvolveValid_LongCallCanBeStopped(t *testing.T) {
 	stoptest.Run(t, func() {
 		// signal is 0, and so is every result.
