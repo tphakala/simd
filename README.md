@@ -1197,14 +1197,16 @@ on a Raspberry Pi 5):
 
 #### Comparison vs Pure Go
 
-| Operation        | Size | SIMD   | Pure Go | Speedup  |
-| ---------------- | ---- | ------ | ------- | -------- |
-| DotProduct (f32) | 128  | 27 ns  | 112 ns  | **4.1x** |
-| DotProduct (f32) | 1024 | 167 ns | 861 ns  | **5.2x** |
-| DotProduct (f64) | 128  | 47 ns  | 111 ns  | **2.4x** |
-| DotProduct (f64) | 1024 | 327 ns | 861 ns  | **2.6x** |
-| Add (f32)        | 1024 | 248 ns | 863 ns  | **3.5x** |
-| Sum (f32)        | 1024 | 220 ns | 862 ns  | **3.9x** |
+| Operation           | Size          | SIMD    | Pure Go | Speedup   |
+| ------------------- | ------------- | ------- | ------- | --------- |
+| DotProduct (f32)    | 128           | 27 ns   | 112 ns  | **4.1x**  |
+| DotProduct (f32)    | 1024          | 167 ns  | 861 ns  | **5.2x**  |
+| DotProduct (f64)    | 128           | 47 ns   | 111 ns  | **2.4x**  |
+| DotProduct (f64)    | 1024          | 327 ns  | 861 ns  | **2.6x**  |
+| Add (f32)           | 1024          | 248 ns  | 863 ns  | **3.5x**  |
+| Sum (f32)           | 1024          | 220 ns  | 862 ns  | **3.9x**  |
+| ConvolveValid (f32) | 4096, 64 taps | 23.3 µs | 239 µs  | **10.2x** |
+| ConvolveValid (f64) | 4096, 64 taps | 43.5 µs | 239 µs  | **5.5x**  |
 
 ### int32 (i32) - SIMD vs Pure Go (1000 elements)
 
@@ -1257,6 +1259,8 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
 - **ARM64**: NEON SIMD provides substantial speedups over pure Go across all operations:
   - float32: **3.5x - 5.2x** faster (4 elements per 128-bit vector)
   - float64: **2.4x - 2.6x** faster (2 elements per 128-bit vector)
+  - `ConvolveValid` with 64 taps: **10.2x** (float32) and **5.5x** (float64), because it
+    computes 8 outputs at a time
 
 - **CumulativeSum** is inherently sequential (each element depends on the previous) and uses pure Go on all platforms.
 
@@ -1272,7 +1276,8 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
   pinned to one P-core, and speedups computed from the rounded nanoseconds shown,
   so for those four rows the division can be checked by hand. The i16 `XCorr`
   rows were re-measured under each host's default governor, the AMD64 column with
-  `SIMD_DISABLE=avxvnni` so that it shows the AVX2 tier.
+  `SIMD_DISABLE=avxvnni` so that it shows the AVX2 tier. The ARM64 `ConvolveValid`
+  rows were measured with Go 1.27 under the default governor.
 
 ## Known Limitations
 
