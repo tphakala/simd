@@ -1256,7 +1256,8 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
   Go toolchains because Go 1.26 generates tighter code for the scalar reference loops,
   which speeds up the pure-Go baseline the SIMD path is measured against.
 
-- **ARM64**: NEON SIMD provides substantial speedups over pure Go across all operations:
+- **ARM64**: NEON SIMD provides substantial speedups over pure Go. In the Comparison vs
+  Pure Go table `ConvolveValid` gains most, and the other operations are:
   - float32: **3.5x - 5.2x** faster (4 elements per 128-bit vector)
   - float64: **2.4x - 2.6x** faster (2 elements per 128-bit vector)
 

@@ -36,7 +36,7 @@ func checkConvolveValid(t *testing.T, signal, kernel []float64, outputs int) {
 
 func TestConvolveValid_MatchesDotProductUnsafe(t *testing.T) {
 	// Every product is NaN times NaN with different payloads, so the payload of an output shows which
-	// operand each operation kept.
+	// operand its first product kept.
 	for taps := 1; taps <= 9; taps++ {
 		signal := slices.Repeat([]float64{math.Float64frombits(0x7ff8000000000001)}, 17+taps-1)
 		checkConvolveValid(t, signal, slices.Repeat([]float64{math.Float64frombits(0x7ff8000000000002)}, taps), 17)

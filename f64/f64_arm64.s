@@ -4864,7 +4864,8 @@ q34neon_done:
 // order, so it has the same bits. V16-V31 hold the partial sums, one lane per output and four
 // registers per partial sum. V8-V11 hold taps. S(t) is the vector of 2 samples that starts at tap t of
 // the first window: tap t multiplies S(t), S(t+2), S(t+4) and S(t+6) for the 8 outputs. So every vector
-// serves four taps, and S(t) stays in register V(t mod 8) until the last of them.
+// serves four taps, and in the steps of 4 and 8 taps S(t) stays in register V(t mod 8) until the last
+// of them.
 // R0 is dst, R1 the signal at the first output of the block, R2 the kernel, R3 kLen, R4 the blocks
 // left, R5/R6 the signal and kernel cursors, R7 the loop count.
 //
