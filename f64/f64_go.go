@@ -381,9 +381,8 @@ func convolveValidMaxAbsGo(signal, kernel []float64) float64 {
 // computes in one call, one output aside. The runtime cannot stop a goroutine in assembly, so a
 // garbage collection has to wait until the kernel returns: about 0.2 ms on a Cortex-A76 for 2 taps, and
 // less for more of them up to 65536. A call for a longer filter computes one output, however long that
-// takes, and steps of ConvolveDecimate that miss the cache take longer too. The ARM64 kernel of
-// ConvolveValid is held to it up to 8192 taps. It computes 8 outputs at a time, so above that one call
-// of it has more products.
+// takes, and steps of ConvolveDecimate that miss the cache take longer too. For such a filter, a kernel
+// of ConvolveValid may compute a block of outputs.
 const convolveMaxProducts = 1 << 16
 
 // convolveValidMaxAbsLong splits a call that has more products. convolveValidMaxAbs64 hands it the

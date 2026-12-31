@@ -1139,7 +1139,7 @@ that materialized baseline (and the Go-level fusion that just loops over
 the per-output overhead dominates the MAC work (AVX2; FMA-less CPUs use the SSE
 kernel). ARM64 uses NEON, where `ConvolveValid` computes 8 outputs at a time and
 this function one: on a Raspberry Pi 3, 4 and 5, with 4 to 128 taps and 8 or 512
-outputs, `ConvolveValid` into a slice followed by `MaxAbs` is 1.3 to 5.5 times
+outputs, `ConvolveValid` into a slice followed by `MaxAbs` is 1.4 to 7 times
 faster than the fused form. `ConvolveValidMaxAbsMulti` takes the N phase kernels of
 a polyphase oversampling FIR and returns the single peak of the reconstructed
 signal in one call, which is the canonical true-peak (ITU-R BS.1770 / EBU R 128)
@@ -1205,8 +1205,8 @@ on a Raspberry Pi 5):
 | DotProduct (f64)    | 1024          | 327 ns  | 861 ns  | **2.6x**  |
 | Add (f32)           | 1024          | 248 ns  | 863 ns  | **3.5x**  |
 | Sum (f32)           | 1024          | 220 ns  | 862 ns  | **3.9x**  |
-| ConvolveValid (f32) | 4096, 64 taps | 23.3 µs | 239 µs  | **10.2x** |
-| ConvolveValid (f64) | 4096, 64 taps | 43.5 µs | 239 µs  | **5.5x**  |
+| ConvolveValid (f32) | 4096, 64 taps | 17.9 µs | 239 µs  | **13.4x** |
+| ConvolveValid (f64) | 4096, 64 taps | 30.8 µs | 239 µs  | **7.8x**  |
 
 ### int32 (i32) - SIMD vs Pure Go (1000 elements)
 
@@ -1259,8 +1259,6 @@ All int32 kernels are zero-allocation and bit-exact against the pure-Go referenc
 - **ARM64**: NEON SIMD provides substantial speedups over pure Go across all operations:
   - float32: **3.5x - 5.2x** faster (4 elements per 128-bit vector)
   - float64: **2.4x - 2.6x** faster (2 elements per 128-bit vector)
-  - `ConvolveValid` with 64 taps: **10.2x** (float32) and **5.5x** (float64), because it
-    computes 8 outputs at a time
 
 - **CumulativeSum** is inherently sequential (each element depends on the previous) and uses pure Go on all platforms.
 

@@ -585,7 +585,7 @@ func BenchmarkConvolveValid(b *testing.B) {
 // products counts most.
 func BenchmarkConvolveValid_FewOutputs(b *testing.B) {
 	for _, taps := range []int{4, 8, 16, 32} {
-		for _, outputs := range []int{1, 2, 4, 7, 8, 9, 15, 16, 17} {
+		for _, outputs := range []int{1, 7, 8, 9, 16} {
 			signal, kernel, dst := make([]float32, outputs+taps-1), make([]float32, taps), make([]float32, outputs)
 			for i := range signal {
 				signal[i] = float32(i%100) + 0.5

@@ -379,19 +379,15 @@ func convolveValid64(dst, signal, kernel []float64) {
 }
 
 // convolveValidLong computes a call with more than convolveMaxProducts products: the whole blocks in
-// parts, each through a function with a stack check, then the outputs that are left, each through
-// dotProduct.
+// parts, each through a function with a stack check, then the outputs that are left.
 func convolveValidLong(dst, signal, kernel []float64) {
-	kLen := len(kernel)
-	part := max(convolveMaxProducts/(convolveBlock*kLen), 1) * convolveBlock
+	part := max(convolveMaxProducts/(convolveBlock*len(kernel)), 1) * convolveBlock
 	for len(dst) >= convolveBlock {
 		n := min(len(dst)&^(convolveBlock-1), part)
 		convolveValidPart(dst[:n], signal, kernel)
 		dst, signal = dst[n:], signal[n:]
 	}
-	for i := range dst {
-		dst[i] = dotProduct(signal[i:i+kLen], kernel)
-	}
+	convolveDecimateLong(dst, signal, kernel, 1, 0)
 }
 
 // convolveValidPart has a stack check, where the runtime can stop the goroutine. It calls the kernel

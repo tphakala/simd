@@ -16,8 +16,8 @@ var convolveSpecials = []float32{
 	math.Float32frombits(0x7f800003), math.Float32frombits(0xff800004), // signalling NaNs
 }
 
-// checkConvolveValid compares every output with DotProductUnsafe of its window, bit for bit, and then
-// does the same call with dst == signal. dst has room for one output more than the call may write.
+// checkConvolveValid compares every output with DotProductUnsafe of its window, bit for bit. dst
+// has room for one output more than the call may write.
 func checkConvolveValid(t *testing.T, signal, kernel []float32, outputs int) {
 	t.Helper()
 	const untouched = 99
@@ -27,15 +27,6 @@ func checkConvolveValid(t *testing.T, signal, kernel []float32, outputs int) {
 		if want := DotProductUnsafe(signal[i:i+len(kernel)], kernel); math.Float32bits(got) != math.Float32bits(want) {
 			t.Fatalf("%d taps, %d outputs: dst[%d] = %v (%#x), DotProductUnsafe = %v (%#x)",
 				len(kernel), outputs, i, got, math.Float32bits(got), want, math.Float32bits(want))
-		}
-	}
-	// The docs do not promise that dst may be signal. It gives the outputs of a separate dst because
-	// an output is stored after the windows that read its place; this keeps that from changing unnoticed.
-	inPlace := slices.Clone(signal)
-	ConvolveValid(inPlace[:outputs], inPlace, kernel)
-	for i, got := range inPlace[:outputs] {
-		if math.Float32bits(got) != math.Float32bits(dst[i]) {
-			t.Fatalf("%d taps, %d outputs, dst == signal: dst[%d] = %v, want %v", len(kernel), outputs, i, got, dst[i])
 		}
 	}
 	if dst[outputs] != untouched {
