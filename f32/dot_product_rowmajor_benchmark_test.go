@@ -13,6 +13,8 @@ var (
 var rowMajorBenchDims = []int{64, 128, 768, 2048}
 var rowMajorBenchRows = []int{1, 2, 4, 8, 13, 16, 32, 64, 256}
 
+// In both benchmarks the api=perrow rows run the fallback of the function. It calls dotProduct for each
+// row, so they use SIMD wherever DotProduct does.
 func BenchmarkDotProductIndexedRowMajor(b *testing.B) {
 	for _, pattern := range []string{"contiguous", "scattered"} {
 		for _, dims := range rowMajorBenchDims {
@@ -32,8 +34,8 @@ func BenchmarkDotProductIndexedRowMajor(b *testing.B) {
 				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=loop", pattern, dims, rows), func(b *testing.B) {
 					benchIndexedLoop(b, base, query, rowIDs, dims)
 				})
-				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=scalar", pattern, dims, rows), func(b *testing.B) {
-					benchIndexedScalar(b, base, query, rowIDs, dims)
+				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=perrow", pattern, dims, rows), func(b *testing.B) {
+					benchIndexedPerRow(b, base, query, rowIDs, dims)
 				})
 				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=batch", pattern, dims, rows), func(b *testing.B) {
 					benchBatchRows(b, rowSlices, query)
@@ -61,8 +63,8 @@ func BenchmarkDotProductStridedRowMajor(b *testing.B) {
 				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=loop", pattern, dims, rows), func(b *testing.B) {
 					benchStridedLoop(b, base, query, rows, dims, stride)
 				})
-				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=scalar", pattern, dims, rows), func(b *testing.B) {
-					benchStridedScalar(b, base, query, rows, dims, stride)
+				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=perrow", pattern, dims, rows), func(b *testing.B) {
+					benchStridedPerRow(b, base, query, rows, dims, stride)
 				})
 				b.Run(fmt.Sprintf("pattern=%s/dim=%d/rows=%d/api=batch", pattern, dims, rows), func(b *testing.B) {
 					benchBatchRows(b, rowSlices, query)
@@ -100,7 +102,7 @@ func benchIndexedLoop(b *testing.B, base, query []float32, rowIDs []uint32, dims
 	sinkRowMajorResults = dst
 }
 
-func benchIndexedScalar(b *testing.B, base, query []float32, rowIDs []uint32, dims int) {
+func benchIndexedPerRow(b *testing.B, base, query []float32, rowIDs []uint32, dims int) {
 	b.Helper()
 	dst := make([]float32, len(rowIDs))
 	reportRowMajorBench(b, len(rowIDs), dims)
@@ -140,7 +142,7 @@ func benchStridedLoop(b *testing.B, base, query []float32, rows, dims, stride in
 	sinkRowMajorResults = dst
 }
 
-func benchStridedScalar(b *testing.B, base, query []float32, rows, dims, stride int) {
+func benchStridedPerRow(b *testing.B, base, query []float32, rows, dims, stride int) {
 	b.Helper()
 	dst := make([]float32, rows)
 	reportRowMajorBench(b, rows, dims)

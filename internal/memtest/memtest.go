@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 // Package memtest gives tests slices in places where a wrong load or store faults.
 package memtest
