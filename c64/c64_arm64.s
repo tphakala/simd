@@ -25,7 +25,6 @@
 // UZP2 Vd.4S, Vn.4S, Vm.4S: 0x4E805800 | (Vm << 16) | (Vn << 5) | Vd
 // ZIP1 Vd.4S, Vn.4S, Vm.4S: 0x4E803800 | (Vm << 16) | (Vn << 5) | Vd
 // ZIP2 Vd.4S, Vn.4S, Vm.4S: 0x4E807800 | (Vm << 16) | (Vn << 5) | Vd
-// REV64 Vd.4S, Vn.4S:       0x4EA00800 | (Vn << 5) | Vd
 // FADDP Vd.4S, Vn.4S, Vm.4S: 0x6E20D400 | (Vm << 16) | (Vn << 5) | Vd
 // FSQRT Vd.4S, Vn.4S:       0x6EA1F800 | (Vn << 5) | Vd
 
@@ -169,10 +168,10 @@ scale_neon_loop8:
     FLDPQ (R2), (F0, F1)
     FLDPQ 32(R2), (F2, F3)
     ADD  $64, R2
-    WORD $0x4EA00804             // REV64 V4.4S, V0.4S
-    WORD $0x4EA00825             // REV64 V5.4S, V1.4S
-    WORD $0x4EA00846             // REV64 V6.4S, V2.4S
-    WORD $0x4EA00867             // REV64 V7.4S, V3.4S
+    VREV64 V0.S4, V4.S4
+    VREV64 V1.S4, V5.S4
+    VREV64 V2.S4, V6.S4
+    VREV64 V3.S4, V7.S4
     WORD $0x6E34DC00             // FMUL V0.4S, V0.4S, V20.4S
     WORD $0x6E34DC21             // FMUL V1.4S, V1.4S, V20.4S
     WORD $0x6E34DC42             // FMUL V2.4S, V2.4S, V20.4S
@@ -213,8 +212,8 @@ scale_neon_done:
 
 scale_neon_tail4:
     FLDPQ.P 32(R2), (F0, F1)
-    WORD $0x4EA00804             // REV64 V4.4S, V0.4S
-    WORD $0x4EA00825             // REV64 V5.4S, V1.4S
+    VREV64 V0.S4, V4.S4
+    VREV64 V1.S4, V5.S4
     WORD $0x6E34DC00             // FMUL V0.4S, V0.4S, V20.4S
     WORD $0x6E34DC21             // FMUL V1.4S, V1.4S, V20.4S
     WORD $0x6E36DC84             // FMUL V4.4S, V4.4S, V22.4S
@@ -228,7 +227,7 @@ scale_neon_tail4:
 
 scale_neon_tail2:
     FMOVQ.P 16(R2), F0
-    WORD $0x4EA00804             // REV64 V4.4S, V0.4S
+    VREV64 V0.S4, V4.S4
     WORD $0x6E34DC00             // FMUL V0.4S, V0.4S, V20.4S
     WORD $0x6E36DC84             // FMUL V4.4S, V4.4S, V22.4S
     WORD $0x4E24D400             // FADD V0.4S, V0.4S, V4.4S
