@@ -390,7 +390,7 @@ const convolveMaxProducts = 1 << 16
 // arguments it was given, and gets the parts back. Its check leaves one output out, so a part never
 // counts as long itself, however many taps there are. Any other part replaces one that is NaN, so a
 // NaN hides no peak outside its own part, and the result is NaN only if every part is. The ARM64 kernel
-// has a split of its own, into whole blocks of outputs.
+// has a split of its own.
 func convolveValidMaxAbsLong(signal, kernel []float64) float64 {
 	outputs := len(signal) - len(kernel) + 1
 	part := max(convolveMaxProducts/len(kernel), 1)

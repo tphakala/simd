@@ -41,11 +41,10 @@ func TestConvolveValidMaxAbs(t *testing.T) {
 	}
 }
 
-// TestConvolveValidMaxAbs_OutputsAroundParts covers calls around one and two parts of a long call. The
-// only output that is not 0 is the first or the last one of a part or of the call, so a part that is too
-// short loses it. A part has the outputs of the table on ARM64, where it consists of blocks of 8, and
-// convolveMaxProducts/taps elsewhere, which is the same for 32 taps. The last filter is so long that one
-// output has too many products, which must not be split again.
+// TestConvolveValidMaxAbs_OutputsAroundParts covers calls with about as many outputs as one part or two
+// parts of a long call have. The only output that is not 0 is the first or the last one of a part or of the call, so
+// a part that is too short loses it. 48 taps give a part of whole blocks on ARM64. With the last filter
+// one output has too many products already, which must not be split again.
 func TestConvolveValidMaxAbs_OutputsAroundParts(t *testing.T) {
 	for _, c := range []struct{ taps, part int }{
 		{32, convolveMaxProducts / 32}, {48, convolveMaxProducts / 48 &^ 7}, {convolveMaxProducts/8 + 1, 8}, {convolveMaxProducts + 1, 1},

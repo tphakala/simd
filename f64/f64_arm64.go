@@ -425,17 +425,23 @@ func convolveValidMaxAbs64(signal, kernel []float64) float64 {
 	return convolveValidMaxAbsGo(signal, kernel)
 }
 
-// convolveValidMaxAbsBlocks is convolveValidMaxAbsLong for the NEON kernel: every part but the last has
-// whole blocks. It treats a part that is NaN in the same way.
+// convolveValidMaxAbsBlocks is convolveValidMaxAbsLong for the NEON kernel, which works in blocks of 8
+// outputs. It treats a part that is NaN in the same way.
 func convolveValidMaxAbsBlocks(signal, kernel []float64) float64 {
 	outputs := len(signal) - len(kernel) + 1
 	part := max(convolveMaxProducts/(convolveBlock*len(kernel)), 1) * convolveBlock
+	single := max(convolveMaxProducts/len(kernel), 1)
 	m := math.NaN() // any part replaces it
-	for i := 0; i < outputs; i += part {
-		pm := convolveValidMaxAbsBlocksPart(signal[i:min(i+part, outputs)+len(kernel)-1], kernel)
+	for i := 0; i < outputs; {
+		n := min(outputs-i, part)
+		if n < convolveBlock {
+			n = min(n, single) // the kernel passes over the filter once per output here, not once per block
+		}
+		pm := convolveValidMaxAbsBlocksPart(signal[i:i+n+len(kernel)-1], kernel)
 		if pm > m || m != m { // m != m is true for NaN
 			m = pm
 		}
+		i += n
 	}
 	return m
 }
