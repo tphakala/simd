@@ -15,7 +15,7 @@
 // mulNEON and mulConjNEON join the parts with ZIP1 and ZIP2. ST2 is faster on a Cortex-A53, but on a
 // Cortex-A76 it makes a call with 8 elements 7 to 9% slower.
 //
-// Products are never fused with the sum that follows, so all kernels of an operation round alike.
+// Products are never fused with the sum that follows.
 //
 // NEON opcodes for float32 (4S arrangement):
 // FMUL Vd.4S, Vn.4S, Vm.4S: 0x6E20DC00 | (Vm << 16) | (Vn << 5) | Vd
