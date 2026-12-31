@@ -14,7 +14,7 @@ var rowMajorBenchDims = []int{64, 128, 768, 2048}
 var rowMajorBenchRows = []int{1, 2, 4, 8, 13, 16, 32, 64, 256}
 
 // In both benchmarks the api=perrow rows run the fallback of the function. It calls dotProduct for each
-// row, so they use SIMD too, unless SIMD_DISABLE=all is set.
+// row, so they use SIMD wherever DotProduct does.
 func BenchmarkDotProductIndexedRowMajor(b *testing.B) {
 	for _, pattern := range []string{"contiguous", "scattered"} {
 		for _, dims := range rowMajorBenchDims {
