@@ -659,15 +659,16 @@ var64_div:
     RET
 
 // func euclideanDistanceNEON(a, b []float64) float64
+// The caller guarantees at least one vector (2 elements).
 TEXT ·euclideanDistanceNEON(SB), NOSPLIT, $0-56
-    MOVD a_base+0(FP), R0
-    MOVD a_len+8(FP), R2
+    LDP a_base+0(FP), (R0, R2)
     MOVD b_base+24(FP), R1
 
     VEOR V0.B16, V0.B16, V0.B16     // Accumulator = 0
 
     LSR $1, R2, R3
-    CBZ R3, euclid64_scalar
+    CMP $16, R3
+    BGE euclid64_wide                // from 32 elements up
 
 euclid64_loop2:
     VLD1.P 16(R0), [V1.D2]     // Load a[i:i+2]
@@ -696,6 +697,41 @@ euclid64_sqrt:
     FSQRTD F0, F0
     FMOVD F0, ret+48(FP)
     RET
+
+euclid64_wide:
+    // 8 elements per pass, each vector into a sum of its own, so that the additions of a pass do not
+    // wait for each other. No term is negative, so none of the four sums is larger than the whole.
+    VEOR V16.B16, V16.B16, V16.B16
+    VEOR V17.B16, V17.B16, V17.B16
+    VEOR V18.B16, V18.B16, V18.B16
+    LSR $3, R2, R3
+
+euclid64_loop8:
+    FLDPQ (R0), (F2, F3)
+    FLDPQ 32(R0), (F4, F5)
+    FLDPQ (R1), (F6, F7)
+    FLDPQ 32(R1), (F8, F9)
+    ADD $64, R0
+    ADD $64, R1
+    WORD $0x4EE6D442           // FSUB V2.2D, V2.2D, V6.2D
+    WORD $0x4EE7D463           // FSUB V3.2D, V3.2D, V7.2D
+    WORD $0x4EE8D484           // FSUB V4.2D, V4.2D, V8.2D
+    WORD $0x4EE9D4A5           // FSUB V5.2D, V5.2D, V9.2D
+    WORD $0x4E62CC40           // FMLA V0.2D, V2.2D, V2.2D
+    WORD $0x4E63CC70           // FMLA V16.2D, V3.2D, V3.2D
+    WORD $0x4E64CC91           // FMLA V17.2D, V4.2D, V4.2D
+    WORD $0x4E65CCB2           // FMLA V18.2D, V5.2D, V5.2D
+    SUB $1, R3
+    CBNZ R3, euclid64_loop8
+
+    // Join the four sums in V0 and add what is left as for a short slice.
+    WORD $0x4E71D400           // FADD V0.2D, V0.2D, V17.2D
+    WORD $0x4E72D610           // FADD V16.2D, V16.2D, V18.2D
+    WORD $0x4E70D400           // FADD V0.2D, V0.2D, V16.2D
+    AND $7, R2
+    LSR $1, R2, R3
+    CBNZ R3, euclid64_loop2
+    B euclid64_scalar
 
 // func addScaledNEON(dst []float64, alpha float64, s []float64)
 // dst[i] += alpha * s[i] - AXPY operation

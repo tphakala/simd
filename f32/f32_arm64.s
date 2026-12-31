@@ -1323,15 +1323,16 @@ var32_div:
     RET
 
 // func euclideanDistanceNEON32(a, b []float32) float32
+// The caller guarantees at least one vector (4 elements).
 TEXT ·euclideanDistanceNEON32(SB), NOSPLIT, $0-52
-    MOVD a_base+0(FP), R0
-    MOVD a_len+8(FP), R2
+    LDP a_base+0(FP), (R0, R2)
     MOVD b_base+24(FP), R1
 
     VEOR V0.B16, V0.B16, V0.B16     // Accumulator = 0
 
     LSR $2, R2, R3
-    CBZ R3, euclid32_scalar
+    CMP $8, R3
+    BGE euclid32_wide                // from 32 elements up
 
 euclid32_loop4:
     VLD1.P 16(R0), [V1.S4]     // Load a[i:i+4]
@@ -1368,6 +1369,41 @@ euclid32_sqrt:
     FSQRTS F0, F0
     FMOVS F0, ret+48(FP)
     RET
+
+euclid32_wide:
+    // 16 elements per pass, each vector into a sum of its own, so that the additions of a pass do not
+    // wait for each other. No term is negative, so none of the four sums is larger than the whole.
+    VEOR V16.B16, V16.B16, V16.B16
+    VEOR V17.B16, V17.B16, V17.B16
+    VEOR V18.B16, V18.B16, V18.B16
+    LSR $4, R2, R3
+
+euclid32_loop16:
+    FLDPQ (R0), (F2, F3)
+    FLDPQ 32(R0), (F4, F5)
+    FLDPQ (R1), (F6, F7)
+    FLDPQ 32(R1), (F8, F9)
+    ADD $64, R0
+    ADD $64, R1
+    WORD $0x4EA6D442           // FSUB V2.4S, V2.4S, V6.4S
+    WORD $0x4EA7D463           // FSUB V3.4S, V3.4S, V7.4S
+    WORD $0x4EA8D484           // FSUB V4.4S, V4.4S, V8.4S
+    WORD $0x4EA9D4A5           // FSUB V5.4S, V5.4S, V9.4S
+    WORD $0x4E22CC40           // FMLA V0.4S, V2.4S, V2.4S
+    WORD $0x4E23CC70           // FMLA V16.4S, V3.4S, V3.4S
+    WORD $0x4E24CC91           // FMLA V17.4S, V4.4S, V4.4S
+    WORD $0x4E25CCB2           // FMLA V18.4S, V5.4S, V5.4S
+    SUB $1, R3
+    CBNZ R3, euclid32_loop16
+
+    // Join the four sums in V0 and add what is left as for a short slice.
+    WORD $0x4E31D400           // FADD V0.4S, V0.4S, V17.4S
+    WORD $0x4E32D610           // FADD V16.4S, V16.4S, V18.4S
+    WORD $0x4E30D400           // FADD V0.4S, V0.4S, V16.4S
+    AND $15, R2
+    LSR $2, R2, R3
+    CBNZ R3, euclid32_loop4
+    B euclid32_scalar
 
 // ============================================================================
 // CUBIC INTERPOLATION DOT PRODUCT
