@@ -82,9 +82,13 @@ func TestConvolveValid_MatchesDotProductUnsafe(t *testing.T) {
 }
 
 func TestConvolveValid_AllocFree(t *testing.T) {
-	const n = 1 << 15 // with 4 taps, enough for a call in parts
+	const n = 1 << 15
 	signal, kernel, dst := make([]float64, n), []float64{0.1, -0.2, 0.3, -0.4}, make([]float64, n)
-	if allocs := testing.AllocsPerRun(10, func() { ConvolveValid(dst, signal, kernel) }); allocs != 0 {
-		t.Errorf("ConvolveValid allocated %v times, want 0", allocs)
+	// On ARM64, 23 outputs are blocks of 8 and some left over, and n outputs with 4 taps are a call in
+	// parts.
+	for _, outputs := range []int{23, n} {
+		if allocs := testing.AllocsPerRun(10, func() { ConvolveValid(dst[:outputs], signal, kernel) }); allocs != 0 {
+			t.Errorf("ConvolveValid with %d outputs allocated %v times, want 0", outputs, allocs)
+		}
 	}
 }
