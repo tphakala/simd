@@ -214,27 +214,6 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesSIMD pins the dispatch state that the operations
-// named in it depend on. It has to be a white-box
-// check: the kernels are bit-identical to the Go references by design, so a
-// dispatcher that silently routed every call to Go would pass every
-// parity test in this package. Below AVX2 the Go reference is the intended path.
-// It must not call t.Parallel(): it reads package-level dispatch state.
-//
-// It does not see a dispatch branch that is deleted outright. TestKernelDispatch in
-// the root package does.
-func TestTier3Dispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	if cut := max(minAVX2Sum, minAVX2Abs, minAVX2Clamp, minAVX2Dot, minAVX2ShiftRight, minAVX2ShiftLeft, minAVX2SumAbsShifted, minAVX2Window); cut > 16 {
-		t.Fatalf("an AVX2 dispatch cut is at %d elements, above two vector blocks", cut)
-	}
-	if minAVX2PCM > 8 {
-		t.Fatalf("the AVX2 threshold of the PCM byte functions is %d, above one 8-frame block", minAVX2PCM)
-	}
-}
-
 func TestMinMaxAVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")

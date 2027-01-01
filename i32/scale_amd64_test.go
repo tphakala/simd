@@ -123,20 +123,3 @@ func TestScaleAVX2_AllocFree(t *testing.T) {
 		t.Errorf("scaleQ15AVX2 allocated %v times per run, want 0", got)
 	}
 }
-
-// TestScaleDispatch_ReachesSIMD pins the dispatch state ScaleQ31/ScaleQ15 depend
-// on. It is a white-box check: the AVX2 kernels are bit-identical to the Go
-// reference by design, so a dispatcher that silently routed every call to Go would
-// pass every parity test. It must not call t.Parallel(): it reads package-level
-// dispatch state.
-func TestScaleDispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	if minAVX2ScaleQ31 > 16 {
-		t.Fatalf("minAVX2ScaleQ31 = %d exceeds two vector blocks: ScaleQ31 would not vectorize at the lengths it was written for", minAVX2ScaleQ31)
-	}
-	if minAVX2ScaleQ15 > 16 {
-		t.Fatalf("minAVX2ScaleQ15 = %d exceeds two vector blocks: ScaleQ15 would not vectorize at the lengths it was written for", minAVX2ScaleQ15)
-	}
-}

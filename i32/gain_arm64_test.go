@@ -83,20 +83,6 @@ func TestGainQ31NEON_AllocFree(t *testing.T) {
 	}
 }
 
-// TestGainQ31Dispatch_ReachesNEON pins the dispatch state GainQ31 depends on. It is
-// a white-box check: the NEON kernel is bit-identical to the Go reference by
-// design, so a dispatcher that silently routed every call to Go would pass every
-// parity test. It must not call t.Parallel(): it reads package-level dispatch
-// state.
-func TestGainQ31Dispatch_ReachesNEON(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	if minNEONGainQ31 > 8 {
-		t.Fatalf("minNEONGainQ31 = %d exceeds two vector blocks: GainQ31 would not vectorize at the lengths it was written for", minNEONGainQ31)
-	}
-}
-
 // BenchmarkGainQ31CrossoverNEON sweeps the NEON kernel directly against the Go
 // reference across small n so minNEONGainQ31 (#251) can be re-tuned on other
 // hardware. The NEON kernel has no large fixed per-call cost, so it beats gainQ31Go

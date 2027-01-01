@@ -239,30 +239,6 @@ func armSignature(fn *ast.FuncDecl) string {
 	return "func" + list(fn.Type.Params) + " " + list(fn.Type.Results)
 }
 
-// reachableFrom returns the given names and those of the functions that they refer to, directly
-// or through other functions. A kernel has no body in Go, so what it jumps to does not count.
-func reachableFrom(pf *pkgFuncs, names ...string) map[string]bool {
-	reached := map[string]bool{}
-	var visit func(name string)
-	visit = func(name string) {
-		fn := pf.funcs[name]
-		if fn == nil || reached[name] {
-			return
-		}
-		reached[name] = true
-		ast.Inspect(fn, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				visit(id.Name)
-			}
-			return true
-		})
-	}
-	for _, name := range names {
-		visit(name)
-	}
-	return reached
-}
-
 // TestArmGateProblems breaks a correct kernel in one way at a time. The statements that a kernel may
 // and may not hold share two kernels, because every case starts the assembler: there a comment
 // names the problem that the statement has to give.

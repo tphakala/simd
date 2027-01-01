@@ -15,19 +15,39 @@ import (
 	"github.com/tphakala/simd/asmcheck"
 )
 
-// noTiers names the packages without forTiers, with the reason. It holds as long as such a package
-// has one flag per target.
+// noTiers names the packages that do not repeat their tests for each tier, with the reason. It holds as
+// long as such a package has one flag per target.
 var noTiers = map[string]string{
 	"cint": "the parity tests compare the kernel, the Go loop and an oracle at every length",
 	"crc":  "the Go loop also runs behind the kernel, for the bytes that are left over",
 	"md5":  "TestWrite_WithoutKernel clears the only flag",
 }
 
+// flagTests is what each CPU flag of a package tests. With a further condition, or the wrong feature, a CPU
+// would run a lower tier than it can, with the same results.
+var flagTests = map[string]string{
+	"hasAVX512":  "cpu.X86.AVX512F && cpu.X86.AVX512VL",
+	"hasAVXVNNI": "cpu.X86.AVXVNNI",
+	"hasAVX2":    "cpu.X86.AVX2",
+	"hasAVXFMA":  "cpu.X86.AVX && cpu.X86.FMA",
+	"hasAVX":     "cpu.X86.AVX",
+	"hasF16C":    "cpu.X86.F16C",
+	"hasSSE41":   "cpu.X86.SSE41",
+	"hasSSE2":    "cpu.X86.SSE2",
+	"hasFoldISA": "cpu.X86.PCLMULQDQ && cpu.X86.SSE41",
+	"hasDotProd": "cpu.ARM64.NEON && cpu.ARM64.DOTPROD",
+	"hasFP16":    "cpu.ARM64.FP16",
+	"hasNEON":    "cpu.ARM64.NEON",
+	"hasPMULL":   "cpu.ARM64.PMULL",
+	"hasARMv6":   "cpu.ARM.ARMv6",
+}
+
 // TestTierFlags asserts, for each package on each target, that forTiers lists every CPU flag of the
 // package in the order of declaration, and that every switch over these flags tests them in that
-// order. No other test sees either mistake, because every kernel gives the same results: a flag that
+// order. The results do not show either mistake, because every kernel gives the same ones: a flag that
 // is not listed stays set, so the runs named after the lower tiers and after Go still use its
-// kernels, and a case behind that of a lower tier never runs its kernel. A function that reads
+// kernels, and a case behind that of a lower tier never runs its kernel. TestRoutes sees such a case
+// too, but only on a CPU that has the features. A function that reads
 // package cpu itself has the first problem too, because forTiers clears the flags only.
 //
 // In a package that declares hasAVX, a case for hasAVXFMA has to call a kernel with an FMA
@@ -50,6 +70,11 @@ func TestTierFlags(t *testing.T) {
 		dir := target.dir + " on " + target.goarch
 		pf := parseBuildPackage(t, target.dir, target.goos, target.goarch, tags[target.goarch]...)
 		flags := cpuFlags(pf)
+		for _, flag := range flags {
+			if got := types.ExprString(pf.varInits[flag]); got != flagTests[flag] {
+				t.Errorf("%s: %s tests %s, want %q", dir, flag, got, flagTests[flag])
+			}
+		}
 		for _, name := range slices.Sorted(maps.Keys(pf.funcs)) {
 			if fn := pf.funcs[name]; fn.Body != nil && slices.Contains(identNames([]ast.Node{fn.Body}), "cpu") {
 				t.Errorf("%s: %s reads package cpu. Test a package flag instead, which forTiers can clear", dir, name)

@@ -122,20 +122,6 @@ func TestFIRValidQ15AVX2_AllocFree(t *testing.T) {
 	}
 }
 
-// TestFIRValidQ15Dispatch_ReachesSIMD pins the dispatch state FIRValidQ15 depends
-// on. It is a white-box check: the AVX2 kernel is bit-identical to the Go
-// reference by design, so a dispatcher that silently routed every call to Go would
-// pass every parity test. It must not call t.Parallel(): it reads package-level
-// dispatch state.
-func TestFIRValidQ15Dispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	if minAVX2FIR > 16 {
-		t.Fatalf("minAVX2FIR = %d exceeds two vector blocks: FIRValidQ15 would not vectorize at the lengths it was written for", minAVX2FIR)
-	}
-}
-
 // TestFIRSymValidQ15AVX2_ParityWithGo drives the kernel directly across output
 // lengths that force the 8-wide vector body plus every scalar-output-tail
 // remainder, over the combFilterConst pair count (2) and neighbors including K=0.
@@ -251,19 +237,5 @@ func TestFIRSymValidQ15AVX2_AllocFree(t *testing.T) {
 	dst := make([]int32, 1020)
 	if got := testing.AllocsPerRun(100, func() { firSymValidQ15AVX2(dst, x, 0x4000, pairs) }); got != 0 {
 		t.Errorf("firSymValidQ15AVX2 allocated %v times per run, want 0", got)
-	}
-}
-
-// TestFIRSymValidQ15Dispatch_ReachesSIMD pins the dispatch state FIRSymValidQ15
-// depends on. It is a white-box check: the AVX2 kernel is bit-identical to the Go
-// reference by design, so a dispatcher that silently routed every call to Go would
-// pass every parity test. It must not call t.Parallel(): it reads package-level
-// dispatch state.
-func TestFIRSymValidQ15Dispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	if minAVX2SymFIR > 16 {
-		t.Fatalf("minAVX2SymFIR = %d exceeds two vector blocks: FIRSymValidQ15 would not vectorize at the lengths it was written for", minAVX2SymFIR)
 	}
 }

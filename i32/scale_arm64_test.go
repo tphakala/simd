@@ -123,20 +123,3 @@ func TestScaleNEON_AllocFree(t *testing.T) {
 		t.Errorf("scaleQ15NEON allocated %v times per run, want 0", got)
 	}
 }
-
-// TestScaleDispatch_ReachesNEON pins the dispatch state ScaleQ31/ScaleQ15 depend
-// on. It is a white-box check: the NEON kernels are bit-identical to the Go
-// reference by design, so a dispatcher that silently routed every call to Go would
-// pass every parity test. It must not call t.Parallel(): it reads package-level
-// dispatch state.
-func TestScaleDispatch_ReachesNEON(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	if minNEONScaleQ31 > 8 {
-		t.Fatalf("minNEONScaleQ31 = %d exceeds two vector blocks: ScaleQ31 would not vectorize at the lengths it was written for", minNEONScaleQ31)
-	}
-	if minNEONScaleQ15 > 8 {
-		t.Fatalf("minNEONScaleQ15 = %d exceeds two vector blocks: ScaleQ15 would not vectorize at the lengths it was written for", minNEONScaleQ15)
-	}
-}

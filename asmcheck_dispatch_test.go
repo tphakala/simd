@@ -9,8 +9,9 @@ import (
 )
 
 // TestKernelDispatch asserts that every amd64 and arm64 kernel runs only behind a test of the CPU
-// features it needs, and that every one can run. No other test notices either mistake on a CPU that
-// has the features: the kernels give the same results as the Go loops.
+// features it needs, and that every one can run. On a CPU that has the features no other test notices a
+// missing one, and only TestRoutes notices a kernel that never runs: the kernels give the same results as
+// the Go loops.
 func TestKernelDispatch(t *testing.T) {
 	for _, goarch := range []string{"amd64", "arm64"} {
 		var dirs []string

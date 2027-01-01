@@ -214,27 +214,6 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestTier3Dispatch_ReachesNEON pins the dispatch state that the operations
-// named in it depend on. It has to be a white-box
-// check: the kernels are bit-identical to the Go references by design, so a
-// dispatcher that silently routed every call to Go would pass every
-// parity test in this package. It must not call t.Parallel(): it reads
-// package-level dispatch state.
-//
-// It does not see a dispatch branch that is deleted outright. TestKernelDispatch
-// in the root package does.
-func TestTier3Dispatch_ReachesNEON(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	if !hasNEON {
-		t.Fatal("hasNEON is false though cpu.ARM64.NEON is true: Sum and Abs silently run the Go reference on every call")
-	}
-	if cut := max(minNEONSum, minNEONAbs, minNEONClamp, minNEONDot, minNEONShiftRight, minNEONShiftLeft, minNEONSumAbsShifted, minNEONPCM, minNEONWindow); cut > 8 {
-		t.Fatalf("a NEON dispatch cut is at %d elements, above two vector blocks", cut)
-	}
-}
-
 func TestMinMaxNEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")

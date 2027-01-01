@@ -104,16 +104,3 @@ func TestMaxAbsAVX2_AllocFree(t *testing.T) {
 		t.Errorf("maxAbsAVX2 allocated %v times per run, want 0", got)
 	}
 }
-
-// TestMaxAbsDispatch_ReachesSIMD pins the dispatch state MaxAbs depends on. It is a
-// white-box check: the AVX2 kernel is bit-identical to the Go reference by design,
-// so a dispatcher that silently routed every call to Go would pass every parity
-// test. It must not call t.Parallel(): it reads package-level dispatch state.
-func TestMaxAbsDispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	if minAVX2MaxAbs > 16 {
-		t.Fatalf("minAVX2MaxAbs = %d exceeds two vector blocks: MaxAbs would not vectorize at the lengths it was written for", minAVX2MaxAbs)
-	}
-}

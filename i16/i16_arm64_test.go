@@ -161,36 +161,6 @@ func TestDotNEON_Clamp(t *testing.T) {
 	}
 }
 
-// TestDotDispatch_ReachesNEON asserts that DotProduct actually routes to the
-// NEON kernel on NEON hardware.
-//
-// This has to be a white-box check on the dispatch state, because no black-box
-// test can catch the failure. dotNEON is bit-identical to dotGo by design, so a
-// dispatcher that silently sent every call to the Go reference would satisfy
-// every parity assertion in this package while the SIMD path sat dead. The
-// parity tests above call dotNEON directly (deliberately, so a threshold change
-// cannot degrade them into dotGo-vs-dotGo), which means they cannot notice
-// either. Nothing else checks that the two ever meet.
-//
-// It must not call t.Parallel(): it reads package-level dispatch state.
-func TestDotDispatch_ReachesNEON(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	if !hasNEON {
-		t.Fatal("hasNEON is false though cpu.ARM64.NEON is true: DotProduct silently runs the Go reference on every call")
-	}
-	// The threshold is documented as one vector block. Anything much larger
-	// would leave the codec-length calls this primitive exists for running
-	// scalar, which no other test would report.
-	if minNEONDot > 16 {
-		t.Fatalf("minNEONDot = %d exceeds two vector blocks: DotProduct would not vectorize at the short lengths it was written for", minNEONDot)
-	}
-	if minNEONDotShifted > 16 {
-		t.Fatalf("minNEONDotShifted = %d: DotProductShifted would not vectorize at short lengths", minNEONDotShifted)
-	}
-}
-
 // TestXCorr4NEON_ParityWithGo drives the 4-lag kernel directly, over lengths
 // the dispatcher would never route to it, so a threshold change cannot quietly
 // reduce this to a test of the Go reference against itself.
@@ -231,34 +201,6 @@ func TestXCorr4NEON_ShortWindowIsBounded(t *testing.T) {
 				t.Errorf("xcorr4NEON short window yn=%d: dst[%d] = %d, want %d", yn, k, got, want)
 			}
 		}
-	}
-}
-
-// TestXCorrDispatch_ReachesNEON pins the dispatch STATE that XCorr's SIMD path
-// depends on: the feature flag is wired to CPU detection, and the threshold is
-// not absurd.
-//
-// Be clear about its limit: it does NOT prove xcorrI16 calls a kernel. The
-// kernel is bit-identical to the Go reference by design, so deleting the SIMD
-// branch outright leaves every parity test green and this test green too. The
-// classes this does catch are a flag left unwired and a threshold retuned out
-// of range, which are the realistic regressions.
-//
-// That blind spot is closable and this test does not close it. A build-tagged
-// no-op hook in the dispatcher (a counter under a `simdspy` tag, an empty func
-// otherwise) would make routing observable while keeping the kernel call
-// direct, so it costs nothing in the default build. It is not done here only
-// because the gate judged the blind spot narrower than the change; do not read
-// this comment as evidence that it cannot be done.
-func TestXCorrDispatch_ReachesNEON(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	if !hasNEON {
-		t.Fatal("hasNEON is false though cpu.ARM64.NEON is true: XCorr silently runs the Go reference")
-	}
-	if minNEONXCorr > 16 {
-		t.Fatalf("minNEONXCorr = %d: XCorr would not vectorize at the x lengths it was written for", minNEONXCorr)
 	}
 }
 
@@ -496,33 +438,6 @@ func TestMinMaxNEON_NoOverRead(t *testing.T) {
 			t.Fatalf("minMaxNEON n=%d: got (%d,%d), want (%d,%d) (read past the operand?)", n, gotLo, gotHi, wantLo, wantHi)
 		}
 		poison()
-	}
-}
-
-// TestTier3Dispatch_ReachesNEON pins the dispatch state the tier-3 SIMD paths
-// depend on. It has to be a white-box check: the kernels are bit-identical to
-// the Go references by design, so a dispatcher that silently routed every
-// call to Go would pass every parity test in this package, and the
-// kernel-direct tests above are threshold-independent by construction, so
-// they cannot notice either. It must not call t.Parallel(): it reads
-// package-level dispatch state.
-//
-// Scope, so the next reader does not over-trust it: this pins the INPUTS the
-// dispatcher reads (the feature flag, and thresholds low enough to vectorize),
-// not that the dispatcher consults them. It kills a mis-wired flag and an
-// out-of-range threshold; it does not kill a dispatch branch deleted outright,
-// which leaves the kernel dead while every test here still passes. Closing
-// that needs the call to be observable, e.g. a counter behind a build tag.
-func TestTier3Dispatch_ReachesNEON(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	if !hasNEON {
-		t.Fatal("hasNEON is false though cpu.ARM64.NEON is true: the tier-3 ops silently run the Go reference on every call")
-	}
-	if minNEONMulQ15 > 16 || minNEONAbs > 16 || minNEONMaxAbs > 16 || minNEONSum > 16 || minNEONMinMax > 16 {
-		t.Fatalf("tier-3 NEON thresholds exceed two vector blocks (MulQ15 %d, Abs %d, MaxAbs %d, Sum %d, MinMax %d): the ops would not vectorize at the frame lengths they were written for",
-			minNEONMulQ15, minNEONAbs, minNEONMaxAbs, minNEONSum, minNEONMinMax)
 	}
 }
 
