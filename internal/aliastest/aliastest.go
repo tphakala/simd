@@ -200,8 +200,10 @@ type Tier struct {
 // the flags of the package.
 func ForTiers(t *testing.T, tiers []Tier, run func(t *testing.T)) {
 	t.Helper()
+	current = tiers
 	var cleared []*bool
 	defer func() {
+		current = nil
 		for _, flag := range cleared {
 			*flag = true
 		}
@@ -215,6 +217,32 @@ func ForTiers(t *testing.T, tiers []Tier, run func(t *testing.T)) {
 		cleared = append(cleared, tier.Flag)
 	}
 	t.Run("Go", run)
+}
+
+// current is the list of the call of ForTiers that runs now.
+var current []Tier
+
+// Has reports whether the flag of the named tier is set now, and whether ForTiers has such a tier at all.
+func Has(name string) (set, known bool) {
+	for _, tier := range current {
+		if tier.Name == name {
+			return *tier.Flag, true
+		}
+	}
+	return false, false
+}
+
+// Gap reports whether a tier is set now and one behind it is not. That is so on the first runs with
+// SIMD_DISABLE=fma, and on a CPU with AVX2 and without FMA3.
+func Gap() bool {
+	set := false
+	for _, tier := range current {
+		if set && !*tier.Flag {
+			return true
+		}
+		set = *tier.Flag
+	}
+	return false
 }
 
 // ForGate is ForTiers for a package that declares one flag.
