@@ -105,16 +105,3 @@ func TestMaxAbsNEON_AllocFree(t *testing.T) {
 		t.Errorf("maxAbsNEON allocated %v times per run, want 0", got)
 	}
 }
-
-// TestMaxAbsDispatch_ReachesNEON pins the dispatch state MaxAbs depends on. It is a
-// white-box check: the NEON kernel is bit-identical to the Go reference by design,
-// so a dispatcher that silently routed every call to Go would pass every parity
-// test. It must not call t.Parallel(): it reads package-level dispatch state.
-func TestMaxAbsDispatch_ReachesNEON(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	if minNEONMaxAbs > 8 {
-		t.Fatalf("minNEONMaxAbs = %d exceeds two vector blocks: MaxAbs would not vectorize at the lengths it was written for", minNEONMaxAbs)
-	}
-}

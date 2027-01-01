@@ -5,8 +5,6 @@ package f32
 import (
 	"math"
 	"testing"
-
-	"github.com/tphakala/simd/cpu"
 )
 
 // copySignInterestingInputs returns a compact mag/sign pair set that stresses the
@@ -75,34 +73,5 @@ func TestCopySignNEON_AllocFree(t *testing.T) {
 	dst := make([]float32, n)
 	if got := testing.AllocsPerRun(100, func() { copySignNEON(dst, mag, sign) }); got != 0 {
 		t.Errorf("copySignNEON allocated %v times per run, want 0", got)
-	}
-}
-
-// TestCopySignDispatch_arm64 pins the dispatch inputs copySign32 reads: hasNEON
-// must reflect CPU detection so a mis-wired flag cannot silently strand every call
-// on the Go path. It is white-box (reads package-level state) and must not call
-// t.Parallel(). The NEON length threshold matches the abs/neg family (>= 4),
-// verified by driving one below-threshold and one at-threshold length through the
-// public CopySign and confirming both match the reference.
-func TestCopySignDispatch_arm64(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	for _, n := range []int{3, 4} { // below the >=4 NEON threshold and at it
-		mag := make([]float32, n)
-		sign := make([]float32, n)
-		for i := range mag {
-			mag[i] = float32(i)*2.5 - 1
-			sign[i] = float32(i) - 1.5 // mixes both signs
-		}
-		got := make([]float32, n)
-		want := make([]float32, n)
-		CopySign(got, mag, sign)
-		copySign32Go(want, mag, sign)
-		for i := range got {
-			if !bitsEqF32(got[i], want[i]) {
-				t.Fatalf("CopySign n=%d lane %d: got %v want %v", n, i, got[i], want[i])
-			}
-		}
 	}
 }

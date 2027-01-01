@@ -72,17 +72,3 @@ func TestNegWhereNegNEON_AllocFree(t *testing.T) {
 		t.Errorf("negWhereNegNEON allocated %v times per run, want 0", got)
 	}
 }
-
-// TestNegWhereNegDispatch_ReachesNEON pins the dispatch state NegWhereNeg
-// depends on. It is a white-box check: the NEON kernel is bit-identical to the
-// Go reference by design, so a dispatcher that silently routed every call to Go
-// would pass every parity test in this package. It must not call t.Parallel():
-// it reads package-level dispatch state.
-func TestNegWhereNegDispatch_ReachesNEON(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	if minNEONNegWhereNeg > 8 {
-		t.Fatalf("minNEONNegWhereNeg = %d exceeds two vector blocks: NegWhereNeg would not vectorize at the lengths it was written for", minNEONNegWhereNeg)
-	}
-}

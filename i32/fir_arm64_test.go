@@ -125,20 +125,6 @@ func TestFIRValidQ15NEON_AllocFree(t *testing.T) {
 	}
 }
 
-// TestFIRValidQ15Dispatch_ReachesNEON pins the dispatch state FIRValidQ15 depends
-// on. It is a white-box check: the NEON kernel is bit-identical to the Go
-// reference by design, so a dispatcher that silently routed every call to Go would
-// pass every parity test. It must not call t.Parallel(): it reads package-level
-// dispatch state.
-func TestFIRValidQ15Dispatch_ReachesNEON(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	if minNEONFIR > 8 {
-		t.Fatalf("minNEONFIR = %d exceeds two vector blocks: FIRValidQ15 would not vectorize at the lengths it was written for", minNEONFIR)
-	}
-}
-
 // TestFIRSymValidQ15NEON_ParityWithGo drives the kernel directly across output
 // lengths that force the 8-wide and 4-wide vector blocks plus every scalar-output-tail
 // remainder, over the combFilterConst pair count (2) and neighbors including K=0.
@@ -264,19 +250,5 @@ func TestFIRSymValidQ15NEON_AllocFree(t *testing.T) {
 	dst := make([]int32, 1020)
 	if got := testing.AllocsPerRun(100, func() { firSymValidQ15NEON(dst, x, 0x4000, pairs) }); got != 0 {
 		t.Errorf("firSymValidQ15NEON allocated %v times per run, want 0", got)
-	}
-}
-
-// TestFIRSymValidQ15Dispatch_ReachesNEON pins the dispatch state FIRSymValidQ15
-// depends on. It is a white-box check: the NEON kernel is bit-identical to the Go
-// reference by design, so a dispatcher that silently routed every call to Go would
-// pass every parity test. It must not call t.Parallel(): it reads package-level
-// dispatch state.
-func TestFIRSymValidQ15Dispatch_ReachesNEON(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	if minNEONSymFIR > 8 {
-		t.Fatalf("minNEONSymFIR = %d exceeds two vector blocks: FIRSymValidQ15 would not vectorize at the lengths it was written for", minNEONSymFIR)
 	}
 }

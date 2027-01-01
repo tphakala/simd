@@ -105,23 +105,6 @@ func TestSumSqShiftedQ31NEON_AllocFree(t *testing.T) {
 	}
 }
 
-// TestSumSqShiftedQ31Dispatch_ReachesSIMD checks the two dispatch preconditions the
-// NEON kernel needs to be reached: hasNEON is wired to CPU detection, and the
-// threshold stays low enough that realistic lengths clear it. Because the kernel is
-// bit-identical to the Go reference by design, the parity tests cannot tell whether
-// the kernel or the Go path ran, so these checks are what keep a mis-wired flag or a
-// regressed-huge threshold from silently sending every call to Go; they do NOT prove
-// the kernel dispatch branch still exists (that would need a seam this package does
-// not have). It must not call t.Parallel(): it reads package-level dispatch state.
-func TestSumSqShiftedQ31Dispatch_ReachesSIMD(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	if minNEONSumSqShiftedQ31 > 16 {
-		t.Fatalf("minNEONSumSqShiftedQ31 = %d exceeds two vector blocks: it would not vectorize at the lengths it was written for", minNEONSumSqShiftedQ31)
-	}
-}
-
 // BenchmarkSumSqShiftedQ31CrossoverNEON sweeps the NEON kernel directly against the
 // Go reference so minNEONSumSqShiftedQ31 can be confirmed on the target hardware. It
 // benchmarks the kernel directly rather than the dispatched SumSqShiftedQ31, so the

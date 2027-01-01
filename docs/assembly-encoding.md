@@ -145,6 +145,7 @@ rationale:
   by dominance over the dispatch rather than by the word appearing somewhere in the
   function. The doc comment of `CheckDispatch` lists the features. FMA3 needs its own
   conjunct, and it does not stand in for AVX (#350). A kernel that never runs fails as well.
+  `TestRoutes` checks from which size on each kernel runs.
 - **Upper state** (`TestAmd64KernelUpperState`, `asmcheck_amd64_upper_test.go`,
   #327). No legacy-encoded XMM instruction (`MOVQ X0, AX`, `PXOR X1, X1`) may run
   while the YMM/ZMM uppers may be dirty, and every path from a Y/Z use to a `RET`

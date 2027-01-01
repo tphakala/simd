@@ -7,13 +7,19 @@ import (
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
+	"github.com/tphakala/simd/internal/aliastest"
 )
+
+func forTiers(t *testing.T, run func(t *testing.T)) {
+	t.Helper()
+	aliastest.ForGate(t, &hasAVX2, "AVX2", run)
+}
 
 // Kernel-direct tests for the AVX2 path. They call the assembly kernels straight,
 // over lengths the dispatcher would never route to them (below the threshold), so a
 // threshold change cannot quietly reduce these to a test of the Go reference
 // against itself. The kernels are bit-identical to the Go reference by design, so
-// the dispatch-pin test is what proves the SIMD path is actually reached.
+// TestRoutes is what proves the SIMD path is actually reached.
 
 // kernelEvenLengths drives the kernels at whole-pair lengths spanning zero, sub-
 // block, single-block, block+tail and multi-block sizes on the 4-complex (8 int32)
@@ -191,24 +197,5 @@ func TestMulAVX2_AllocFree(t *testing.T) {
 	}
 	if got := testing.AllocsPerRun(100, func() { subAVX2(dst, a, b) }); got != 0 {
 		t.Errorf("subAVX2 allocated %v times per run, want 0", got)
-	}
-}
-
-// TestDispatchReachesSIMD_AVX2 pins the dispatch state the public API depends on. It
-// is a white-box check: the AVX2 kernels are bit-identical to the Go reference by
-// design, so a dispatcher that silently routed every call to Go would pass every
-// parity test. It must not call t.Parallel(): it reads package-level dispatch state.
-func TestDispatchReachesSIMD_AVX2(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	for name, th := range map[string]int{
-		"minAVX2Add": minAVX2Add, "minAVX2Sub": minAVX2Sub,
-		"minAVX2MulByScalar": minAVX2MulByScalar, "minAVX2Mul": minAVX2Mul,
-		"minAVX2MulConj": minAVX2MulConj,
-	} {
-		if th > 16 {
-			t.Fatalf("%s = %d exceeds two vector blocks: the op would not vectorize at the lengths it was written for", name, th)
-		}
 	}
 }

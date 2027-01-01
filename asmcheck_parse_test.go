@@ -104,3 +104,27 @@ func parseDispatchSource(t *testing.T, src string) *pkgFuncs {
 	}
 	return parseFiles(t, []string{path})
 }
+
+// reachableFrom returns the given names and those of the functions that they refer to, directly
+// or through other functions. A kernel has no body in Go, so what it jumps to does not count.
+func reachableFrom(pf *pkgFuncs, names ...string) map[string]bool {
+	reached := map[string]bool{}
+	var visit func(name string)
+	visit = func(name string) {
+		fn := pf.funcs[name]
+		if fn == nil || reached[name] {
+			return
+		}
+		reached[name] = true
+		ast.Inspect(fn, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				visit(id.Name)
+			}
+			return true
+		})
+	}
+	for _, name := range names {
+		visit(name)
+	}
+	return reached
+}

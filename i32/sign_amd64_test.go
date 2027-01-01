@@ -72,17 +72,3 @@ func TestNegWhereNegAVX2_AllocFree(t *testing.T) {
 		t.Errorf("negWhereNegAVX2 allocated %v times per run, want 0", got)
 	}
 }
-
-// TestNegWhereNegDispatch_ReachesSIMD pins the dispatch state NegWhereNeg
-// depends on. It is a white-box check: the AVX2 kernel is bit-identical to the
-// Go reference by design, so a dispatcher that silently routed every call to Go
-// would pass every parity test in this package. It must not call t.Parallel():
-// it reads package-level dispatch state.
-func TestNegWhereNegDispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	if minAVX2NegWhereNeg > 16 {
-		t.Fatalf("minAVX2NegWhereNeg = %d exceeds two vector blocks: NegWhereNeg would not vectorize at the lengths it was written for", minAVX2NegWhereNeg)
-	}
-}

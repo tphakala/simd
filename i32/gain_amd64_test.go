@@ -83,25 +83,6 @@ func TestGainQ31AVX2_AllocFree(t *testing.T) {
 	}
 }
 
-// TestGainQ31Dispatch_ReachesSIMD pins the dispatch state GainQ31 depends on. It is
-// a white-box check: the AVX2 kernel is bit-identical to the Go reference by
-// design, so a dispatcher that silently routed every call to Go would pass every
-// parity test. It must not call t.Parallel(): it reads package-level dispatch
-// state.
-func TestGainQ31Dispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	// minAVX2GainQ31 is the measured SIMD/scalar crossover. Since #268 the AVX2 kernel
-	// has no fixed per-call cost and beats gainQ31Go from the first 8-wide block, so the
-	// cut is one block. Guard that the const stays within two blocks: a re-tune back to
-	// the old ~160 cut would leave realistic short bands on the slower Go path, and is
-	// caught here.
-	if minAVX2GainQ31 > 16 {
-		t.Fatalf("minAVX2GainQ31 = %d exceeds two vector blocks: since #268 the kernel wins from the first block, so this should be one block (8)", minAVX2GainQ31)
-	}
-}
-
 // BenchmarkGainQ31CrossoverAVX2 sweeps the AVX2 kernel directly against the Go
 // reference across the SIMD/scalar crossover region so minAVX2GainQ31 (#251) can be
 // re-tuned on other hardware. It benchmarks the kernel directly rather than the

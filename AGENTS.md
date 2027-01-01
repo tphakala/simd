@@ -197,13 +197,35 @@ directly. A call through a function value makes every slice argument escape, so 
 caller's stack buffers move to the heap (#326); `TestArgumentsDoNotEscape` fails on it.
 Package code reads `cpu.X86`, `cpu.ARM64` and `cpu.ARM` only to initialize these flags,
 because `forTiers` cannot clear a feature that a dispatcher reads itself. A new flag, on
-any architecture, also goes into the list in `forTiers`. `TestTierFlags` checks all of
-this and, in a switch over these flags, the order of the cases.
+any architecture, also goes into the list in `forTiers`, and what it tests goes into
+`flagTests`. `TestTierFlags` checks all of this and, in a switch over these flags, the order of
+the cases.
 
 Separately, `TestNoFMAContract` forbids fusing in the kernels listed in
 `singleRoundingKernels`. That is the #156 numerical contract about where rounding
 happens, not about CPU features, and it applies to both architectures. It does not
 expand macros: a file whose arithmetic sits in macros goes into `singleRoundingFiles`.
+
+#### Which kernel a call runs
+
+A call that runs the slower kernel gives the same results. `TestRoutes` in each package runs the real
+dispatchers in single steps (`internal/steptest`, linux/amd64 and linux/arm64 without `-race`) and compares
+the kernels that ran with one line per operation, in `<pkg>/route_test.go`:
+
+```go
+steptest.Check(t, "Abs", "AVX2 8 absAVX2", "NEON 4 absNEON", func(n int) { Abs(dst[:n], x[:n]) })
+```
+
+An entry is a tier of `forTiers`, the smallest size and the kernels. The first entry that fits counts, and
+without one no kernel may run. Write it from the dispatcher, not from what a failure reports. A kernel
+whose widest loop takes four vectors or more per pass, or that picks its loop by a span or a number of
+lags, gets an entry for each main loop. Other kernels can have one too, but every entry costs run time.
+Scalar tails and single leftover blocks get none. The call must not allocate. `TestRoutesAreComplete` fails
+for a kernel or an exported function that the file does not name. It does not see methods.
+
+The AVX-512 tier is skipped, because no host of the project has it. Where ptrace is not allowed, set
+`SIMD_TEST_EMULATED=1`. It skips these tests and others, such as `TestArgumentsDoNotEscape`. The route
+tests do not work with `-covermode=atomic` on an arm64 CPU without LSE, such as a Cortex-A72.
 
 ### AMD64: no legacy SSE while the upper state is dirty
 

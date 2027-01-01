@@ -7,13 +7,19 @@ import (
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
+	"github.com/tphakala/simd/internal/aliastest"
 )
+
+func forTiers(t *testing.T, run func(t *testing.T)) {
+	t.Helper()
+	aliastest.ForGate(t, &hasNEON, "NEON", run)
+}
 
 // Kernel-direct tests for the NEON path. They call the assembly kernels straight,
 // over lengths the dispatcher would never route to them, so a threshold change
 // cannot quietly reduce these to a test of the Go reference against itself. The
-// kernels are bit-identical to the Go reference by design, so the dispatch-pin test
-// is what proves the SIMD path is actually reached.
+// kernels are bit-identical to the Go reference by design, so TestRoutes is what
+// proves the SIMD path is actually reached.
 
 // kernelEvenLengthsNEON drives the kernels at whole-pair lengths spanning zero,
 // sub-block, single-block, block+tail and multi-block sizes on the 4-complex
@@ -189,24 +195,5 @@ func TestMulNEON_AllocFree(t *testing.T) {
 	}
 	if got := testing.AllocsPerRun(100, func() { subNEON(dst, a, b) }); got != 0 {
 		t.Errorf("subNEON allocated %v times per run, want 0", got)
-	}
-}
-
-// TestDispatchReachesSIMD_NEON pins the dispatch state the public API depends on. It
-// is a white-box check: the NEON kernels are bit-identical to the Go reference by
-// design, so a dispatcher that silently routed every call to Go would pass every
-// parity test. It must not call t.Parallel(): it reads package-level dispatch state.
-func TestDispatchReachesSIMD_NEON(t *testing.T) {
-	if hasNEON != cpu.ARM64.NEON {
-		t.Fatalf("hasNEON = %v but cpu.ARM64.NEON = %v: dispatch flag is not wired to CPU detection", hasNEON, cpu.ARM64.NEON)
-	}
-	for name, th := range map[string]int{
-		"minNEONAdd": minNEONAdd, "minNEONSub": minNEONSub,
-		"minNEONMulByScalar": minNEONMulByScalar, "minNEONMul": minNEONMul,
-		"minNEONMulConj": minNEONMulConj,
-	} {
-		if th > 16 {
-			t.Fatalf("%s = %d exceeds two vector blocks: the op would not vectorize at the lengths it was written for", name, th)
-		}
 	}
 }

@@ -105,26 +105,6 @@ func TestSumSqShiftedQ31AVX2_AllocFree(t *testing.T) {
 	}
 }
 
-// TestSumSqShiftedQ31Dispatch_ReachesSIMD checks the two dispatch preconditions the
-// AVX2 kernel needs to be reached: hasAVX2 is wired to CPU detection, and the
-// threshold stays low enough that realistic lengths clear it. Because the kernel is
-// bit-identical to the Go reference by design, the parity tests cannot tell whether
-// the kernel or the Go path ran, so these checks are what keep a mis-wired flag or a
-// regressed-huge threshold from silently sending every call to Go; they do NOT prove
-// the kernel dispatch branch still exists (that would need a seam this package does
-// not have). It must not call t.Parallel(): it reads package-level dispatch state.
-func TestSumSqShiftedQ31Dispatch_ReachesSIMD(t *testing.T) {
-	if hasAVX2 != cpu.X86.AVX2 {
-		t.Fatalf("hasAVX2 = %v but cpu.X86.AVX2 = %v: dispatch flag is not wired to CPU detection", hasAVX2, cpu.X86.AVX2)
-	}
-	// The threshold stays within two 8-wide blocks (measured: this kernel wins from
-	// the first block), so a regression to a large threshold that left realistic short
-	// bands on the slower Go path is caught here.
-	if minAVX2SumSqShiftedQ31 > 16 {
-		t.Fatalf("minAVX2SumSqShiftedQ31 = %d exceeds two vector blocks: it would not vectorize at the lengths it was written for", minAVX2SumSqShiftedQ31)
-	}
-}
-
 // BenchmarkSumSqShiftedQ31CrossoverAVX2 sweeps the AVX2 kernel directly against the
 // Go reference across the SIMD/scalar crossover region so minAVX2SumSqShiftedQ31 can
 // be tuned on the target hardware. It benchmarks the kernel directly rather than the
