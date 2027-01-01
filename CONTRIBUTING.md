@@ -143,6 +143,12 @@ func operationNameNEON(dst, a []float64)
 func operationName64(dst, a []float64) { operationNameGo(dst, a) }
 ```
 
+Add a line to `route_test.go` that says which kernel runs from which size on. `AGENTS.md` explains the format:
+
+```go
+steptest.Check(t, "OperationName", "AVX 4 operationNameAVX", "NEON 2 operationNameNEON", func(n int) { OperationName(dst[:n], x[:n]) })
+```
+
 ### 4. Add Assembly Implementation
 
 Add to `f64_amd64.s` and `f64_arm64.s`. For initial development, you can add a stub:

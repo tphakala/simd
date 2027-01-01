@@ -80,6 +80,15 @@ jobs:
           SIMD_REQUIRE_OBJDUMP: ${{ runner.os == 'Linux' && '1' || '' }}
         run: go test -v -race ./...
 
+      - name: Run tests without the race detector
+        # The route tests (internal/steptest) need a build without the race
+        # detector, and every other native arm64 run has it. On amd64 the
+        # coverage step below does this.
+        if: matrix.os == 'ubuntu-24.04-arm'
+        env:
+          SIMD_REQUIRE_ROUTES: '1'
+        run: go test ./...
+
       - name: Run tests with AVX2 masked off
         # SIMD_DISABLE=avx2 clears AVX2, AVX-VNNI and the AVX-512 pair at package
         # init and leaves AVX, FMA3 and F16C set, so the suite runs on the
@@ -125,6 +134,9 @@ jobs:
         if: matrix.coverage
         env:
           SIMD_REQUIRE_OBJDUMP: ${{ runner.os == 'Linux' && '1' || '' }}
+          # The only amd64 run with every tier and without the race detector,
+          # so the route tests must not skip here.
+          SIMD_REQUIRE_ROUTES: '1'
         run: go test -coverprofile=coverage.out -covermode=atomic ./...
 
       - name: Upload coverage
