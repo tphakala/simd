@@ -25,7 +25,7 @@ func naiveDotProductBatch(rows [][]int8, vec []int8) []int32 {
 
 // TestDotProductBatch sweeps row counts and vector lengths, among them every rest
 // behind a block of 32, and checks every result against the independent oracle.
-// Full-length rows keep every group on the 4-row kernel.
+// Rows longer than vec keep every group on the 4-row kernel, which has to stop at the end of vec.
 func TestDotProductBatch(t *testing.T) {
 	rowCounts := []int{0, 1, 2, 3, 4, 5, 7, 8, 9, 16, 17}
 	seed := uint32(0)
@@ -36,7 +36,7 @@ func TestDotProductBatch(t *testing.T) {
 			rows := make([][]int8, nr)
 			for r := range rows {
 				seed++
-				rows[r] = genI8(vl, seed)
+				rows[r] = genI8(vl+1+r%4, seed)
 			}
 			results := make([]int32, nr)
 			DotProductBatch(results, rows, vec)
