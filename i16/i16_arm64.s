@@ -10,8 +10,9 @@
 // register instead of 4). They write ZIP and UZP as WORD, although the Go
 // assembler has the mnemonics; the trailing comment is the decoded form and is
 // cross-checked by asmcheck_test.go. They have no scalar tail either: the last 8
-// pairs go first, in a block that may overlap the last one of the loop, and 4 to 7
-// pairs are two blocks of 4. So they need at least 4 pairs.
+// pairs are a block of their own, which may overlap the last one of the loop and is
+// loaded before the first store. 4 to 7 pairs are two blocks of 4. So they need at
+// least 4 pairs.
 
 // func interleave2NEON(dst, a, b []int16)
 // Interleaves: dst[0]=a[0], dst[1]=b[0], dst[2]=a[1], dst[3]=b[1], ...
@@ -26,13 +27,9 @@ TEXT ·interleave2NEON(SB), NOSPLIT, $0-72
     SUBS $8, R3
     BLT  interleave2_neon_halves
 
-    FMOVQ -16(R5), F0          // the last 8 pairs, which may overlap those in front of them
-    FMOVQ -16(R6), F1
-    WORD $0x4E413802           // ZIP1 V2.8H, V0.8H, V1.8H
-    WORD $0x4E417803           // ZIP2 V3.8H, V0.8H, V1.8H
-    FMOVQ F2, -32(R4)
-    FMOVQ F3, -16(R4)
-    CBZ  R3, interleave2_neon_done
+    FMOVQ -16(R5), F4          // the last 8 pairs, loaded before the first store
+    FMOVQ -16(R6), F5
+    CBZ  R3, interleave2_neon_last
 
 interleave2_neon_loop8:
     VLD1.P 16(R1), [V0.H8]     // V0 = [a0, a1, a2, a3, a4, a5, a6, a7]
@@ -44,7 +41,11 @@ interleave2_neon_loop8:
     SUBS $8, R3
     BGT  interleave2_neon_loop8
 
-interleave2_neon_done:
+interleave2_neon_last:
+    WORD $0x4E453882           // ZIP1 V2.8H, V4.8H, V5.8H
+    WORD $0x4E457883           // ZIP2 V3.8H, V4.8H, V5.8H
+    FMOVQ F2, -32(R4)
+    FMOVQ F3, -16(R4)
     RET
 
 interleave2_neon_halves:
@@ -71,13 +72,9 @@ TEXT ·deinterleave2NEON(SB), NOSPLIT, $0-72
     SUBS $8, R3
     BLT  deinterleave2_neon_halves
 
-    FMOVQ -32(R6), F0          // the last 8 pairs, which may overlap those in front of them
-    FMOVQ -16(R6), F1
-    WORD $0x4E411802           // UZP1 V2.8H, V0.8H, V1.8H
-    WORD $0x4E415803           // UZP2 V3.8H, V0.8H, V1.8H
-    FMOVQ F2, -16(R4)
-    FMOVQ F3, -16(R5)
-    CBZ  R3, deinterleave2_neon_done
+    FMOVQ -32(R6), F4          // the last 8 pairs, loaded before the first store
+    FMOVQ -16(R6), F5
+    CBZ  R3, deinterleave2_neon_last
 
 deinterleave2_neon_loop8:
     VLD1.P 16(R2), [V0.H8]     // V0 = [a0,b0,a1,b1,a2,b2,a3,b3]
@@ -89,7 +86,11 @@ deinterleave2_neon_loop8:
     SUBS $8, R3
     BGT  deinterleave2_neon_loop8
 
-deinterleave2_neon_done:
+deinterleave2_neon_last:
+    WORD $0x4E451882           // UZP1 V2.8H, V4.8H, V5.8H
+    WORD $0x4E455883           // UZP2 V3.8H, V4.8H, V5.8H
+    FMOVQ F2, -16(R4)
+    FMOVQ F3, -16(R5)
     RET
 
 deinterleave2_neon_halves:
