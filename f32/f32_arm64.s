@@ -1911,8 +1911,12 @@ relu32_neon_done:
     RET
 
 // func tanhNEON(dst, src []float32)
-// Computes accurate tanh: tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-// Uses range reduction and polynomial approximation for exp (same as sigmoid).
+// Computes tanh(x) = E / (E + 2) with E = e^(2x) - 1. Range reduction gives 2x = k*ln2 + r, and
+// E = 2^k*q - (1 - 2^k), where the polynomial q = e^r - 1 has no constant term. So nothing
+// cancels for a small x, where k = 0 and E = q.
+// Two steps keep the sign of a zero: k goes through an integer, which has no -0, so that
+// r = -0 - (+0) = -0, and 1 - 2^k is subtracted, because adding 2^k - 1 = +0 would give +0.
+// c4 is not 1/24, because with this value the largest relative error is 1.3e-6 and not 9.2e-6.
 TEXT ·tanhNEON(SB), NOSPLIT, $0-48
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
@@ -1938,7 +1942,7 @@ TEXT ·tanhNEON(SB), NOSPLIT, $0-48
     FMOVS $1.0, F22
     VDUP V22.S[0], V22.S4             // V22 = 1.0
 
-    // Polynomial coefficients: c2=0.5, c3=1/6, c4=1/24, c5=1/120
+    // Polynomial coefficients: c2=0.5, c3=1/6, c4, c5=1/120
     FMOVS $0.5, F23
     VDUP V23.S[0], V23.S4             // V23 = c2 = 0.5
 
@@ -1947,17 +1951,17 @@ TEXT ·tanhNEON(SB), NOSPLIT, $0-48
     VMOV R10, V24.S[0]
     VDUP V24.S[0], V24.S4             // V24 = c3 = 1/6
 
-    // c4 = 1/24 = 0x3d2aaaab
-    MOVW $0x3d2aaaab, R10
+    // c4 = 0.0418063 = 0x3d2b3d15
+    MOVW $0x3d2b3d15, R10
     VMOV R10, V25.S[0]
-    VDUP V25.S[0], V25.S4             // V25 = c4 = 1/24
+    VDUP V25.S[0], V25.S4             // V25 = c4
 
     // c5 = 1/120 = 0x3c088889
     MOVW $0x3c088889, R10
     VMOV R10, V26.S[0]
     VDUP V26.S[0], V26.S4             // V26 = c5 = 1/120
 
-    // Clamp thresholds for -2x: ±20.0 (tanh saturates at ~±10, so -2x range is ±20)
+    // Clamp thresholds for 2x: ±20.0 (tanh saturates at ~±10)
     MOVW $0x41a00000, R10
     VMOV R10, V27.S[0]
     VDUP V27.S[0], V27.S4             // V27 = 20.0 (clamp_hi)
@@ -1973,21 +1977,20 @@ TEXT ·tanhNEON(SB), NOSPLIT, $0-48
 tanh32_neon_loop4:
     VLD1.P 16(R1), [V0.S4]            // V0 = x
 
-    // Compute -2x: negate then multiply by 2
-    WORD $0x6EA0F800                  // FNEG V0.4S, V0.4S           V0 = -x
-    WORD $0x6E33DC00                  // FMUL V0.4S, V0.4S, V19.4S   V0 = -2x
+    WORD $0x4E20D400                  // FADD V0.4S, V0.4S, V0.4S    V0 = 2x
 
-    // Clamp -2x to [-20, 20]
+    // Clamp 2x to [-20, 20]
     WORD $0x4EBBF400                  // FMIN V0.4S, V0.4S, V27.4S   clamp upper to 20
     WORD $0x4E3CF400                  // FMAX V0.4S, V0.4S, V28.4S   clamp lower to -20
 
-    // Range reduction: k = round(-2x * log2e), r = -2x - k * ln2
-    WORD $0x6E34DC01                  // FMUL V1.4S, V0.4S, V20.4S   V1 = -2x * log2e
-    WORD $0x4E218822                  // FRINTN V2.4S, V1.4S         V2 = k = round(V1)
+    // Range reduction: k = round(2x * log2e), r = 2x - k * ln2
+    WORD $0x6E34DC01                  // FMUL V1.4S, V0.4S, V20.4S   V1 = 2x * log2e
+    WORD $0x4E21A821                  // FCVTNS V1.4S, V1.4S         V1 = int(k)
+    WORD $0x4E21D822                  // SCVTF V2.4S, V1.4S          V2 = k
     WORD $0x6E35DC44                  // FMUL V4.4S, V2.4S, V21.4S   V4 = k * ln2
-    WORD $0x4EA4D403                  // FSUB V3.4S, V0.4S, V4.4S    V3 = r = -2x - k * ln2
+    WORD $0x4EA4D403                  // FSUB V3.4S, V0.4S, V4.4S    V3 = r = 2x - k * ln2
 
-    // Polynomial: exp(r) ≈ 1 + r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
+    // Polynomial: q = exp(r) - 1 ≈ r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
     // Horner's method
     WORD $0x6E3ADC64                  // FMUL V4.4S, V3.4S, V26.4S   V4 = r * c5
     WORD $0x4E39D484                  // FADD V4.4S, V4.4S, V25.4S   V4 = c4 + r*c5
@@ -1997,18 +2000,17 @@ tanh32_neon_loop4:
     WORD $0x4E37D484                  // FADD V4.4S, V4.4S, V23.4S   V4 = c2 + r*(...)
     WORD $0x6E23DC84                  // FMUL V4.4S, V4.4S, V3.4S    V4 = r*(c2 + ...)
     WORD $0x4E36D484                  // FADD V4.4S, V4.4S, V22.4S   V4 = 1 + r*(...)
-    WORD $0x6E23DC84                  // FMUL V4.4S, V4.4S, V3.4S    V4 = r*(1 + ...)
-    WORD $0x4E36D484                  // FADD V4.4S, V4.4S, V22.4S   V4 = exp(r)
+    WORD $0x6E23DC84                  // FMUL V4.4S, V4.4S, V3.4S    V4 = q = r*(1 + ...)
 
-    // Reconstruct: exp(-2x) = exp(r) * 2^k
-    WORD $0x4EA1B841                  // FCVTZS V1.4S, V2.4S         V1 = int(k)
+    // E = 2^k*q - (1 - 2^k)
     WORD $0x4F375421                  // SHL V1.4S, V1.4S, #23       V1 = k << 23
     WORD $0x4EB68421                  // ADD V1.4S, V1.4S, V22.4S    V1 = 2^k (add 1.0's bits)
-    WORD $0x6E21DC84                  // FMUL V4.4S, V4.4S, V1.4S    V4 = e^(-2x)
+    WORD $0x6E21DC84                  // FMUL V4.4S, V4.4S, V1.4S    V4 = 2^k*q
+    WORD $0x4EA1D6C5                  // FSUB V5.4S, V22.4S, V1.4S   V5 = 1 - 2^k
+    WORD $0x4EA5D485                  // FSUB V5.4S, V4.4S, V5.4S    V5 = E
 
-    // tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-    WORD $0x4EA4D6C5                  // FSUB V5.4S, V22.4S, V4.4S   V5 = 1 - e^(-2x)
-    WORD $0x4E24D6C6                  // FADD V6.4S, V22.4S, V4.4S   V6 = 1 + e^(-2x)
+    // tanh(x) = E / (E + 2)
+    WORD $0x4E33D4A6                  // FADD V6.4S, V5.4S, V19.4S   V6 = E + 2
     WORD $0x6E26FCA0                  // FDIV V0.4S, V5.4S, V6.4S    V0 = tanh(x)
 
     VST1.P [V0.S4], 16(R0)            // store result
@@ -2023,11 +2025,7 @@ tanh32_neon_scalar:
 tanh32_neon_scalar_loop:
     // Scalar path for remaining elements
     FMOVS (R1), F0                    // F0 = x
-    FNEGS F0, F0                      // F0 = -x
-
-    // Multiply by 2: -2x
-    FMOVS $2.0, F7
-    FMULS F7, F0, F0                  // F0 = -2x
+    FADDS F0, F0, F0                  // F0 = 2x
 
     // Clamp
     FMOVS $20.0, F1
@@ -2038,21 +2036,22 @@ tanh32_neon_scalar_loop:
     // Range reduction
     MOVW $0x3fb8aa3b, R10
     FMOVS R10, F8
-    FMULS F8, F0, F1                  // F1 = -2x * log2e
-    FRINTNS F1, F2                    // F2 = k = round(F1)
+    FMULS F8, F0, F1                  // F1 = 2x * log2e
+    WORD $0x5E21A821                  // FCVTNS S1, S1               F1 = int(k)
+    WORD $0x5E21D822                  // SCVTF S2, S1                F2 = k
 
     MOVW $0x3f317218, R10
     FMOVS R10, F9
     FMULS F9, F2, F3                  // F3 = k * ln2
-    FSUBS F3, F0, F0                  // F0 = r = -2x - k * ln2
+    FSUBS F3, F0, F0                  // F0 = r = 2x - k * ln2
 
     // Polynomial coefficients
     FMOVS $1.0, F10                   // c1 = 1.0
     FMOVS $0.5, F11                   // c2 = 0.5
     MOVW $0x3e2aaaab, R10
     FMOVS R10, F12                    // c3 = 1/6
-    MOVW $0x3d2aaaab, R10
-    FMOVS R10, F13                    // c4 = 1/24
+    MOVW $0x3d2b3d15, R10
+    FMOVS R10, F13                    // c4
     MOVW $0x3c088889, R10
     FMOVS R10, F14                    // c5 = 1/120
 
@@ -2065,20 +2064,17 @@ tanh32_neon_scalar_loop:
     FADDS F11, F4, F4                 // F4 = c2 + r*(...)
     FMULS F0, F4, F4
     FADDS F10, F4, F4                 // F4 = 1 + r*(...)
-    FMULS F0, F4, F4
-    FADDS F10, F4, F4                 // F4 = exp(r)
+    FMULS F0, F4, F4                  // F4 = q = exp(r) - 1
 
-    // Reconstruct 2^k
-    FCVTZSS F2, R10
-    LSL $23, R10, R10
-    MOVW $0x3f800000, R11
-    ADD R11, R10, R10
-    FMOVS R10, F5
-    FMULS F5, F4, F4                  // F4 = e^(-2x)
+    // E = 2^k*q - (1 - 2^k)
+    WORD $0x0F375421                  // SHL V1.2S, V1.2S, #23       F1 = k << 23
+    WORD $0x0EB68421                  // ADD V1.2S, V1.2S, V22.2S    F1 = 2^k
+    FMULS F1, F4, F4                  // F4 = 2^k*q
+    FSUBS F1, F10, F5                 // F5 = 1 - 2^k
+    FSUBS F5, F4, F5                  // F5 = E
 
-    // tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-    FSUBS F4, F10, F5                 // F5 = 1 - e^(-2x)
-    FADDS F4, F10, F6                 // F6 = 1 + e^(-2x)
+    // tanh(x) = E / (E + 2)
+    FADDS F19, F5, F6                 // F6 = E + 2
     FDIVS F6, F5, F0                  // F0 = tanh(x)
 
     FMOVS F0, (R0)                    // store result

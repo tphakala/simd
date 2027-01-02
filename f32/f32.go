@@ -987,9 +987,8 @@ func ClampScale(dst, src []float32, minVal, maxVal, scale float32) {
 // Tanh computes the hyperbolic tangent: dst[i] = tanh(src[i]).
 // Processes min(len(dst), len(src)) elements.
 //
-// The SIMD paths compute (1 - e^(-2x)) / (1 + e^(-2x)) with the polynomial of Exp. Their
-// maximum absolute error is about 2e-6, so the relative error grows towards x = 0, and
-// a tiny x gives 0. Elsewhere math.Tanh is used. NaN gives NaN.
+// The SIMD paths use a polynomial for e^(2x) - 1. Their relative error is at most about
+// 1.3e-6, for a tiny x too. Elsewhere math.Tanh is used. NaN gives NaN, and -0 gives -0.
 //
 // Uses AVX2 on AMD64 (8x float32), NEON on ARM64 (4x float32).
 func Tanh(dst, src []float32) {

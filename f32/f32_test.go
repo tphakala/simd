@@ -326,7 +326,7 @@ func TestTanh(t *testing.T) {
 		{"negative", []float32{-1, -2, -3, -4, -5, -6, -7, -8}},
 		{"positive", []float32{1, 2, 3, 4, 5, 6, 7, 8}},
 		{"mixed", []float32{-3, -1, 0, 1, 3, -5, 5, -8}},
-		// Extreme values that MUST trigger clamping (clamp range is ±20 for -2x)
+		// Extreme values that MUST trigger clamping (clamp range is ±20 for 2x)
 		// These values test the FMIN/FMAX instructions
 		{"extreme_positive", []float32{15, 20, 50, 100}},
 		{"extreme_negative", []float32{-15, -20, -50, -100}},
@@ -394,6 +394,33 @@ func TestTanh(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestTanhAccuracy bounds the relative error of Tanh from the smallest nonzero value to past the clamp and for
+// an infinity, and checks that no result is outside [-1, 1] and that a zero keeps its sign.
+func TestTanhAccuracy(t *testing.T) {
+	const minExp, maxExp, steps = -149, 5, 100 // steps per power of two
+	src := make([]float32, 0, 4+2*steps*(maxExp-minExp))
+	src = append(src, 0, float32(math.Copysign(0, -1)), float32(math.Inf(1)), float32(math.Inf(-1)))
+	for i := range steps * (maxExp - minExp) {
+		x := float32(math.Exp2(minExp + float64(i)/steps))
+		src = append(src, x, -x)
+	}
+	dst := make([]float32, len(src))
+	Tanh(dst, src)
+
+	for i, x := range src {
+		got, want := float64(dst[i]), math.Tanh(float64(x))
+		if x == 0 {
+			if !bitsEqF32(dst[i], x) {
+				t.Errorf("Tanh(%v) = %v, want %v", x, got, want)
+			}
+			continue
+		}
+		if relErr := math.Abs(got/want - 1); !(relErr <= 1.5e-6) || math.Abs(got) > 1 { // a NaN fails too
+			t.Fatalf("Tanh(%v) = %v, want %v (relErr %v)", x, got, want, relErr)
+		}
+	}
 }
 
 func TestExp(t *testing.T) {

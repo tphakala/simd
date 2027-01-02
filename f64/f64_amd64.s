@@ -4427,6 +4427,14 @@ DATA tanh64_c5<>+0x10(SB)/8, $0x3F81111111111111
 DATA tanh64_c5<>+0x18(SB)/8, $0x3F81111111111111
 GLOBL tanh64_c5<>(SB), RODATA|NOPTR, $32
 
+// Exp, Sigmoid and Pow use tanh64_c4 = 1/24. Tanh has this c4, because with it the largest relative
+// error of Tanh is 1.1e-6 and not 9.2e-6.
+DATA tanh64_minimax_c4<>+0x00(SB)/8, $0x3FA567A2A6889565  // 0.0418063
+DATA tanh64_minimax_c4<>+0x08(SB)/8, $0x3FA567A2A6889565
+DATA tanh64_minimax_c4<>+0x10(SB)/8, $0x3FA567A2A6889565
+DATA tanh64_minimax_c4<>+0x18(SB)/8, $0x3FA567A2A6889565
+GLOBL tanh64_minimax_c4<>(SB), RODATA|NOPTR, $32
+
 DATA tanh64_clamp_hi<>+0x00(SB)/8, $0x4034000000000000  // 20.0
 DATA tanh64_clamp_hi<>+0x08(SB)/8, $0x4034000000000000
 DATA tanh64_clamp_hi<>+0x10(SB)/8, $0x4034000000000000
@@ -4461,7 +4469,7 @@ GLOBL exp_clamp_lo64<>(SB), RODATA|NOPTR, $32
 
 // func sigmoidAVX(dst, src []float64)
 // Computes accurate sigmoid: sigmoid(x) = 1 / (1 + e^(-x)).
-// Uses the same exp range reduction + degree-5 polynomial core as tanhAVX,
+// Uses the same exp range reduction + degree-5 polynomial core as expAVX,
 // replacing the previous fast rational approximation (0.5 + 0.5*x/(1+|x|)),
 // which was far less accurate than the f32 kernel. Inputs are clamped via
 // z = -x in [-709, 709] so the 2^k reconstruction stays in range.
@@ -4692,10 +4700,13 @@ relu64_done:
     RET
 
 // func tanhAVX(dst, src []float64)
-// Computes accurate tanh: tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-// Uses range reduction and a degree-5 polynomial approximation for exp.
+// Computes tanh(x) = E / (E + 2) with E = e^(2x) - 1. Range reduction gives 2x = k*ln2 + r, and
+// E = 2^k*q - (1 - 2^k), where the polynomial q = e^r - 1 has no constant term. So nothing
+// cancels for a small x, where k = 0 and E = q.
+// Two steps keep the sign of a zero: k goes through an integer, which has no -0, so that
+// r = -0 - (+0) = -0, and 1 - 2^k is subtracted, because adding 2^k - 1 = +0 would give +0.
 // Processes 4 elements per iteration on YMM. The 2^k reconstruction is
-// vectorized with AVX2 integer ops (VCVTTPD2DQ/VPMOVSXDQ/VPSLLQ/VPADDQ), so
+// vectorized with AVX2 integer ops (VPMOVSXDQ/VPSLLQ/VPADDQ), so
 // this kernel must be dispatched only when cpu.X86.AVX2 is set; no FMA is used.
 // The 0-3 element tail uses the scalar 1/iter path below.
 TEXT ·tanhAVX(SB), NOSPLIT, $0-48
@@ -4711,7 +4722,7 @@ TEXT ·tanhAVX(SB), NOSPLIT, $0-48
     VMOVUPD sigmoid_one64<>(SB), Y11   // Y11 = 1.0
     VMOVUPD sigmoid_half64<>(SB), Y12  // Y12 = 0.5 (c2)
     VMOVUPD tanh64_c3<>(SB), Y13       // Y13 = 1/6 (c3)
-    VMOVUPD tanh64_c4<>(SB), Y14       // Y14 = 1/24 (c4)
+    VMOVUPD tanh64_minimax_c4<>(SB), Y14 // Y14 = c4
     VMOVUPD tanh64_c5<>(SB), Y15       // Y15 = 1/120 (c5)
 
     // Process 4 elements per iteration (YMM = 256 bits = 4 x float64)
@@ -4722,10 +4733,7 @@ TEXT ·tanhAVX(SB), NOSPLIT, $0-48
 tanh64_loop4:
     VMOVUPD (SI), Y0                   // Y0 = 4 x float64
 
-    // Compute z = -2x
-    VXORPD Y1, Y1, Y1                  // Y1 = 0
-    VSUBPD Y0, Y1, Y0                  // Y0 = -x
-    VMULPD Y8, Y0, Y0                  // Y0 = -2x = z
+    VADDPD Y0, Y0, Y0                  // Y0 = 2x = z
 
     // Clamp z to [-20, 20]. z is the second source, which Go writes first, because
     // VMINPD and VMAXPD return that one for a NaN.
@@ -4736,11 +4744,12 @@ tanh64_loop4:
 
     // Range reduction: k = round(z * log2e), r = z - k * ln2
     VMULPD Y9, Y0, Y1                  // Y1 = z * log2e
-    VROUNDPD $0, Y1, Y2                // Y2 = k = round(Y1) (nearest)
+    VCVTPD2DQY Y1, X5                  // X5 = 4 x int32(k) (nearest)
+    VCVTDQ2PD X5, Y2                   // Y2 = k
     VMULPD Y10, Y2, Y3                 // Y3 = k * ln2
     VSUBPD Y3, Y0, Y3                  // Y3 = r = z - k * ln2
 
-    // Polynomial: exp(r) ≈ 1 + r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
+    // Polynomial: q = exp(r) - 1 ≈ r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
     // Horner's method
     VMULPD Y3, Y15, Y4                 // Y4 = r * c5
     VADDPD Y14, Y4, Y4                 // Y4 = c4 + r*c5
@@ -4750,21 +4759,19 @@ tanh64_loop4:
     VADDPD Y12, Y4, Y4                 // Y4 = c2 + r*(...)
     VMULPD Y3, Y4, Y4                  // Y4 = r*(c2 + ...)
     VADDPD Y11, Y4, Y4                 // Y4 = 1 + r*(...)
-    VMULPD Y3, Y4, Y4                  // Y4 = r*(1 + ...)
-    VADDPD Y11, Y4, Y4                 // Y4 = exp(r)
+    VMULPD Y3, Y4, Y4                  // Y4 = q = r*(1 + ...)
 
-    // Reconstruct exp(z) = exp(r) * 2^k for all 4 lanes with AVX2 integer ops.
-    // k is integer-valued (from VROUNDPD), so float64->int32 truncation is exact.
-    VCVTTPD2DQY Y2, X5                 // X5 = 4 x int32(k)
+    // E = 2^k*q - (1 - 2^k), with 2^k for all 4 lanes from AVX2 integer ops
     VPMOVSXDQ X5, Y5                   // Y5 = 4 x int64(k) (sign-extended; k may be < 0)
     VPSLLQ $52, Y5, Y5                 // Y5 = k << 52 (into the exponent field)
-    VPADDQ sigmoid_one64<>(SB), Y5, Y5 // Y5 = (k<<52) + bits(1.0) = bits(2^k)
-    VMULPD Y5, Y4, Y4                  // Y4 = exp(z) = exp(-2x)
+    VPADDQ Y11, Y5, Y5                 // Y5 = (k<<52) + bits(1.0) = bits(2^k)
+    VMULPD Y5, Y4, Y4                  // Y4 = 2^k*q
+    VSUBPD Y5, Y11, Y5                 // Y5 = 1 - 2^k
+    VSUBPD Y5, Y4, Y4                  // Y4 = E
 
-    // tanh(x) = (1 - exp(-2x)) / (1 + exp(-2x))
-    VSUBPD Y4, Y11, Y5                 // Y5 = 1 - exp(-2x)
-    VADDPD Y4, Y11, Y6                 // Y6 = 1 + exp(-2x)
-    VDIVPD Y6, Y5, Y0                  // Y0 = tanh(x)
+    // tanh(x) = E / (E + 2)
+    VADDPD Y8, Y4, Y6                  // Y6 = E + 2
+    VDIVPD Y6, Y4, Y0                  // Y0 = tanh(x)
 
     VMOVUPD Y0, (DX)                   // store 4 results
     ADDQ $32, SI
@@ -4780,10 +4787,7 @@ tanh64_scalar:
     // Scalar path for remaining element
     VMOVSD (SI), X0                    // X0 = x
 
-    // z = -2x
-    VXORPD X1, X1, X1
-    VSUBSD X0, X1, X0                  // X0 = -x
-    VMULSD X8, X0, X0                  // X0 = -2x
+    VADDSD X0, X0, X0                  // X0 = 2x = z
 
     // Clamp to [-20, 20]
     MOVQ $0x4034000000000000, AX       // 20.0
@@ -4795,7 +4799,8 @@ tanh64_scalar:
 
     // Range reduction
     VMULSD X9, X0, X1                  // X1 = z * log2e
-    VROUNDSD $0, X1, X1, X2            // X2 = k = round(X1)
+    VCVTPD2DQX X1, X5                  // X5 = int32(k) (nearest)
+    VCVTDQ2PD X5, X2                   // X2 = k
     VMULSD X10, X2, X3                 // X3 = k * ln2
     VSUBSD X3, X0, X3                  // X3 = r = z - k * ln2
 
@@ -4808,21 +4813,19 @@ tanh64_scalar:
     VADDSD X12, X4, X4
     VMULSD X3, X4, X4
     VADDSD X11, X4, X4
-    VMULSD X3, X4, X4
-    VADDSD X11, X4, X4                 // X4 = exp(r)
+    VMULSD X3, X4, X4                  // X4 = q = exp(r) - 1
 
-    // Reconstruct 2^k
-    VCVTTSD2SI X2, AX                  // AX = int64(k)
-    SHLQ $52, AX                       // AX = k << 52
-    MOVQ $0x3FF0000000000000, BX       // 1.0's bits
-    ADDQ BX, AX                        // AX = 2^k bits
-    VMOVQ AX, X5
-    VMULSD X5, X4, X4                  // X4 = exp(-2x)
+    // E = 2^k*q - (1 - 2^k)
+    VPMOVSXDQ X5, X5                   // X5 = int64(k)
+    VPSLLQ $52, X5, X5                 // X5 = k << 52
+    VPADDQ X11, X5, X5                 // X5 = 2^k
+    VMULSD X5, X4, X4                  // X4 = 2^k*q
+    VSUBSD X5, X11, X5                 // X5 = 1 - 2^k
+    VSUBSD X5, X4, X4                  // X4 = E
 
-    // tanh = (1 - exp) / (1 + exp)
-    VSUBSD X4, X11, X5                 // X5 = 1 - exp
-    VADDSD X4, X11, X6                 // X6 = 1 + exp
-    VDIVSD X6, X5, X0                  // X0 = tanh
+    // tanh = E / (E + 2)
+    VADDSD X8, X4, X6                  // X6 = E + 2
+    VDIVSD X6, X4, X0                  // X0 = tanh
 
     VMOVSD X0, (DX)
     ADDQ $8, SI
@@ -4835,8 +4838,7 @@ tanh64_done:
     RET
 
 // func expAVX(dst, src []float64)
-// Computes e^x using range reduction and a degree-5 polynomial, the same exp
-// core as tanhAVX but without the -2x scaling and the tanh wrap. Inputs are
+// Computes e^x using range reduction and a degree-5 polynomial. Inputs are
 // clamped to [-709, 709] to match the pure-Go fallback: results stay finite
 // and large-negative inputs underflow to 0. Processes 4 elements per iteration
 // on YMM. The 2^k reconstruction is vectorized with AVX2 integer ops

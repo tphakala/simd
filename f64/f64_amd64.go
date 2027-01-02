@@ -838,7 +838,7 @@ func clampScale64(dst, src []float64, minVal, maxVal, scale float64) {
 
 func tanh64(dst, src []float64) {
 	// Requires AVX2: tanhAVX reconstructs 2^k with 256-bit YMM integer ops
-	// (VCVTTPD2DQ/VPMOVSXDQ/VPSLLQ/VPADDQ) that do not exist on AVX1-only CPUs.
+	// (VPMOVSXDQ/VPSLLQ/VPADDQ) that do not exist on AVX1-only CPUs.
 	// FMA is not used here, so AVX2 alone is the correct guard; AVX1-only CPUs
 	// fall back to the accurate Go path.
 	if hasAVX2 {

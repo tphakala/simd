@@ -1120,7 +1120,7 @@ func clampScale32(dst, src []float32, minVal, maxVal, scale float32) {
 
 func tanh32(dst, src []float32) {
 	// Requires AVX2: tanhAVX reconstructs 2^k with 256-bit YMM integer ops
-	// (VCVTPS2DQ/VPSLLD/VPADDD) that do not exist on AVX1-only CPUs. Gating on
+	// (VPSLLD/VPADDD) that do not exist on AVX1-only CPUs. Gating on
 	// plain AVX let AVX1 parts reach an AVX2-only kernel and fault with SIGILL.
 	// FMA is not used here, so AVX2 alone is correct.
 	if hasAVX2 {
