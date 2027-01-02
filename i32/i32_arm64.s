@@ -791,12 +791,12 @@ sumsq_neon_done:
     VDUP R2, V31.S4
 
 // func firValidQ15NEON(dst, x []int32, taps []int16)
-// Vectorized over the output index: 8 outputs per pass, then 4. Of the rest, 2 or 3 outputs
-// step back and take the block of 4 again, and a single one is done in scalar code, as is the
-// whole call for a tap of -32768. At least 4 outputs. The window of tap j supplies its product for every output of the block, and each product is
-// truncated before it is added. At least one tap. The last window of a block of w outputs
-// ends at x[i+w-1 + len(taps)-1], so no load passes x[n-1 + len(taps)-1]. dst must not
-// overlap x.
+// Vectorized over the output index: 8 outputs per pass, then 4. 2 or 3 outputs that are left
+// step back and take the block of 4 again. A single one is done in scalar code, as is the whole
+// call for a tap of -32768. The window of tap j supplies its product for every output of the
+// block, and each product is truncated before it is added. At least 4 outputs and one tap. The
+// last window of a block of w outputs ends at x[i+w-1 + len(taps)-1], so no load passes
+// x[n-1 + len(taps)-1]. dst must not overlap x.
 TEXT ·firValidQ15NEON(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3           // outputs left
@@ -863,8 +863,6 @@ fir_neon_rest:
     MOVD $4, R3
     B    fir_neon_block4
 fir_neon_tail:
-    CBZ  R3, fir_neon_done
-fir_neon_tail_out:
     MOVD $0, R11                // acc32 = 0
     MOVD R1, R7                 // R7 = window pointer for this output
     MOVD R6, R8                 // R8 = taps pointer
@@ -880,7 +878,7 @@ fir_neon_tail_tap:
     MOVW.P R11, 4(R0)          // store output
     ADD  $4, R1                // next output window base
     SUB  $1, R3
-    CBNZ R3, fir_neon_tail_out
+    CBNZ R3, fir_neon_tail
 
 fir_neon_done:
     RET
@@ -980,8 +978,6 @@ sym_neon_rest:
     MOVD $4, R3
     B    sym_neon_block4
 sym_neon_tail:
-    CBZ  R3, sym_neon_done
-sym_neon_tail_out:
     // center contribution
     MOVH center+48(FP), R2      // center, sign-extended
     MOVW (R7), R12              // int64(x[c]), sign-extended
@@ -1009,7 +1005,7 @@ sym_neon_tail_store:
     MOVW.P R14, 4(R0)          // store output (low 32), post-inc dst
     ADD  $4, R7, R7            // next output center base
     SUB  $1, R3
-    CBNZ R3, sym_neon_tail_out
+    CBNZ R3, sym_neon_tail
 
 sym_neon_done:
     RET
@@ -1233,8 +1229,9 @@ clamp_neon_done:
 // ends at the last frame and overlaps the one before it when the length is not a multiple of
 // 8, so there is no scalar tail. The kernels for one channel and the saturating ones take 4 to 7
 // frames as two blocks of 4, the second of which ends at the last frame. A kernel called with
-// fewer frames than that, or fewer than 8 in the others, returns without a load or a store. The first []int32 argument gives the number of frames. b has to
-// hold as many samples, and dst or src the bytes of all frames.
+// fewer frames than that, or fewer than 8 in the others, returns without a store. The first
+// []int32 argument gives the number of frames. b has to hold as many samples, and dst or src
+// the bytes of all frames.
 
 // func interleave2Int16LENEON(dst []byte, a, b []int32)
 // Writes the low 16 bits of a[i] and of b[i] to dst[4*i:]. TRN1 on halfwords takes the even
@@ -1529,12 +1526,10 @@ pack24_neon_halves:
     FMOVQ (R5), F1
     VTBL V16.B16, [V0.B16], V4.B16   // 12 bytes
     VTBL V16.B16, [V1.B16], V5.B16
-    VEXT $8, V4.B16, V4.B16, V6.B16
-    VEXT $8, V5.B16, V5.B16, V7.B16
-    FMOVD F4, (R0)
-    FMOVS F6, 8(R0)
-    FMOVD F5, (R4)
-    FMOVS F7, 8(R4)
+    FMOVD.P F4, 8(R0)
+    FMOVD.P F5, 8(R4)
+    VST1 V4.S[2], (R0)
+    VST1 V5.S[2], (R4)
     RET
 
 // func unpackInt16LENEON(dst []int32, src []byte)

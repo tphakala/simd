@@ -13,7 +13,7 @@ func TestInterleave2NEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	for _, n := range paritySizes {
+	for _, n := range tier3Lengths {
 		if n < minNEONElements {
 			continue // the kernel takes the last block of the slice
 		}
@@ -38,7 +38,7 @@ func TestDeinterleave2NEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	for _, n := range paritySizes {
+	for _, n := range tier3Lengths {
 		if n < minNEONElements {
 			continue // the kernel takes the last block of the slice
 		}

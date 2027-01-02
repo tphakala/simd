@@ -135,7 +135,7 @@ func TestFIRValidQ15(t *testing.T) {
 // truncates to 0 (16384 >> 15 = 0), so every output is 0. A build that summed the
 // full products (32768) and truncated once would get 32768 >> 15 = 1 per output.
 // The sample lengths force the Go path, the NEON vector body and the AVX2 vector
-// body plus scalar tails.
+// body plus a rest.
 func TestFIRValidQ15_PerProductTruncation(t *testing.T) {
 	taps := []int16{1, 1}
 	for _, xl := range []int{2, 5, 12, 20} {
@@ -245,7 +245,7 @@ func TestFIRValidQ15_Guards(t *testing.T) {
 
 // TestFIRValidQ15_Clamp covers outLen > len(dst): only len(dst) outputs are
 // written and they match the oracle over the same inputs; nothing past len(dst)
-// is computed. The clamp length forces both the vector body and a scalar tail.
+// is computed. The clamp length forces a rest of 4 behind the 8-wide bodies.
 func TestFIRValidQ15_Clamp(t *testing.T) {
 	const n = 20 // fewer than the 36 available outputs
 	x, taps := genI32(40, 51), genI16(5, 52)
@@ -256,8 +256,8 @@ func TestFIRValidQ15_Clamp(t *testing.T) {
 }
 
 // TestFIRValidQ15_TailUntouched plants sentinels past the output count and
-// confirms the scalar-output tail stops exactly at n. outLen = 26 leaves a
-// 2-output tail after the 8-wide bodies of AVX2 and NEON.
+// confirms the last block stops exactly at n. outLen = 26 leaves 2 outputs after
+// the 8-wide bodies of AVX2 and NEON.
 func TestFIRValidQ15_TailUntouched(t *testing.T) {
 	x := genI32(30, 61)
 	taps := genI16(5, 62)
@@ -556,7 +556,7 @@ func TestFIRSymValidQ15_OutputsAroundParts(t *testing.T) {
 // center 0 and one pair of 1 over mirror samples of 0x4000, the fold is 0x8000,
 // truncating to 1; a build that truncated each mirror (0x4000>>15 = 0) would get
 // 0. The sample lengths force the Go path, the NEON vector body and the AVX2
-// vector body plus scalar tails.
+// vector body plus a rest.
 func TestFIRSymValidQ15_SingleTruncationPerPair(t *testing.T) {
 	center := int16(0)
 	pairs := []int16{1}
@@ -665,7 +665,7 @@ func TestFIRSymValidQ15_Guards(t *testing.T) {
 
 // TestFIRSymValidQ15_K0 covers the K=0 degenerate case: with no pairs the kernel is
 // a pure center scale over the whole window (outLen = len(x)), which must equal
-// scaleQ15Go with k = center. The length forces the vector body and a scalar tail.
+// scaleQ15Go with k = center. The lengths force the vector body and a scalar output.
 func TestFIRSymValidQ15_K0(t *testing.T) {
 	const center = int16(0x2000)
 	for _, xl := range []int{1, 4, 8, 11, 20, 33} {
@@ -688,7 +688,7 @@ func TestFIRSymValidQ15_K0(t *testing.T) {
 
 // TestFIRSymValidQ15_Clamp covers outLen > len(dst): only len(dst) outputs are
 // written and they match the oracle over the same inputs. The clamp length forces
-// both the vector body and a scalar tail.
+// a rest of 4 behind the 8-wide bodies.
 func TestFIRSymValidQ15_Clamp(t *testing.T) {
 	const n = 20 // fewer than the 36 available outputs
 	x := genI32(40, 51)
@@ -701,8 +701,8 @@ func TestFIRSymValidQ15_Clamp(t *testing.T) {
 }
 
 // TestFIRSymValidQ15_TailUntouched plants sentinels past the output count and
-// confirms the scalar-output tail stops exactly at n. outLen = 26 leaves a
-// 2-output tail after the 8-wide bodies of AVX2 and NEON.
+// confirms the last block stops exactly at n. outLen = 26 leaves 2 outputs after
+// the 8-wide bodies of AVX2 and NEON.
 func TestFIRSymValidQ15_TailUntouched(t *testing.T) {
 	x := genI32(30, 61)
 	center := int16(0x0777)

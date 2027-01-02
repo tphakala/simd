@@ -53,8 +53,8 @@ func deinterleave2I16(a, b, src []int16) {
 // kernel call. Below that the Go path runs, which reuses each x load across four
 // lags just as the kernel does.
 //
-// At x=4, the kernel's narrowest block, and 8 lags, the public XCorr takes 32 ns on
-// Cortex-A76, against 44 in Go. The committed benchmarks start at x=25 and do not
+// At x=4, the kernel's narrowest block, and 8 lags, the public XCorr takes 29 ns on
+// Cortex-A76, against 43 in Go. The committed benchmarks start at x=25 and do not
 // cover this. It is a correctness floor too: for fewer samples the kernel gives zeros.
 const minNEONXCorr = 4
 

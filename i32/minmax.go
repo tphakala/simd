@@ -9,8 +9,8 @@ package i32
 //
 // The SIMD fast path uses signed-min/max vector instructions (VPMINSD/VPMAXSD on
 // amd64, SMIN/SMAX with single-instruction SMINV/SMAXV folds on arm64) with a last
-// block that may overlap the one before it. Since signed min/max has no accumulation order, the SIMD paths
-// are bit-identical to the pure-Go reference by construction.
+// block that may overlap the one before it. Since signed min/max has no accumulation
+// order, the SIMD paths are bit-identical to the pure-Go reference by construction.
 func MinMax(res []int32) (minVal, maxVal int32) {
 	if len(res) == 0 {
 		return 0, 0

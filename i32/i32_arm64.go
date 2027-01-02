@@ -264,12 +264,10 @@ func firValidQ15I32(dst, x []int32, taps []int16) {
 //go:noescape
 func firValidQ15NEON(dst, x []int32, taps []int16)
 
-// minNEONSymFIR is one 4-wide (.4S) output block, the smallest of FIRSymValidQ15's NEON
-// kernel: it takes 8 outputs per pass, then 4, and 2 or 3 that are left over take a block of
-// 4 that ends with the last output. Shorter outputs use the pure-Go reference. This is a
-// correctness floor: with fewer outputs that block would start in front of dst. len(dst)
-// here is the number of valid outputs, or of one part of them in a long call: the
-// public FIRSymValidQ15 sees to that.
+// minNEONSymFIR is one 4-wide (.4S) output block, and a correctness floor for
+// FIRSymValidQ15's NEON kernel for the same reason as minNEONFIR. Shorter outputs use the
+// pure-Go reference. len(dst) here is the number of valid outputs, or of one part of them in
+// a long call: the public FIRSymValidQ15 sees to that.
 const minNEONSymFIR = 4
 
 func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {

@@ -222,16 +222,11 @@ TEXT ·xcorr4NEON(SB), NOSPLIT, $0-72
     VEOR V22.B16, V22.B16, V22.B16
     VEOR V23.B16, V23.B16, V23.B16
 
-    SUBS $3, R4, R4            // R4 = len(y) - 3
-    BLE  xcorr4_neon_empty     // len(y) <= 3: no lag has a window
+    SUB  $3, R4, R4            // len(y) - 3, which may be negative
     CMP  R4, R2
     CSEL LT, R2, R4, R2        // R2 = n = min(len(x), len(y)-3)
-    B    xcorr4_neon_blocks
-
-xcorr4_neon_empty:
-    MOVD $0, R2                // n = 0: fold zeroed accumulators, store zeros
-
-xcorr4_neon_blocks:
+    CMP  $4, R2
+    BLT  xcorr4_neon_fold      // less than a block: store zeros
     LSR  $3, R2, R5            // R5 = n / 8
     CBZ  R5, xcorr4_neon_block4
 
@@ -272,8 +267,6 @@ xcorr4_neon_block4:
 xcorr4_neon_tail:
     ANDS $3, R2, R11
     BEQ  xcorr4_neon_fold
-    CMP  $4, R2
-    BLT  xcorr4_neon_fold
     // The last R11 samples: a block of 4 that ends with them, and zeros for those in front.
     SUB  $4, R11, R5
     ADD  R5<<1, R1, R1
@@ -297,14 +290,10 @@ xcorr4_neon_fold:
     VADD V19.S4, V18.S4, V18.S4
     VADD V21.S4, V20.S4, V20.S4
     VADD V23.S4, V22.S4, V22.S4
-    VADDV V16.S4, V16          // ADDV S16, V16.4S
-    VADDV V18.S4, V18          // ADDV S18, V18.4S
-    VADDV V20.S4, V20          // ADDV S20, V20.4S
-    VADDV V22.S4, V22          // ADDV S22, V22.4S
-    FMOVS F16, 0(R0)
-    FMOVS F18, 4(R0)
-    FMOVS F20, 8(R0)
-    FMOVS F22, 12(R0)
+    VADDP V18.S4, V16.S4, V16.S4     // lags 0, 0, 1, 1
+    VADDP V22.S4, V20.S4, V20.S4     // lags 2, 2, 3, 3
+    VADDP V20.S4, V16.S4, V16.S4     // one sum per lag
+    FMOVQ F16, (R0)
     RET
 
 // Tier-3 element-wise and reduction kernels (NEON / ASIMD).

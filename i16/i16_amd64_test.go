@@ -43,7 +43,7 @@ func TestInterleave2_ParityWithGo(t *testing.T) {
 			if !k.available {
 				t.Skipf("%s not available", k.name)
 			}
-			for _, n := range paritySizes {
+			for _, n := range tier3Lengths {
 				a := make([]int16, n)
 				b := make([]int16, n)
 				fillPattern(a, b)
@@ -69,7 +69,7 @@ func TestDeinterleave2_ParityWithGo(t *testing.T) {
 			if !k.available {
 				t.Skipf("%s not available", k.name)
 			}
-			for _, n := range paritySizes {
+			for _, n := range tier3Lengths {
 				src := make([]int16, n*2)
 				for i := range src {
 					src[i] = int16(i) ^ math.MinInt16
@@ -616,7 +616,7 @@ func TestMinMaxAVX2_ParityWithGo(t *testing.T) {
 
 // TestMinMaxAVX2_NoOverRead hands the kernel a prefix of a longer allocation
 // whose tail alternates the two type extremes. The overlapping final block reads
-// a[n-16 .. n), all in bounds for n >= 16; an over-read past a[n) would pull a
+// a[n-16 .. n), or a[n-8 .. n) for n < 16; an over-read past a[n) would pull a
 // planted extreme into the min or max and diverge from the reference.
 func TestMinMaxAVX2_NoOverRead(t *testing.T) {
 	if !cpu.X86.AVX2 {
@@ -633,7 +633,7 @@ func TestMinMaxAVX2_NoOverRead(t *testing.T) {
 		}
 	}
 	poison()
-	for _, n := range []int{16, 17, 24, 31, 32, 33, 64} {
+	for _, n := range []int{8, 9, 15, 16, 17, 24, 31, 32, 33, 64} {
 		a := backing[:n]
 		for i := range a {
 			a[i] = int16(i%50 - 25)

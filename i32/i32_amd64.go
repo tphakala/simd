@@ -195,9 +195,9 @@ func butterflyI32(lo, hi []int32) {
 func butterflyAVX2(lo, hi []int32)
 
 // minMaxI32 dispatches the signed int32 min/max reduction. The AVX2 kernel does
-// the reduction in 8-wide VPMINSD/VPMAXSD lanes, the last of them the last 8
-// elements, so it needs AVX2 and at least one full 8-element block; shorter slices use the pure-Go
-// reference. res is non-empty (the public MinMax guards the empty case).
+// the reduction in blocks of 8, the last of which ends with the last element, so it
+// needs AVX2 and at least 8 elements; shorter slices use the pure-Go reference. res is
+// non-empty (the public MinMax guards the empty case).
 func minMaxI32(res []int32) (minVal, maxVal int32) {
 	if hasAVX2 && len(res) >= minAVXElements {
 		return minMaxAVX2(res)
@@ -210,10 +210,9 @@ func minMaxAVX2(res []int32) (minVal, maxVal int32)
 
 // minAVX2MaxAbs is one 8-wide (256-bit) block, an independent literal like the
 // tier-3 thresholds above. The kernel does the signed min/max reduction in
-// 8-wide VPMINSD/VPMAXSD lanes, the last of them the last 8 elements, before
-// combining to max(maxVal, -minVal), so it needs AVX2 and at least one full 8-element
-// block; shorter slices use the pure-Go reference. a is non-empty (the public
-// MaxAbs guards the empty case).
+// blocks of 8, the last of which ends with the last element, before combining to
+// max(maxVal, -minVal), so it needs AVX2 and at least 8 elements; shorter slices use the
+// pure-Go reference. a is non-empty (the public MaxAbs guards the empty case).
 const minAVX2MaxAbs = 8
 
 func maxAbsI32(a []int32) int32 {
@@ -348,9 +347,9 @@ func clampI32(dst, a []int32, minVal, maxVal int32) {
 //go:noescape
 func clampAVX2(dst, a []int32, minVal, maxVal int32)
 
-// minAVX2PCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
-// frames, so it cannot go below 8. They take 7.1 to 12.3 ns for 8 frames on an i5-7260U, against
-// 9.8 to 39.8 ns with the kernels turned off.
+// minAVX2PCM is half the 8-frame block of the kernels for PCM bytes, which take 4 to 7 frames as
+// two blocks of 4. They store nothing for fewer frames, so it cannot go below 4. They take 7.1 to
+// 12.3 ns for 8 frames on an i5-7260U, against 9.8 to 39.8 ns with the kernels turned off.
 const minAVX2PCM = 4
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {

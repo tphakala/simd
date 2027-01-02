@@ -1086,10 +1086,10 @@ mulq15_avx2_loop16:
     ADDQ $32, DX
     DECQ CX
     JNZ  mulq15_avx2_loop16
+    VZEROUPPER                     // X3 keeps the last 8
 
 mulq15_avx2_last:
     VMOVDQU X3, (R8)
-    VZEROUPPER
     RET
 
 // func absAVX2(dst, a []int16)
@@ -1122,10 +1122,10 @@ abs_avx2_loop16:
     ADDQ $32, DX
     DECQ CX
     JNZ  abs_avx2_loop16
+    VZEROUPPER                     // X3 keeps the last 8
 
 abs_avx2_last:
     VMOVDQU X3, (R8)
-    VZEROUPPER
     RET
 
 // func maxAbsAVX2(a []int16) int
@@ -1147,15 +1147,14 @@ TEXT ·maxAbsAVX2(SB), NOSPLIT, $0-32
     ADDQ $16, SI
 
 maxabs_avx2_blocks16:
-    MOVQ CX, AX
-    SHRQ $4, AX                // AX = n / 16
+    SHRQ $4, CX                // CX = n / 16
     JZ   maxabs_avx2_reduce
 
 maxabs_avx2_loop16:
     VPABSW (SI), Y1            // |a| as unsigned words
     VPMAXUW Y1, Y0, Y0         // unsigned max accumulate
     ADDQ $32, SI
-    DECQ AX
+    DECQ CX
     JNZ  maxabs_avx2_loop16
 
 maxabs_avx2_reduce:
@@ -1168,8 +1167,7 @@ maxabs_avx2_reduce:
     VPSRLDQ $2, X0, X1
     VPMAXUW X1, X0, X0         // 1 word
     VMOVQ X0, AX
-    ANDQ $0xFFFF, AX           // running abs-max (unsigned word) in [0, 32768]
-
+    ANDQ $0xFFFF, AX           // abs-max (unsigned word) in [0, 32768]
     MOVQ AX, ret+24(FP)
     VZEROUPPER
     RET
@@ -1265,10 +1263,7 @@ mm_i16_loop:
     JNZ  mm_i16_loop
 
 mm_i16_overlap:
-    // Absorb the (n mod 16) tail with an overlapping final 32-byte block instead
-    // of a serial scalar tail. n >= 16 here, so a+2*n-32 is in bounds; signed min/max are idempotent, so reprocessing the
-    // overlap with the last full block is bit-exact. Guarded on a nonzero residue
-    // so aligned n pays nothing.
+    // The last 16 elements, some of them a second time. n >= 16 here.
     TESTQ $15, CX
     JZ   mm_i16_reduce
     LEAQ (SI)(CX*2), DI        // DI = a + n (int16 elements are 2 bytes)

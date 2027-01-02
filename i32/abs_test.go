@@ -59,8 +59,8 @@ func TestAbs_MinInt32(t *testing.T) {
 
 // TestAbs_TailUntouched plants sentinels past the clamp point at n=11: one
 // 8-wide AVX2 block plus a 3-tail, and two 4-wide NEON blocks plus the same
-// tail, so both vector bodies run and both scalar tails must stop exactly
-// at n.
+// tail, so both vector bodies run, and the last block on amd64 and the
+// scalar tail on arm64 must stop exactly at n.
 func TestAbs_TailUntouched(t *testing.T) {
 	const n = 11
 	a := genI32(n, 42)

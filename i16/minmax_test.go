@@ -45,8 +45,8 @@ func TestMinMax(t *testing.T) {
 	}
 }
 
-// TestMinMax_Extremes plants the type extremes at every lane position and the
-// scalar tail, at lengths that reach the vector bodies: the signed min must
+// TestMinMax_Extremes plants the type extremes at every lane position,
+// at lengths that reach the vector bodies: the signed min must
 // report -32768 and the max +32767 rather than an unsigned or swapped result.
 func TestMinMax_Extremes(t *testing.T) {
 	for _, n := range []int{1, 7, 8, 9, 15, 16, 17, 19, 24, 31, 32, 33, 64, 100} {

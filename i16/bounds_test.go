@@ -67,16 +67,18 @@ func TestStaysInBounds(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
 		for _, side := range memtest.Sides {
-			as, bs, dsts, pairs := memtest.Guarded[int16](t, side, maxN), memtest.Guarded[int16](t, side, maxN), memtest.Guarded[int16](t, side, maxN), memtest.Guarded[int16](t, side, 2*maxN)
+			ints := func(n int) []int16 { return memtest.Guarded[int16](t, side, n) }
+			at := func(s []int16, n int) []int16 { return memtest.Touching(s, side, n) }
+			as, bs, dsts, pairs := ints(maxN), ints(maxN), ints(maxN), ints(2*maxN)
 			for n := range maxN + 1 {
-				a, b, dst := memtest.Touching(as, side, n), memtest.Touching(bs, side, n), memtest.Touching(dsts, side, n)
+				a, b, dst := at(as, n), at(bs, n), at(dsts, n)
 				MulQ15(dst, a, b)
 				Abs(dst, a)
 				MaxAbs(a)
 				MinMax(a)
 				Sum(a)
-				Interleave2(memtest.Touching(pairs, side, 2*n), a, b)
-				Deinterleave2(a, b, memtest.Touching(pairs, side, 2*n))
+				Interleave2(at(pairs, 2*n), a, b)
+				Deinterleave2(a, b, at(pairs, 2*n))
 			}
 		}
 	})
