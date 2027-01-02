@@ -273,9 +273,9 @@ NEON and pure Go, NaN bit patterns aside), while the f64 `ButterflyComplex` and
 `DotProductBatch` scores its `[][]float64` rows in groups of four, keeping the
 query vector resident in registers across each group via a fused 4-row kernel on
 AMD64 (AVX-512 and AVX+FMA) and ARM64 NEON instead of re-loading it per row.
-Short, ragged, or sub-SIMD-width rows fall back to the per-row dot product. On
-AMD64 the 4-row kernel adds in another order than `DotProduct`, so a result can
-differ from it in the last bits.
+A group with a row shorter than `vec`, and the last one to three rows, take the
+per-row dot product. On AMD64 the 4-row kernel adds in another order than
+`DotProduct`, so a result can differ from it in the last bits.
 
 `Autocorrelate` computes the LPC autocorrelation `autoc[lag] = Σ x[i]·x[i-lag]`
 used by FLAC-style encoders. It vectorizes across lags, one accumulator lane per lag,
@@ -521,14 +521,14 @@ and N=8 runs two stacked 4x4 transposes (streams 0-3 fill each frame's low YMM, 
 | `DotProductIndexed(dst, base, query, rowIDs, dims) bool` | Scores selected row-major rows by `uint32` row ID without building `[][]float32`; returns whether an optimized SIMD batch kernel handled at least one batch. |
 | `DotProductStrided(dst, base, query, rowCount, dims, stride) bool` | Scores contiguous or fixed-stride row-major rows; returns whether an optimized SIMD batch kernel handled at least one batch. |
 
-Both APIs are allocation-free. The batched SIMD kernel covers AMD64 (AVX-512 / AVX+FMA) and ARM64 (NEON); unsupported CPUs, tiny shapes, tails, and ragged inputs use the per-row fallback.
+Both APIs are allocation-free. The batched SIMD kernel covers AMD64 (AVX-512 / AVX+FMA) and ARM64 (NEON); unsupported CPUs, fewer than four rows, very large shapes, tails, and ragged inputs use the per-row fallback.
 
 `DotProductBatch` scores its `[][]float32` rows in groups of four, keeping the
 query vector resident in registers across each group instead of re-loading it
 for every row. The fused 4-row kernel runs on AVX-512, AVX+FMA, and ARM64 NEON;
-short, ragged, or sub-SIMD-width rows fall back to the per-row dot product. On
-AMD64 the 4-row kernel adds in another order than `DotProduct`, so a result can
-differ from it in the last bits.
+a group with a row shorter than `vec`, and the last one to three rows, take the
+per-row dot product. On AMD64 the 4-row kernel adds in another order than
+`DotProduct`, so a result can differ from it in the last bits.
 
 **Additional split-format complex operations** (for FFT pipelines with separate real/imag arrays):
 
