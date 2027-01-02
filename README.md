@@ -1109,10 +1109,10 @@ from running the same benchmarks under `SIMD_DISABLE=all`.
 `ConvolveDecimate` fuses an FIR downsample loop into one call. The relevant
 baseline is what a consumer writes today: a Go loop calling `DotProductUnsafe`
 at each strided window (the inner dot is already SIMD). Both compute identical
-results; the fused kernel removes the per-output call, dispatch and slice-header
-overhead and keeps the kernel pointer resident, so the win is largest for short
-kernels. Signal length 4096, allocation-free. Measured (AVX2 on x86-64, NEON on
-a Raspberry Pi 5):
+results, the bits of a NaN aside; the fused kernel removes the per-output call,
+dispatch and slice-header overhead and keeps the kernel pointer resident, so the
+win is largest for short kernels. Signal length 4096, allocation-free. Measured
+(AVX2 on x86-64, NEON on a Raspberry Pi 5):
 
 | Config              | f32 x86 | f64 x86 | f32 NEON | f64 NEON |
 | ------------------- | ------- | ------- | -------- | -------- |

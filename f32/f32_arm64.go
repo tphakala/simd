@@ -336,7 +336,7 @@ func convolveInBlocks(n int) int {
 
 // convolveValid32 gives every output the bits of dotProduct of its window, however long dst is. Only the
 // bits of a NaN can differ, for a filter of fewer than 4 taps: dotProduct computes that in Go, where the
-// compiler chooses the factor whose NaN a product keeps.
+// compiler chooses the factor whose NaN a product keeps. The caller guarantees that dst is not empty.
 func convolveValid32(dst, signal, kernel []float32) {
 	if !hasNEON {
 		convolveValid32Go(dst, signal, kernel)
