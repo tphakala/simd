@@ -1060,7 +1060,7 @@ TEXT ·mulQ15AVX2(SB), NOSPLIT, $0-72
     VMOVDQU -16(SI)(CX*2), X3      // the last 8, loaded before the first store
     VMOVDQU -16(DI)(CX*2), X4
     VPMULHRSW X4, X3, X3
-    LEAQ -16(DX)(CX*2), R8
+    LEAQ -16(DX)(CX*2), AX
 
     TESTQ $8, CX                   // n % 16 >= 8?
     JZ   mulq15_avx2_blocks16
@@ -1089,7 +1089,7 @@ mulq15_avx2_loop16:
     VZEROUPPER                     // X3 keeps the last 8
 
 mulq15_avx2_last:
-    VMOVDQU X3, (R8)
+    VMOVDQU X3, (AX)
     RET
 
 // func absAVX2(dst, a []int16)
@@ -1102,7 +1102,7 @@ TEXT ·absAVX2(SB), NOSPLIT, $0-48
     MOVQ a_base+24(FP), SI
 
     VPABSW -16(SI)(CX*2), X3       // the last 8, loaded before the first store
-    LEAQ -16(DX)(CX*2), R8
+    LEAQ -16(DX)(CX*2), AX
 
     TESTQ $8, CX                   // n % 16 >= 8?
     JZ   abs_avx2_blocks16
@@ -1125,7 +1125,7 @@ abs_avx2_loop16:
     VZEROUPPER                     // X3 keeps the last 8
 
 abs_avx2_last:
-    VMOVDQU X3, (R8)
+    VMOVDQU X3, (AX)
     RET
 
 // func maxAbsAVX2(a []int16) int

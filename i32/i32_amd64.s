@@ -337,7 +337,7 @@ TEXT ·absAVX2(SB), NOSPLIT, $0-48
     MOVQ a_base+24(FP), SI
 
     VPABSD -16(SI)(CX*4), X1   // the last 4, loaded before the first store
-    LEAQ -16(DX)(CX*4), R8
+    LEAQ -16(DX)(CX*4), AX
     TESTQ $4, CX               // n % 8 >= 4?
     JZ   abs_avx2_blocks8
     VPABSD (SI), X0
@@ -359,7 +359,7 @@ abs_avx2_loop8:
     VZEROUPPER                 // X1 keeps the last 4
 
 abs_avx2_last:
-    VMOVDQU X1, (R8)
+    VMOVDQU X1, (AX)
     RET
 
 // func negWhereNegAVX2(dst, mag []int32, sign []float32)
@@ -891,18 +891,18 @@ fir_avx2_tap:
 
 fir_avx2_halves:
     // 4 to 7 outputs: one block whose halves are the first 4 and the last 4.
-    LEAQ -16(SI)(CX*4), R12      // window of the last 4
+    LEAQ -16(SI)(CX*4), BX       // window of the last 4
     VPXOR Y2, Y2, Y2
 fir_avx2_halves_tap:
     MOVWQSX (DI), AX
     VMOVD   AX, X3
     VPBROADCASTD X3, Y3
     VMOVDQU (SI), X0
-    VINSERTI128 $1, (R12), Y0, Y0
+    VINSERTI128 $1, (BX), Y0, Y0
     MULQ15(Y3, Y6)
     VPADDD   Y6, Y2, Y2
     ADDQ  $4, SI
-    ADDQ  $4, R12
+    ADDQ  $4, BX
     ADDQ  $2, DI
     DECQ  R8
     JNZ   fir_avx2_halves_tap
@@ -1021,13 +1021,13 @@ sym_avx2_store:
     JMP  sym_avx2_block
 
 sym_avx2_halves:
-    // 4 to 7 outputs: one block whose halves are the first 4 and the last 4. R12 is the
+    // 4 to 7 outputs: one block whose halves are the first 4 and the last 4. BX is the
     // distance between them.
-    LEAQ -16(CX*4), R12
+    LEAQ -16(CX*4), BX
     VMOVDQU (R10), X0
-    VINSERTI128 $1, (R10)(R12*1), Y0, Y0
+    VINSERTI128 $1, (R10)(BX*1), Y0, Y0
     MULQ15(Y7, Y2)
-    LEAQ 4(R10), R13              // right window of pair 1
+    LEAQ 4(R10), SI               // right window of pair 1
     SUBQ $4, R10                  // left window of pair 1
     TESTQ R8, R8
     JZ    sym_avx2_halves_store
@@ -1036,20 +1036,20 @@ sym_avx2_halves_pair:
     VMOVD   AX, X3
     VPBROADCASTD X3, Y3
     VMOVDQU (R10), X0
-    VINSERTI128 $1, (R10)(R12*1), Y0, Y0
-    VMOVDQU (R13), X1
-    VINSERTI128 $1, (R13)(R12*1), Y1, Y1
+    VINSERTI128 $1, (R10)(BX*1), Y0, Y0
+    VMOVDQU (SI), X1
+    VINSERTI128 $1, (SI)(BX*1), Y1, Y1
     VPADDD  Y1, Y0, Y0            // the fold, wrapping, before the multiply
     MULQ15(Y3, Y6)
     VPADDD   Y6, Y2, Y2
     SUBQ  $4, R10
-    ADDQ  $4, R13
+    ADDQ  $4, SI
     ADDQ  $2, DI
     DECQ  R8
     JNZ   sym_avx2_halves_pair
 sym_avx2_halves_store:
     VMOVDQU X2, (DX)
-    VEXTRACTI128 $1, Y2, (DX)(R12*1)
+    VEXTRACTI128 $1, Y2, (DX)(BX*1)
     VZEROUPPER
     RET
 
@@ -1478,8 +1478,8 @@ int24le_avx2_halves:
     // 4 to 7 frames: the first 4 and the last 4, 24 bytes each. The low lane of the shuffles for
     // the ends gives bytes 0 to 15 of them, and the high lane bytes 8 to 23.
     ADDQ $8, CX
-    LEAQ (CX)(CX*2), R8
-    LEAQ (DI)(R8*2), R8              // the end of dst
+    LEAQ (CX)(CX*2), AX
+    LEAQ (DI)(AX*2), AX              // the end of dst
     VMOVDQU int24le_ends_a<>(SB), Y4
     VMOVDQU int24le_ends_b<>(SB), Y5
     VBROADCASTI128 (SI), Y0
@@ -1494,8 +1494,8 @@ int24le_avx2_halves:
     VPOR Y3, Y2, Y2
     VMOVDQU X0, (DI)
     VEXTRACTI128 $1, Y0, 8(DI)
-    VMOVDQU X2, -24(R8)
-    VEXTRACTI128 $1, Y2, -16(R8)
+    VMOVDQU X2, -24(AX)
+    VEXTRACTI128 $1, Y2, -16(AX)
     VZEROUPPER
     RET
 
@@ -1972,12 +1972,12 @@ deint24_avx2_halves:
     CMPQ CX, $-4
     JLT  deint24_avx2_done
     ADDQ $8, CX                      // 4 to 7 frames: the first 4 and the last 4, 24 bytes each
-    LEAQ (CX)(CX*2), R8
-    LEAQ (SI)(R8*2), R8              // the end of src
+    LEAQ (CX)(CX*2), AX
+    LEAQ (SI)(AX*2), AX              // the end of src
     VMOVDQU (SI), X0
     VMOVDQU 8(SI), X1
-    VINSERTI128 $1, -24(R8), Y0, Y0
-    VINSERTI128 $1, -16(R8), Y1, Y1
+    VINSERTI128 $1, -24(AX), Y0, Y0
+    VINSERTI128 $1, -16(AX), Y1, Y1
     VPSHUFB Y6, Y0, Y0
     VPSHUFB Y7, Y1, Y1
     VPSRAD $8, Y0, Y0
