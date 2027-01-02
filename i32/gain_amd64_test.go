@@ -13,40 +13,11 @@ import (
 // TestGainQ31AVX2_ParityWithGo drives the kernel directly across the full tier-3
 // sweep, over lengths the dispatcher would never route to it, so a threshold
 // change cannot quietly reduce this to a test of the Go reference against itself.
-// MinInt32 rides index 0 and MaxInt32 the last index so the SHL32/MULT32_32_Q31/
-// PSHR32 wraps are exercised at every length; the even/odd VPMULDQ recombine is
-// checked against the oracle at every position by the value-matrix test in
-// gain_test.go.
-//
-//nolint:dupl // The dispatched/AVX2/NEON parity sweeps are intentionally identical bar the kernel under test.
 func TestGainQ31AVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	gains := []int32{math.MinInt32, math.MaxInt32, 1, -1, 0x40000000, 0x12345678}
-	for _, n := range tier3Lengths {
-		a := genI32(n, 61)
-		if n > 0 {
-			a[0] = math.MinInt32
-			a[n-1] = math.MaxInt32
-		}
-		for _, g := range gains {
-			for _, s := range gainShifts {
-				got := make([]int32, n)
-				want := make([]int32, n)
-				gainQ31AVX2(got, a, g, s.pre, s.post)
-				gainQ31Go(want, a, g, s.pre, s.post)
-				for i := range want {
-					if got[i] != want[i] {
-						t.Fatalf("gainQ31AVX2 n=%d g=%d pre=%d post=%d: dst[%d] = %d, want %d", n, g, s.pre, s.post, i, got[i], want[i])
-					}
-					if o := gainQ31Oracle(a[i], g, s.pre, s.post); got[i] != o {
-						t.Fatalf("gainQ31AVX2 n=%d g=%d pre=%d post=%d: dst[%d] = %d, want %d (oracle)", n, g, s.pre, s.post, i, got[i], o)
-					}
-				}
-			}
-		}
-	}
+	checkGainQ31(t, gainQ31AVX2)
 }
 
 // TestGainQ31AVX2_NoOverwrite guards the scalar tail: the kernel may not write past

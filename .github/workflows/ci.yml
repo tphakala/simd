@@ -150,6 +150,17 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # golangci-lint only reads the files that the target builds, so each
+        # architecture with kernels needs its own run, 386 stands for the
+        # targets without kernels, and darwin/arm64 has its own CPU detection.
+        goos: [linux]
+        goarch: [amd64, arm64, arm, '386']
+        include:
+          - goos: darwin
+            goarch: arm64
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -161,6 +172,9 @@ jobs:
           check-latest: true
 
       - name: Run golangci-lint
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
         uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
