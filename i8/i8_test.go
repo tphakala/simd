@@ -17,8 +17,7 @@ func genI8(n int, seed uint32) []int8 {
 	return s
 }
 
-// lengths holds every length up to two blocks of 32 and one element, which gives every rest of every
-// loop a call below, at and above one block, and a few longer ones.
+// lengths holds every length up to two blocks of 32 and one element, and a few longer ones.
 var lengths = func() []int {
 	lens := make([]int, 0, 76)
 	for n := range 66 {

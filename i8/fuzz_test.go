@@ -218,11 +218,11 @@ func FuzzI8Convert(f *testing.F) {
 // over-long (clamped) rows, empty rows, and non-multiple-of-4 trailing rows.
 func FuzzI8DotProductBatch(f *testing.F) {
 	lenSeeds(f)
-	// lenSeeds' first byte is always 11, so vecLen stays < 16 and every seed
-	// takes the per-row fallback. Add one seed with a large first byte and room
-	// for several full-length rows so the corpus also reaches the 4-row kernel.
+	// lenSeeds' first byte is always 11, so no vec is longer than 11. Add one
+	// seed with a large first byte and room for several full-length rows so the
+	// corpus also reaches the 16-wide loop of the 4-row kernel.
 	kernelSeed := make([]byte, 320)
-	kernelSeed[0] = 40 // vecLen = 40 % 321 = 40 (>= 16), leaving 280 bytes of rows
+	kernelSeed[0] = 40 // vecLen = 40 % 321 = 40, leaving 280 bytes of rows
 	for i := 1; i < len(kernelSeed); i++ {
 		kernelSeed[i] = byte(i*29 + 7)
 	}

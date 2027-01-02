@@ -20,7 +20,7 @@ var (
 // block or less: a kernel takes the last 8 elements (4 for ToInt32) as one load that ends with the slice.
 const (
 	minSat     = 8 // the element-wise functions, SumAbs and SAD: blocks of 32, 16 and 8 bytes
-	minMinMax  = 8 // MinMax and MaxAbs: two blocks of 16 or of 8 that overlap fill one of 32
+	minMinMax  = 8 // MinMax and MaxAbs: blocks of 32, or two of 16 or of 8 that overlap
 	minReduce  = 8 // Sum and DotProduct: blocks of 16 and 8 bytes
 	minWiden16 = 8 // ToInt16: blocks of 16, or the first 8 and the last 8
 	minWiden32 = 4 // ToInt32: blocks of 8, or the first 4 and the last 4
