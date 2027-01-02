@@ -52,17 +52,25 @@ const (
 // kernel call, and below that the Go reference runs. The kernels are correct at any
 // length, so these are performance cuts only.
 //
-// xcorr4AVX2 has an 8- and a 4-wide block next to its 16-wide loop, and it is ahead
-// from its narrowest block up. 8 lags on an i7-1260P take 10 ns for 4 samples against
-// 16 in Go, and 11 and 16 ns for 12 and 15 samples against 15 and 19 with the SSE2
-// kernel, whose tail is scalar. Only at 9 to 11 samples is SSE2 up to 6% faster.
+// Both kernels vectorize from 8 (see xcorr4AVX2's 8-wide block), so the cut at
+// 16 is not about AVX2 needing 16 elements to vectorize. It is that AVX2's fold
+// pays four extra VEXTRACTI128 plus VZEROUPPER, a flat cost only the 16-wide
+// body amortizes. At 12 to 15 samples of one fixed length xcorr4AVX2 is ahead all
+// the same, but when the length changes from call to call it loses: 8 lags of 8 to
+// 31 samples in random order took 24 ns on an i7-1260P with the cut at 4, and 22
+// with SSE2 below 16.
+//
+// 4 to 7 samples fill the 4-wide block of xcorr4AVX2, which the SSE2 kernel does
+// not have: 8 lags of 4 samples take 11 ns there against 16 in Go.
 const (
-	minSSE2XCorr = 8
-	minAVX2XCorr = 4
+	minSSE2XCorr      = 8
+	minAVX2XCorr      = 16
+	minAVX2ShortXCorr = 4 // up to minSSE2XCorr
 	// The AVX-VNNI kernel shares xcorr4AVX2's structure below the 16-wide loop
-	// (identical 8- and 4-wide blocks, identical fold), so its cut is 4 too, an
+	// (identical 8- and 4-wide blocks, identical fold), so it carries the same
+	// fold overhead and the same break-even against SSE2: its cut is 16 too, an
 	// independent literal per the dot precedent above rather than an alias.
-	minAVXVNNIXCorr = 4
+	minAVXVNNIXCorr = 16
 )
 
 // The block loops below are identical except for the kernel they call, and
@@ -82,7 +90,7 @@ func xcorrI16(dst []int32, x, y []int16) {
 		for ; k+xcorrLagBlock <= m; k += xcorrLagBlock {
 			xcorr4AVXVNNI(dst[k:k+xcorrLagBlock], x, xcorrWindow(x, y, k))
 		}
-	case hasAVX2 && len(x) >= minAVX2XCorr:
+	case hasAVX2 && (len(x) >= minAVX2XCorr || len(x) >= minAVX2ShortXCorr && len(x) < minSSE2XCorr):
 		for ; k+xcorrLagBlock <= m; k += xcorrLagBlock {
 			xcorr4AVX2(dst[k:k+xcorrLagBlock], x, xcorrWindow(x, y, k))
 		}
