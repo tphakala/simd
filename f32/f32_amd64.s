@@ -4213,7 +4213,7 @@ DATA tanh32_two<>+0x18(SB)/4, $0x40000000
 DATA tanh32_two<>+0x1c(SB)/4, $0x40000000
 GLOBL tanh32_two<>(SB), RODATA|NOPTR, $32
 
-// The c4 of Tanh is not 1/24, because with this value its largest relative error is 1.3e-6 and not 9.2e-6.
+// The c4 of Tanh is not 1/24, because with this value its largest relative error is 1.3e-6 and not 9.3e-6.
 DATA tanh32_c4<>+0x00(SB)/4, $0x3d2b3d15  // 0.0418063
 DATA tanh32_c4<>+0x04(SB)/4, $0x3d2b3d15
 DATA tanh32_c4<>+0x08(SB)/4, $0x3d2b3d15

@@ -1916,7 +1916,7 @@ relu32_neon_done:
 // cancels for a small x, where k = 0 and E = q.
 // Two steps keep the sign of a zero: k goes through an integer, which has no -0, so that
 // r = -0 - (+0) = -0, and 1 - 2^k is subtracted, because adding 2^k - 1 = +0 would give +0.
-// c4 is not 1/24, because with this value the largest relative error is 1.3e-6 and not 9.2e-6.
+// c4 is not 1/24, because with this value the largest relative error is 1.3e-6 and not 9.3e-6.
 TEXT ·tanhNEON(SB), NOSPLIT, $0-48
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
