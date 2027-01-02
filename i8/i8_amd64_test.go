@@ -38,8 +38,8 @@ func dotProduct4Kernels() []dp4Kernel {
 }
 
 // dotProduct4Lengths sweeps every length 1..80 (so every transition between the
-// 32-wide loop, the 16- and 8-wide XMM peels, and the scalar tail is pinned at
-// several block counts) plus a few larger aligned and ragged sizes.
+// 32-wide loop, the 16- and 8-wide XMM peels, the masked last block and the loop over
+// single elements is pinned at several block counts) plus a few larger aligned and ragged sizes.
 var dotProduct4Lengths = func() []int {
 	lengths := make([]int, 0, 88)
 	for n := 1; n <= 80; n++ {
@@ -80,7 +80,7 @@ func TestDotProduct4AMD64_ParityWithGo(t *testing.T) {
 // saturating kernel, or a wrong correction term, diverges here.
 func TestDotProduct4AMD64_Extremes(t *testing.T) {
 	// 200031 = 16 + 8 + 6250*32 + 7, so a single call exercises the 16- and
-	// 8-wide XMM peels, the 32-wide YMM loop, and the 7-element scalar tail, all
+	// 8-wide XMM peels, the 32-wide YMM loop, and the masked last block with 7 elements, all
 	// while 200031*127*127 (and *(-128)*(-128)) overflow int32 many times over, so
 	// the bias correction is stressed through every path under wraparound.
 	const nBig = 200031
@@ -132,7 +132,7 @@ func TestDotProduct4AMD64_Extremes(t *testing.T) {
 }
 
 // TestDotProduct4AMD64_AllocFree asserts the direct kernel path allocates
-// nothing. Length 63 exercises both the width-aligned body and the scalar tail.
+// nothing. Length 63 exercises both the width-aligned body and the masked last block.
 func TestDotProduct4AMD64_AllocFree(t *testing.T) {
 	for _, k := range dotProduct4Kernels() {
 		if !k.available {

@@ -10,7 +10,7 @@ import (
 // BenchmarkDotProduct4Kernels drives the AVX2 and AVX-VNNI 4-row kernels
 // head-to-head (one full group) across the small compute-bound dims #304 targets,
 // isolating the kernel cost from the batch dispatch. Only kernels the host
-// supports run. Ragged dims (63, 127, 255) exercise the scalar tail too.
+// supports run. Ragged dims (63, 127, 255) exercise the masked last block too.
 func BenchmarkDotProduct4Kernels(b *testing.B) {
 	for _, dims := range []int{32, 40, 48, 56, 63, 64, 127, 128, 255, 256} {
 		r0 := genI8(dims, 1)

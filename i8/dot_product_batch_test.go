@@ -23,12 +23,11 @@ func naiveDotProductBatch(rows [][]int8, vec []int8) []int32 {
 	return out
 }
 
-// TestDotProductBatch sweeps vector lengths and row counts that straddle the
-// AVX2/NEON dispatch gates (vecLen >= 16, rows >= 4), the 16-wide loop, the
-// 8-wide AVX2 prelude, and the scalar tail, checking every result against the
-// independent oracle. Full-length rows keep every group on the 4-row kernel.
+// TestDotProductBatch sweeps row counts and vector lengths, among them every rest
+// behind a block of 32, and checks every result against the independent oracle.
+// Full-length rows keep every group on the 4-row kernel.
 func TestDotProductBatch(t *testing.T) {
-	vecLens := []int{0, 1, 7, 8, 15, 16, 17, 23, 24, 31, 32, 33, 63, 64, 100, 256}
+	vecLens := append(slices.Clone(lengths[:34]), 63, 64, 95, 100, 256)
 	rowCounts := []int{0, 1, 2, 3, 4, 5, 7, 8, 9, 16, 17}
 	seed := uint32(0)
 	for _, vl := range vecLens {
@@ -191,7 +190,7 @@ func TestDotProductBatchLengthClamp(t *testing.T) {
 // TestDotProductBatchAllocFree asserts the operation writes into the caller's
 // results slice with no heap allocation on the kernel path.
 func TestDotProductBatchAllocFree(t *testing.T) {
-	// Length 63 so the fused kernels' scalar-tail residue path is also covered by
+	// Length 63 so the fused kernels' masked last block is also covered by
 	// the allocation assertion, not just the width-aligned path.
 	vec := genI8(63, 1)
 	rows := make([][]int8, 8)

@@ -7,7 +7,7 @@ import "github.com/tphakala/simd/cpu"
 // The int8 kernels operate on 256-bit integer lanes (VPADDSB/VPSUBSB/VPMINSB/
 // VPMAXSB/VPMOVSXB*/VPMADDWD), which require AVX2. They gate on AVX2 explicitly
 // and fall back to the pure-Go reference on the (now rare) AVX-less baseline and
-// for slices shorter than one vector block.
+// for slices shorter than the minimum lengths below.
 var (
 	// hasAVXVNNI gates the VPDPBUSD tier above AVX2 for DotProductBatch. The VEX
 	// form of AVX-VNNI runs on YMM state and its dispatch sits above AVX2, so
@@ -16,23 +16,21 @@ var (
 	hasAVX2    = cpu.X86.AVX2
 )
 
-// Per-kernel minimum element counts: one full vector iteration's worth of int8
-// inputs. Shorter slices use the pure-Go reference.
+// Minimum element counts. Shorter slices use the pure-Go reference. Each is a correctness floor, half a
+// block or less: a kernel takes the last 8 elements (4 for ToInt32) as one load that ends with the slice.
 const (
-	blockSat32   = 32 // VPADDSB/VPSUBSB process 32 bytes per iteration
-	blockMinMax  = 32 // VPMINSB/VPMAXSB process 32 bytes per iteration
-	blockReduce  = 16 // Sum/DotProduct widen 16 bytes per iteration (VPMOVSXBW)
-	blockWiden16 = 16 // ToInt16 widens 16 bytes per iteration (VPMOVSXBW)
-	blockWiden32 = 8  // ToInt32 widens 8 bytes per iteration (VPMOVSXBD)
+	minSat     = 8 // the element-wise functions, SumAbs and SAD: blocks of 32, 16 and 8 bytes
+	minMinMax  = 8 // MinMax and MaxAbs: two blocks of 16 or of 8 that overlap fill one of 32
+	minReduce  = 8 // Sum and DotProduct: blocks of 16 and 8 bytes
+	minWiden16 = 8 // ToInt16: blocks of 16, or the first 8 and the last 8
+	minWiden32 = 4 // ToInt32: blocks of 8, or the first 4 and the last 4
 )
 
 // minAVXVNNIBatch is the vec-length cut for the AVX-VNNI DotProductBatch kernel.
-// It is an independent literal (not an alias of blockReduce) so the AVX2 batch
-// threshold and the VNNI threshold can be retuned separately. The VNNI kernel is
-// correct at any vec length (it falls through to a scalar tail); this is a
+// The VNNI kernel is correct at any vec length, like the AVX2 one; this is a
 // performance cut only.
 //
-// It sits well above blockReduce because VPDPBUSD's edge is per-block, while the
+// It sits well above 1, where the AVX2 kernel starts, because VPDPBUSD's edge is per-block, while the
 // bias+correction adds a fixed per-call cost the AVX2 kernel does not pay: a
 // fifth (vec-sum) accumulator to reduce and the 128*sum(vec) subtraction. On an
 // i7-1260P (Alder Lake) that fixed cost is not amortized on a single 4-row group
@@ -44,7 +42,7 @@ const (
 const minAVXVNNIBatch = 64
 
 func addSatI8(dst, a, b []int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		addSatAVX2(dst, a, b)
 		return
 	}
@@ -52,7 +50,7 @@ func addSatI8(dst, a, b []int8) {
 }
 
 func subSatI8(dst, a, b []int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		subSatAVX2(dst, a, b)
 		return
 	}
@@ -60,7 +58,7 @@ func subSatI8(dst, a, b []int8) {
 }
 
 func toI16(dst []int16, src []int8) {
-	if hasAVX2 && len(src) >= blockWiden16 {
+	if hasAVX2 && len(src) >= minWiden16 {
 		toI16AVX2(dst, src)
 		return
 	}
@@ -68,7 +66,7 @@ func toI16(dst []int16, src []int8) {
 }
 
 func toI32(dst []int32, src []int8) {
-	if hasAVX2 && len(src) >= blockWiden32 {
+	if hasAVX2 && len(src) >= minWiden32 {
 		toI32AVX2(dst, src)
 		return
 	}
@@ -76,14 +74,14 @@ func toI32(dst []int32, src []int8) {
 }
 
 func sumI8(a []int8) int32 {
-	if hasAVX2 && len(a) >= blockReduce {
+	if hasAVX2 && len(a) >= minReduce {
 		return sumAVX2(a)
 	}
 	return sumGo(a)
 }
 
 func dotI8(a, b []int8) int32 {
-	if hasAVX2 && len(a) >= blockReduce {
+	if hasAVX2 && len(a) >= minReduce {
 		return dotAVX2(a, b)
 	}
 	return dotGo(a, b)
@@ -98,7 +96,7 @@ func dotProductBatchI8(results []int32, rows [][]int8, vec []int8) {
 	switch {
 	case hasAVXVNNI && len(rows) >= 4 && vecLen >= minAVXVNNIBatch:
 		dotProductBatch4AVXVNNI(results, rows, vec, vecLen)
-	case hasAVX2 && len(rows) >= 4 && vecLen >= blockReduce:
+	case hasAVX2 && len(rows) >= 4 && vecLen > 0:
 		dotProductBatch4AVX2(results, rows, vec, vecLen)
 	default:
 		dotProductBatchRows(results, rows, vec)
@@ -111,7 +109,7 @@ func dotProductBatchI8(results []int32, rows [][]int8, vec []int8) {
 // ragged group (any row shorter than vec) and the trailing rows past the last
 // full group both go through the shared dotProductBatchRows fallback (per-row
 // dotI8, scoring 0 for an empty clamped row). The caller guarantees AVX2,
-// len(rows) >= 4, vecLen >= blockReduce, and len(results) == len(rows).
+// len(rows) >= 4, vecLen > 0, and len(results) == len(rows).
 func dotProductBatch4AVX2(results []int32, rows [][]int8, vec []int8, vecLen int) {
 	i := 0
 	for i+3 < len(rows) {
@@ -150,14 +148,14 @@ func dotProductBatch4AVXVNNI(results []int32, rows [][]int8, vec []int8, vecLen 
 }
 
 func minMaxI8(a []int8) (minVal, maxVal int8) {
-	if hasAVX2 && len(a) >= blockMinMax {
+	if hasAVX2 && len(a) >= minMinMax {
 		return minMaxAVX2(a)
 	}
 	return minMaxGo(a)
 }
 
 func minI8(dst, a, b []int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		minAVX2(dst, a, b)
 		return
 	}
@@ -165,7 +163,7 @@ func minI8(dst, a, b []int8) {
 }
 
 func maxI8(dst, a, b []int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		maxAVX2(dst, a, b)
 		return
 	}
@@ -173,7 +171,7 @@ func maxI8(dst, a, b []int8) {
 }
 
 func clampElemI8(dst, src []int8, lo, hi int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		clampAVX2(dst, src, lo, hi)
 		return
 	}
@@ -181,7 +179,7 @@ func clampElemI8(dst, src []int8, lo, hi int8) {
 }
 
 func absI8(dst, a []int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		absAVX2(dst, a)
 		return
 	}
@@ -189,7 +187,7 @@ func absI8(dst, a []int8) {
 }
 
 func negI8(dst, a []int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		negAVX2(dst, a)
 		return
 	}
@@ -197,14 +195,14 @@ func negI8(dst, a []int8) {
 }
 
 func maxAbsI8(a []int8) int {
-	if hasAVX2 && len(a) >= blockMinMax {
+	if hasAVX2 && len(a) >= minMinMax {
 		return maxAbsAVX2(a)
 	}
 	return maxAbsGo(a)
 }
 
 func absDiffI8(dst, a, b []int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		absDiffAVX2(dst, a, b)
 		return
 	}
@@ -212,7 +210,7 @@ func absDiffI8(dst, a, b []int8) {
 }
 
 func addScalarSatI8(dst, a []int8, s int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		addScalarSatAVX2(dst, a, s)
 		return
 	}
@@ -220,21 +218,21 @@ func addScalarSatI8(dst, a []int8, s int8) {
 }
 
 func sumAbsI8(a []int8) int32 {
-	if hasAVX2 && len(a) >= blockSat32 {
+	if hasAVX2 && len(a) >= minSat {
 		return sumAbsAVX2(a)
 	}
 	return sumAbsGo(a)
 }
 
 func sadI8(a, b []int8) int32 {
-	if hasAVX2 && len(a) >= blockSat32 {
+	if hasAVX2 && len(a) >= minSat {
 		return sadAVX2(a, b)
 	}
 	return sadGo(a, b)
 }
 
 func subScalarSatI8(dst, a []int8, s int8) {
-	if hasAVX2 && len(dst) >= blockSat32 {
+	if hasAVX2 && len(dst) >= minSat {
 		subScalarSatAVX2(dst, a, s)
 		return
 	}
@@ -312,18 +310,18 @@ func sumAbsAVX2(a []int8) int32
 //go:noescape
 func sadAVX2(a, b []int8) int32
 
-// Quantization dispatch (Part of #132). The AVX2 kernels process 16/8/8 lanes
-// per iteration; shorter slices use the pure-Go reference. Requantize also
-// routes out-of-contract inputs (multiplier == math.MinInt32, or shift outside
-// [-31, 30]) to Go, since the kernel assumes the sane domain.
+// Quantization dispatch (Part of #132). The AVX2 kernels take blocks of 16, 8 and 8 elements and
+// start at half a block; shorter slices use the pure-Go reference. Requantize also routes
+// out-of-contract inputs (multiplier == math.MinInt32, or shift outside [-31, 30]) to Go, since the
+// kernel assumes the sane domain.
 const (
-	blockQuant   = 16 // quantizeAVX2 packs 16 int8 per iteration
-	blockDequant = 8  // dequantizeAVX2 widens 8 int8 per iteration
-	blockRequant = 8  // requantizeAVX2 processes 8 int32 per iteration
+	minQuant   = 8
+	minDequant = 4
+	minRequant = 4
 )
 
 func quantizeI8(dst []int8, src []float32, scale float32, zeroPoint int8) {
-	if hasAVX2 && len(dst) >= blockQuant {
+	if hasAVX2 && len(dst) >= minQuant {
 		quantizeAVX2(dst, src, scale, zeroPoint)
 		return
 	}
@@ -331,7 +329,7 @@ func quantizeI8(dst []int8, src []float32, scale float32, zeroPoint int8) {
 }
 
 func dequantizeI8(dst []float32, src []int8, scale float32, zeroPoint int8) {
-	if hasAVX2 && len(dst) >= blockDequant {
+	if hasAVX2 && len(dst) >= minDequant {
 		dequantizeAVX2(dst, src, scale, zeroPoint)
 		return
 	}
@@ -339,7 +337,7 @@ func dequantizeI8(dst []float32, src []int8, scale float32, zeroPoint int8) {
 }
 
 func requantizeI8(dst []int8, acc []int32, multiplier int32, shift int, zeroPoint int8) {
-	if hasAVX2 && !requantizeOutOfContract(multiplier, shift) && len(dst) >= blockRequant {
+	if hasAVX2 && !requantizeOutOfContract(multiplier, shift) && len(dst) >= minRequant {
 		requantizeAVX2(dst, acc, multiplier, shift, zeroPoint)
 		return
 	}

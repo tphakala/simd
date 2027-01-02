@@ -19,7 +19,7 @@ func TestMaxAbsNEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	lens := []int{16, 17, 19, 23, 31, 32, 33, 40, 47, 48, 63, 64, 65, 79, 80, 95, 127, 128}
+	lens := []int{8, 9, 12, 15, 16, 17, 19, 23, 31, 32, 33, 40, 47, 48, 63, 64, 65, 79, 80, 95, 127, 128}
 	for _, n := range lens {
 		a := genI8(n, 71)
 		a[0] = -128
@@ -58,7 +58,7 @@ func TestMaxAbsNEON_PlantedExtreme(t *testing.T) {
 // is tame (magnitude <= 25, so the true peak is 25), while the slack past n is
 // poisoned with -128 (magnitude 128), which would dominate the UMAX-of-ABS reduction
 // if read. a is backing[:n] over a backing of length n+16 (one full 16-wide block of
-// slack), so a kernel that reads a stray block or a scalar tail past n lands in the
+// slack), so a kernel that reads a block past n lands in the
 // poisoned (still allocated) memory and its result jumps to 128; a correct kernel
 // stops at n and stays at the tame peak.
 func TestMaxAbsNEON_OverRead(t *testing.T) {

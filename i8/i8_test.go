@@ -17,15 +17,15 @@ func genI8(n int, seed uint32) []int8 {
 	return s
 }
 
-// lengths sweeps sub-threshold, single-block, multi-block, and ragged-tail sizes
-// for both 16- and 32-byte vector kernels. 24 and 25 sit just past the reduce
-// dispatch threshold (16) with n%16 == 8 and 9, exercising the 8-wide AVX2 tail
-// block in Sum/DotProduct with a zero and a one-element scalar remainder (#149);
-// 31/63/255 give it a full 7-element scalar remainder, 1000 a zero one.
-// 48 and 55 have n%32 == 16 and 23, isolating the 16-wide-only tail block (8-wide
-// skipped) in the 32-wide SumAbs/SAD reductions, with a zero and a full 7-element
-// scalar remainder respectively (#149); 63/95/255 drive both blocks together.
-var lengths = []int{0, 1, 2, 3, 7, 8, 15, 16, 17, 24, 25, 31, 32, 33, 48, 55, 63, 64, 65, 100, 255, 256, 257, 1000, 1024, 1031}
+// lengths holds every length up to two blocks of 32 and one element, which gives every rest of every
+// loop a call below, at and above one block, and a few longer ones.
+var lengths = func() []int {
+	lens := make([]int, 0, 76)
+	for n := range 66 {
+		lens = append(lens, n)
+	}
+	return append(lens, 95, 100, 127, 255, 256, 257, 1000, 1024, 1031)
+}()
 
 func TestAddSaturate(t *testing.T) {
 	// Literal saturation cases validate the reference independently of the SIMD path.
@@ -366,6 +366,26 @@ func TestMaxAbs(t *testing.T) {
 	}
 }
 
+// TestExtremes_EveryPosition plants the one extreme at every position, from the shortest call of a kernel
+// to one element above a block of 32, so a kernel that skips an element misses it there.
+func TestExtremes_EveryPosition(t *testing.T) {
+	for n := 1; n <= 33; n++ {
+		for pos := range n {
+			for _, v := range []int8{-128, 127} {
+				a := genI8(n, 20)
+				for i := range a {
+					a[i] /= 4
+				}
+				a[pos] = v
+				lo, hi := MinMax(a)
+				if got := MaxAbs(a); got != absInt(int(v)) || v != lo && v != hi {
+					t.Fatalf("%d at %d of %d: MaxAbs = %d, MinMax = (%d, %d)", v, pos, n, got, lo, hi)
+				}
+			}
+		}
+	}
+}
+
 func TestAbsDiff(t *testing.T) {
 	cases := []struct{ a, b, want int8 }{
 		{0, 0, 0},
@@ -555,9 +575,7 @@ func TestZeroAllocations(t *testing.T) {
 }
 
 // TestTrailingCapacityUntouched verifies the binary ops and conversions write
-// exactly n elements and leave trailing dst capacity alone. It runs sizes both
-// below and above the SIMD dispatch thresholds (32/16/8), so the assembly
-// kernels and their scalar tails are covered, not just the pure-Go fallback.
+// exactly n elements and leave trailing dst capacity alone, in Go and in the kernels.
 func TestTrailingCapacityUntouched(t *testing.T) {
 	for _, n := range []int{3, 35} {
 		a, b := genI8(n, 1), genI8(n, 2)
