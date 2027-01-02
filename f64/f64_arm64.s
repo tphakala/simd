@@ -1678,15 +1678,12 @@ clampscale64_neon_scalar:
     AND $1, R3
     CBZ R3, clampscale64_neon_done
 
-clampscale64_neon_scalar_loop:
-    FMOVD.P 8(R1), F0                 // F0 = src[i]
-    SUB $1, R3
+    FMOVD (R1), F0                    // F0 = src[i]
     FMAXD F0, F4, F0                  // F0 = max(src[i], minVal)
     FMIND F0, F5, F0                  // F0 = min(max(src[i], minVal), maxVal)
     FSUBD F4, F0, F0                  // F0 = clamped - minVal
     FMULD F0, F6, F0                  // F0 = (clamped - minVal) * scale
-    FMOVD.P F0, 8(R0)                 // store result
-    CBNZ R3, clampscale64_neon_scalar_loop
+    FMOVD F0, (R0)                    // store result
 
 clampscale64_neon_done:
     RET
