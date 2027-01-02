@@ -50,7 +50,7 @@ TEXT ·addSatAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VMOVQ -8(DI)(CX*1), X6
     VPADDSB X6, X5, X5
@@ -92,7 +92,7 @@ addsat_loop32:
     JNZ  addsat_loop32
 
 addsat_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -102,7 +102,7 @@ TEXT ·subSatAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VMOVQ -8(DI)(CX*1), X6
     VPSUBSB X6, X5, X5
@@ -144,7 +144,7 @@ subsat_loop32:
     JNZ  subsat_loop32
 
 subsat_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -437,7 +437,7 @@ TEXT ·minAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VMOVQ -8(DI)(CX*1), X6
     VPMINSB X6, X5, X5
@@ -479,7 +479,7 @@ min_loop32:
     JNZ  min_loop32
 
 min_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -490,7 +490,7 @@ TEXT ·maxAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VMOVQ -8(DI)(CX*1), X6
     VPMAXSB X6, X5, X5
@@ -532,7 +532,7 @@ max_loop32:
     JNZ  max_loop32
 
 max_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -545,7 +545,7 @@ TEXT ·clampAVX2(SB), NOSPLIT, $0-50
     MOVQ src_base+24(FP), SI
     VPBROADCASTB lo+48(FP), Y3 // loVec: lo in all 32 lanes
     VPBROADCASTB hi+49(FP), Y4 // hiVec
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VPMAXSB X3, X5, X5
     VPMINSB X4, X5, X5
@@ -584,7 +584,7 @@ clamp_loop32:
     JNZ  clamp_loop32
 
 clamp_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -598,7 +598,7 @@ TEXT ·absAVX2(SB), NOSPLIT, $0-48
     MOVQ a_base+24(FP), SI
 
     VPXOR Y3, Y3, Y3           // zero
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VPSUBSB X5, X3, X6
     VPMAXSB X6, X5, X5
@@ -637,7 +637,7 @@ abs_loop32:
     JNZ  abs_loop32
 
 abs_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -650,7 +650,7 @@ TEXT ·negAVX2(SB), NOSPLIT, $0-48
     MOVQ a_base+24(FP), SI
 
     VPXOR Y3, Y3, Y3           // zero
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VPSUBSB X5, X3, X5
 
@@ -685,7 +685,7 @@ neg_loop32:
     JNZ  neg_loop32
 
 neg_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -762,7 +762,7 @@ TEXT ·absDiffAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VMOVQ -8(DI)(CX*1), X6
     VPSUBSB X6, X5, X7
@@ -812,7 +812,7 @@ absdiff_loop32:
     JNZ  absdiff_loop32
 
 absdiff_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -823,7 +823,7 @@ TEXT ·addScalarSatAVX2(SB), NOSPLIT, $0-49
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     VPBROADCASTB s+48(FP), Y1  // s in all 32 lanes
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VPADDSB X1, X5, X5
 
@@ -858,7 +858,7 @@ addscalar_loop32:
     JNZ  addscalar_loop32
 
 addscalar_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -869,7 +869,7 @@ TEXT ·subScalarSatAVX2(SB), NOSPLIT, $0-49
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     VPBROADCASTB s+48(FP), Y1  // s in all 32 lanes
-    LEAQ -8(DX)(CX*1), R8
+    LEAQ -8(DX)(CX*1), BX
     VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
     VPSUBSB X1, X5, X5
 
@@ -904,7 +904,7 @@ subscalar_loop32:
     JNZ  subscalar_loop32
 
 subscalar_last:
-    VMOVQ X5, (R8)
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
