@@ -135,9 +135,9 @@ deinterleave2_avx_done:
 // AVX1 float shuffles), these do integer ALU work on 256-bit lanes, which
 // requires AVX2 (VPADDD/VPSUBD/VPSRAD/VPSLLD/VPAND/VPOR). They are dispatched
 // from i32_amd64.go gated on the AVX2 CPU feature, with the pure-Go reference as
-// the fallback. Each processes 8 int32 (one YMM) per iteration with a scalar
-// tail. The Go assembler's 3-operand order is dst-last: VPSUBD a, b, c is
-// c = b - a.
+// the fallback. Each processes 8 int32 (one YMM) per iteration. Add and Sub have a
+// scalar tail, MinMax a last block that may overlap the one before it. The Go
+// assembler's 3-operand order is dst-last: VPSUBD a, b, c is c = b - a.
 
 // func addAVX2(dst, a, b []int32)
 TEXT ·addAVX2(SB), NOSPLIT, $0-72

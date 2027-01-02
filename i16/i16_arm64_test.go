@@ -167,9 +167,8 @@ func TestDotNEON_Clamp(t *testing.T) {
 	}
 }
 
-// TestXCorr4NEON_ParityWithGo drives the 4-lag kernel directly, over lengths
-// the dispatcher would never route to it, so a threshold change cannot quietly
-// reduce this to a test of the Go reference against itself.
+// TestXCorr4NEON_ParityWithGo drives the 4-lag kernel directly, so it cannot
+// quietly become a test of the Go reference against itself.
 func TestXCorr4NEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
@@ -213,9 +212,8 @@ func TestXCorr4NEON_ShortWindowIsBounded(t *testing.T) {
 	}
 }
 
-// TestMulQ15NEON_ParityWithGo drives the kernel directly, over lengths the
-// dispatcher would never route to it, so a threshold change cannot quietly
-// reduce this to a test of the Go reference against itself.
+// TestMulQ15NEON_ParityWithGo drives the kernel directly at every length from its
+// floor up, so it cannot quietly become a test of the Go reference against itself.
 func TestMulQ15NEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")

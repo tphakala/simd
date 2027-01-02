@@ -397,9 +397,8 @@ func TestMinAVXVNNIXCorr(t *testing.T) {
 	}
 }
 
-// TestMulQ15AVX2_ParityWithGo drives the kernel directly, over lengths the
-// dispatcher would never route to it, so a threshold change cannot quietly
-// reduce this to a test of the Go reference against itself.
+// TestMulQ15AVX2_ParityWithGo drives the kernel directly at every length from its
+// floor up, so it cannot quietly become a test of the Go reference against itself.
 func TestMulQ15AVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
@@ -692,8 +691,8 @@ func TestTier3AVX2Kernels_AllocFree(t *testing.T) {
 // passes ParityWithGo across the whole sweep and dies here.
 //
 // Neither test detects a pure over-READ, a widened load whose extra lanes never
-// reach the sum. That needs a guard page: TestXCorr_StaysInBounds has one, for the kernel that
-// the host dispatches to.
+// reach the sum. That needs a guard page: TestXCorr_StaysInBounds has one, for the kernel of
+// every tier.
 func TestXCorr4AMD64_LongWindowIsClamped(t *testing.T) {
 	for _, k := range xcorr4Kernels() {
 		t.Run(k.name, func(t *testing.T) {

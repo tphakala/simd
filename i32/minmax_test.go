@@ -10,7 +10,7 @@ import (
 //
 // The interesting cases mirror the other i32 reductions: the int32 sign-bit
 // extremes (MinInt32/MaxInt32), the block-straddling sizes that exercise both
-// the vector body and the scalar tail, and the degenerate length-1 and empty
+// the vector body and the last block, and the degenerate length-1 and empty
 // slices.
 
 // TestMinMaxMatchesOracle checks MinMax against an independent min/max scan
@@ -49,7 +49,7 @@ func TestMinMaxExtremes(t *testing.T) {
 }
 
 // TestMinMaxTailPlacement puts the unique extreme at the last index so the
-// scalar tail (n mod vector-width) must be folded in for the answer to be right.
+// rest (n mod vector-width) must be folded in for the answer to be right.
 // Sizes straddle both the 4-lane (NEON) and 8-lane (AVX) widths.
 func TestMinMaxTailPlacement(t *testing.T) {
 	for _, n := range []int{1, 2, 4, 5, 8, 9, 12, 16, 17, 31, 33, 100, 1023, 1025} {

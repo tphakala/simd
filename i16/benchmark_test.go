@@ -181,16 +181,15 @@ func BenchmarkXCorrGo_480x64(b *testing.B)  { benchmarkXCorr(b, 480, 64, xcorrGo
 
 // Tier-3 benchmarks. These ops are store-bound (far cheaper per element than
 // dot), so the SIMD-vs-Go crossover at small n is what the 8 case exists to
-// measure: 8 is one NEON block and half an AVX2 one, so it sits exactly at the
-// NEON dispatch cut and below the AVX2 one.
+// measure: 8 is the smallest size that the AVX2 kernels, sumNEON and minMaxNEON
+// take. The other NEON kernels start at 4.
 //
 // 240 is a multiple of both vector widths; 8 is a multiple of the NEON width
-// only, which is the previous paragraph's point. 25 and 1003 are deliberate
-// non-multiples of 8 and 16, so the scalar tails are always on the clock (the
-// original XCorr lengths were all multiples of 16 and structurally hid a
-// tail-cost defect; see BenchmarkXCorr_25x64 above). 1000 is a multiple of the
-// NEON width but not the AVX2 one (1000 mod 16 = 8), so it also charges an
-// AVX2 tail.
+// only. 25 and 1003 are deliberate non-multiples of 8 and 16, so the rest
+// behind the last full block is always on the clock (the original XCorr lengths
+// were all multiples of 16 and structurally hid a tail-cost defect; see
+// BenchmarkXCorr_25x64 above). 1000 is a multiple of the NEON width but not the
+// AVX2 one (1000 mod 16 = 8), so it also charges an AVX2 rest.
 //
 // MulQ15 SetBytes counts a + b read and dst written; Abs counts a + dst;
 // MaxAbs counts a.
