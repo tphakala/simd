@@ -36,6 +36,6 @@ func TestRoutes(t *testing.T) {
 		steptest.Check(t, "DotProduct", "AVX2 8 dotAVX2", "DotProd 8 dotSDOT, NEON 8 dotNEON", func(n int) { DotProduct(x[:n], y[:n]) })
 		// All of the AVX-VNNI kernel is new at 64. 65 adds the masked block, and nothing if single elements are all it runs.
 		steptest.Check(t, "DotProductBatch, length", "AVXVNNI 65 dotProduct4AVXVNNI, AVXVNNI 64 dotProduct4AVXVNNI, AVX2 16 dotProduct4AVX2, AVX2 1 dotProduct4AVX2", "DotProd 16 dotProduct4SDOT, DotProd 1 dotProduct4SDOT, NEON 8 dotNEON", func(n int) { DotProductBatch(wide32, rows, y[:n]) })
-		steptest.Check(t, "DotProductBatch, rows", "AVXVNNI 5 dotProduct4AVXVNNI dotAVX2, AVXVNNI 4 dotProduct4AVXVNNI, AVX2 5 dotProduct4AVX2 dotAVX2, AVX2 4 dotProduct4AVX2, AVX2 1 dotAVX2", "DotProd 5 dotProduct4SDOT dotSDOT, DotProd 4 dotProduct4SDOT, DotProd 1 dotSDOT, NEON 1 dotNEON", func(n int) { DotProductBatch(wide32, rows[:n], y[:65]) })
+		steptest.Check(t, "DotProductBatch, rows", "AVXVNNI 5 dotProduct4AVXVNNI dotAVX2, AVXVNNI 4 dotProduct4AVXVNNI, AVX2 5 dotProduct4AVX2 dotAVX2, AVX2 4 dotProduct4AVX2, AVX2 1 dotAVX2", "DotProd 5 dotProduct4SDOT dotSDOT, DotProd 4 dotProduct4SDOT, DotProd 1 dotSDOT, NEON 1 dotNEON", func(n int) { DotProductBatch(wide32, rows[:n], y) })
 	})
 }
