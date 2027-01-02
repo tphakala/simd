@@ -83,15 +83,33 @@ func decodeBytes(code string) (string, error) {
 	return "\n" + x86asm.GoSyntax(inst, 0, nil), nil
 }
 
+// registerCode strips quoted text before looking for line and block comments.
+// Keep actual comments intact for upperStripLine: unlike the x86 ISA scanners,
+// the register check deliberately rejects even a block comment on one line.
+func registerCode(raw string, line int) (string, error) {
+	code := x86NoiseRe.ReplaceAllStringFunc(raw, func(s string) string {
+		switch s[0] {
+		case '"':
+			return `""`
+		case '\'':
+			return `''`
+		default:
+			return s
+		}
+	})
+	return upperStripLine(code, line)
+}
+
 // GoroutineRegisterUses reports every line of the Go assembly source src, written for
 // goarch ("amd64", "arm64" or "arm"), that uses the register holding g as an operand.
 // Writing that register corrupts g: a latent crash that shows up once the function
 // gains a CALL into the runtime or a stack map.
 //
-// Everything from // to the end of a line is ignored, so a comment may name the
-// register. The WORD directives of a line on arm64 and arm, and its BYTE directives on
-// amd64, are decoded, and the disassembly is matched together with the rest of the
-// line. The names matched per goarch are:
+// Text in double-quoted strings and single-quoted characters is ignored, as is
+// everything from an unquoted // to the end of a line. The WORD directives of a
+// line on arm64 and arm, and its BYTE directives on amd64, are decoded, and the
+// disassembly is matched together with the rest of the line. The names matched
+// per goarch are:
 //
 //   - amd64: g, R14 and its low byte R14B. R15, which holds a GOT address only when
 //     dynamically linked, is not reported.
@@ -118,7 +136,7 @@ func GoroutineRegisterUses(goarch, src string) ([]RegisterUse, error) {
 	}
 	var uses []RegisterUse
 	for i, line := range strings.Split(src, "\n") {
-		code, err := upperStripLine(line, i+1)
+		code, err := registerCode(line, i+1)
 		if err != nil {
 			return nil, err
 		}

@@ -19,6 +19,15 @@ func TestGoroutineRegisterUses(t *testing.T) {
 		{"amd64", "MOVQ R140, AX", false},
 		{"amd64", "MOVQ R15, AX", false},
 		{"amd64", "MOVQ R13, BX // BX (not R14) holds pos", false},
+		{"amd64", `DATA ·s+0(SB)/8, $"//"; MOVQ R14, AX`, true},
+		{"amd64", `DATA ·s+0(SB)/8, $"R14"; MOVQ R13, AX`, false},
+		{"amd64", `DATA ·s+0(SB)/8, $"\"//"; MOVQ R14, AX`, true},
+		{"amd64", `DATA ·s+0(SB)/8, $"/* */"; MOVQ R14, AX`, true},
+		{"amd64", `DATA ·s+0(SB)/8, $"BYTE R14"; MOVQ R13, AX`, false},
+		{"amd64", `DATA ·s+0(SB)/8, $"//"; MOVQ R13, AX // R14`, false},
+		{"amd64", `DATA ·s+0(SB)/8, $"//"; BYTE $0x49; BYTE $0x89; BYTE $0xC6`, true},
+		{"amd64", `MOVQ $'g', AX`, false},
+		{"amd64", `MOVQ R13, AX // "/*" R14`, false},
 		{"amd64", "BYTE $0x49; BYTE $0x89; BYTE $0xC6 // MOVQ AX, R14", true},
 		{"amd64", "BYTE $0x41; BYTE $0x89; BYTE $0xC6 // MOVL AX, R14", true},
 		{"amd64", "BYTE $0xC4; BYTE $0x42; BYTE $0x78; BYTE $0xF2; BYTE $0xF1 // ANDNL R9, AX, R14", true},
@@ -39,6 +48,9 @@ func TestGoroutineRegisterUses(t *testing.T) {
 		{"arm64", "WORD $0xAA0103E0", false}, // decodes to mov x0, x1
 		{"arm64", "MOVD WORD_OFF(R0), R1 // was WORD $0x9100079C", false},
 		{"arm64", "MOVD R2, R0 // R28 holds g, not used here", false},
+		{"arm64", `DATA ·s+0(SB)/8, $"//"; MOVD R28, R0`, true},
+		{"arm64", `DATA ·s+0(SB)/8, $"R28"; MOVD R1, R0`, false},
+		{"arm64", `DATA ·s+0(SB)/8, $"//"; WORD $0x9100079C`, true},
 
 		{"arm", "MOVW R(10), R0", true},
 		{"arm", "MOVW R ( 10 ), R0", true},
@@ -55,6 +67,9 @@ func TestGoroutineRegisterUses(t *testing.T) {
 		{"arm", "MOVM.IA [R0-R3], (R1)", false},
 		{"arm", "MOVW R1, R0", false},
 		{"arm", "MOVW R1, R0 // g lives in R10", false},
+		{"arm", `DATA ·s+0(SB)/8, $"//"; MOVW R(10), R0`, true},
+		{"arm", `DATA ·s+0(SB)/8, $"R10"; MOVW R1, R0`, false},
+		{"arm", `DATA ·s+0(SB)/8, $"//"; WORD $0xE1A0A000`, true},
 	}
 	for _, c := range cases {
 		// The fixture's line sits on line 2 behind leading tabs, so the case also
@@ -104,6 +119,9 @@ func TestGoroutineRegisterUsesUnreadable(t *testing.T) {
 		{"amd64", "QUAD $0x00C68949", "QUAD is not decoded"},
 		{"arm64", "WORD $(0x91000000 | 0x79C)", "operand "},
 		{"arm64", "/* a // b */ MOVD R1, R28", "block comments"},
+		{"amd64", `DATA ·s+0(SB)/8, $"//"; /* a */ MOVQ R14, AX`, "block comments"},
+		{"arm64", `DATA ·s+0(SB)/8, $"//"; /* a */ MOVD R28, R0`, "block comments"},
+		{"arm", `DATA ·s+0(SB)/8, $"//"; /* a */ MOVW R(10), R0`, "block comments"},
 	} {
 		uses, err := GoroutineRegisterUses(c.goarch, "\n"+c.line+"\n")
 		if err == nil || !strings.HasPrefix(err.Error(), "line 2: "+c.reason) {
