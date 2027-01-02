@@ -268,7 +268,7 @@ func dotProduct4AVX2(res []int32, r0, r1, r2, r3, vec []int8)
 // like dotProduct4AVX2, but fuses the widen-multiply-accumulate with VPDPBUSD
 // (AVX-VNNI). VPDPBUSD is unsigned x signed, so each row byte is biased to
 // unsigned (row XOR 0x80 = row + 128) and the shared 128*sum(vec) is subtracted
-// back off per row; sum(vec) is accumulated in-kernel over the same VNNI prefix.
+// back off per row; sum(vec) is accumulated in-kernel over the same blocks.
 // res must have len >= 4.
 //
 //go:noescape
@@ -311,7 +311,7 @@ func sumAbsAVX2(a []int8) int32
 func sadAVX2(a, b []int8) int32
 
 // Quantization dispatch (Part of #132). The AVX2 kernels take blocks of 16, 8 and 8 elements and
-// start at half a block; shorter slices use the pure-Go reference. Requantize also routes
+// start at half a block, which is a correctness floor like the ones above. Requantize also routes
 // out-of-contract inputs (multiplier == math.MinInt32, or shift outside [-31, 30]) to Go, since the
 // kernel assumes the sane domain.
 const (

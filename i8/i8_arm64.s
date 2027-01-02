@@ -191,12 +191,10 @@ toi32_done:
 // processing 64 int8 per iteration: SADDLP folds each 16 int8 to 8 int16 into a
 // fresh temporary (V4..V7), SADALP accumulates those into one of four parallel
 // int32 chains, a 16-wide cleanup loop folds the (n mod 64)/16 residual blocks,
-// and ADDV reduces to a scalar. The widening is exact and int32 accumulation wraps and is associative, so the
-// four-way split and the reduction order are bit-identical to sumGo. Measured
-// roughly -20% at n=1024 and -24% at n=4096 on Cortex-A76 against an
-// alignment-matched baseline (#283); the win comes from the 64-wide unroll, so
-// below it the 16-wide path dominates and is alignment-sensitive as before,
-// leaving small-to-medium n unchanged in character.
+// and ADDV reduces to a scalar. The widening is exact and int32 accumulation wraps
+// and is associative, so the four-way split and the reduction order are
+// bit-identical to sumGo. The 64-wide unroll takes 20% less time at n=1024 and 24%
+// less at n=4096 on a Cortex-A76 (#283).
 TEXT ·sumNEON(SB), NOSPLIT, $0-28
     MOVD a_base+0(FP), R1
     MOVD a_len+8(FP), R3
@@ -926,10 +924,7 @@ sad_reduce:
 
 // -----------------------------------------------------------------------------
 // Quantization kernels (Part of #132). All three are baseline NEON (ASIMD) and
-// gate on hasNEON. The elements behind the last full block are taken by a block
-// that ends with the slice, and a shorter call, where the dispatch lets one in, by
-// smaller blocks that overlap the same way (dst and src have distinct element types
-// and cannot alias, so the re-store of identical values is safe). Every new vector op is hand-encoded as
+// gate on hasNEON. Every vector op is hand-encoded as
 // WORD with its decoded GNU mnemonic; TestArm64WordEncodings cross-checks each.
 // -----------------------------------------------------------------------------
 
@@ -994,7 +989,6 @@ quant_loop16:
     SUB  $1, R4
     CBNZ R4, quant_loop16
 
-quant_tail:
     AND  $15, R3, R5           // n % 16
     CBZ  R5, quant_done
     SUB  $16, R3, R6           // n - 16
@@ -1114,6 +1108,27 @@ dequant_tail:
 dequant_done:
     RET
 
+// REQUANT8 turns the 8 accumulators in V0 and V1 into 8 int8 in the low half of V0. V4 to V7 hold
+// multiplier, left, -right and zeroPoint. Clobbers V16 and V17.
+#define REQUANT8 \
+    WORD $0x4EA54400 \ // SSHL V0.4S, V0.4S, V5.4S (x = acc << left)
+    WORD $0x4EA54421 \ // SSHL V1.4S, V1.4S, V5.4S
+    WORD $0x6EA4B400 \ // SQRDMULH V0.4S, V0.4S, V4.4S (y = SRDHM)
+    WORD $0x6EA4B421 \ // SQRDMULH V1.4S, V1.4S, V4.4S
+    WORD $0x4E261C10 \ // AND V16.16B, V0.16B, V6.16B (y & shiftVec)
+    WORD $0x4E261C31 \ // AND V17.16B, V1.16B, V6.16B
+    WORD $0x4F210610 \ // SSHR V16.4S, V16.4S, #31 (fixup)
+    WORD $0x4F210631 \ // SSHR V17.4S, V17.4S, #31
+    WORD $0x4EB00C00 \ // SQADD V0.4S, V0.4S, V16.4S (y + fixup)
+    WORD $0x4EB10C21 \ // SQADD V1.4S, V1.4S, V17.4S
+    WORD $0x4EA65400 \ // SRSHL V0.4S, V0.4S, V6.4S (rounding >> right)
+    WORD $0x4EA65421 \ // SRSHL V1.4S, V1.4S, V6.4S
+    WORD $0x4EA70C00 \ // SQADD V0.4S, V0.4S, V7.4S (+ zeroPoint)
+    WORD $0x4EA70C21 \ // SQADD V1.4S, V1.4S, V7.4S
+    WORD $0x0E614800 \ // SQXTN V0.4H, V0.4S (narrow-saturate)
+    WORD $0x4E614820 \ // SQXTN2 V0.8H, V1.4S
+    WORD $0x0E214800 // SQXTN V0.8B, V0.8H
+
 // func requantizeNEON(dst []int8, acc []int32, multiplier int32, shift int, zeroPoint int8)
 // The gemmlowp double-rounding epilogue, 8 lanes/iteration. left = max(shift,0)
 // feeds SSHL; -right = min(shift,0) feeds SRSHL. SQRDMULH is exactly SRDHM
@@ -1145,28 +1160,11 @@ TEXT ·requantizeNEON(SB), NOSPLIT, $0-65
 
 requant_loop8:
     VLD1.P 32(R1), [V0.S4, V1.S4]  // 8 int32
-    WORD $0x4EA54400             // SSHL V0.4S, V0.4S, V5.4S    (x = acc << left)
-    WORD $0x4EA54421             // SSHL V1.4S, V1.4S, V5.4S
-    WORD $0x6EA4B400             // SQRDMULH V0.4S, V0.4S, V4.4S  (y = SRDHM)
-    WORD $0x6EA4B421             // SQRDMULH V1.4S, V1.4S, V4.4S
-    WORD $0x4E261C10             // AND V16.16B, V0.16B, V6.16B   (y & shiftVec)
-    WORD $0x4E261C31             // AND V17.16B, V1.16B, V6.16B
-    WORD $0x4F210610             // SSHR V16.4S, V16.4S, #31      (fixup)
-    WORD $0x4F210631             // SSHR V17.4S, V17.4S, #31
-    WORD $0x4EB00C00             // SQADD V0.4S, V0.4S, V16.4S    (y + fixup)
-    WORD $0x4EB10C21             // SQADD V1.4S, V1.4S, V17.4S
-    WORD $0x4EA65400             // SRSHL V0.4S, V0.4S, V6.4S     (rounding >> right)
-    WORD $0x4EA65421             // SRSHL V1.4S, V1.4S, V6.4S
-    WORD $0x4EA70C00             // SQADD V0.4S, V0.4S, V7.4S     (+ zeroPoint)
-    WORD $0x4EA70C21             // SQADD V1.4S, V1.4S, V7.4S
-    WORD $0x0E614800             // SQXTN V0.4H, V0.4S            (narrow-saturate)
-    WORD $0x4E614820             // SQXTN2 V0.8H, V1.4S
-    WORD $0x0E214800             // SQXTN V0.8B, V0.8H
+    REQUANT8
     VST1.P [V0.B8], 8(R0)       // 8 int8
     SUB  $1, R4
     CBNZ R4, requant_loop8
 
-requant_tail:
     AND  $7, R3, R5            // n % 8
     CBZ  R5, requant_done
     SUB  $8, R3, R6           // n - 8
@@ -1176,23 +1174,7 @@ requant_tail:
     MOVD dst_base+0(FP), R0
     ADD  R6, R0, R0         // &dst[n-8]
     VLD1 (R1), [V0.S4, V1.S4]
-    WORD $0x4EA54400             // SSHL V0.4S, V0.4S, V5.4S
-    WORD $0x4EA54421             // SSHL V1.4S, V1.4S, V5.4S
-    WORD $0x6EA4B400             // SQRDMULH V0.4S, V0.4S, V4.4S
-    WORD $0x6EA4B421             // SQRDMULH V1.4S, V1.4S, V4.4S
-    WORD $0x4E261C10             // AND V16.16B, V0.16B, V6.16B
-    WORD $0x4E261C31             // AND V17.16B, V1.16B, V6.16B
-    WORD $0x4F210610             // SSHR V16.4S, V16.4S, #31
-    WORD $0x4F210631             // SSHR V17.4S, V17.4S, #31
-    WORD $0x4EB00C00             // SQADD V0.4S, V0.4S, V16.4S
-    WORD $0x4EB10C21             // SQADD V1.4S, V1.4S, V17.4S
-    WORD $0x4EA65400             // SRSHL V0.4S, V0.4S, V6.4S
-    WORD $0x4EA65421             // SRSHL V1.4S, V1.4S, V6.4S
-    WORD $0x4EA70C00             // SQADD V0.4S, V0.4S, V7.4S
-    WORD $0x4EA70C21             // SQADD V1.4S, V1.4S, V7.4S
-    WORD $0x0E614800             // SQXTN V0.4H, V0.4S
-    WORD $0x4E614820             // SQXTN2 V0.8H, V1.4S
-    WORD $0x0E214800             // SQXTN V0.8B, V0.8H
+    REQUANT8
     VST1 [V0.B8], (R0)
 
 requant_done:
@@ -1205,23 +1187,7 @@ requant_halves:
     SUB  $4, R6
     FMOVQ (R1), F0
     FMOVQ -16(R5), F1
-    WORD $0x4EA54400             // SSHL V0.4S, V0.4S, V5.4S
-    WORD $0x4EA54421             // SSHL V1.4S, V1.4S, V5.4S
-    WORD $0x6EA4B400             // SQRDMULH V0.4S, V0.4S, V4.4S
-    WORD $0x6EA4B421             // SQRDMULH V1.4S, V1.4S, V4.4S
-    WORD $0x4E261C10             // AND V16.16B, V0.16B, V6.16B
-    WORD $0x4E261C31             // AND V17.16B, V1.16B, V6.16B
-    WORD $0x4F210610             // SSHR V16.4S, V16.4S, #31
-    WORD $0x4F210631             // SSHR V17.4S, V17.4S, #31
-    WORD $0x4EB00C00             // SQADD V0.4S, V0.4S, V16.4S
-    WORD $0x4EB10C21             // SQADD V1.4S, V1.4S, V17.4S
-    WORD $0x4EA65400             // SRSHL V0.4S, V0.4S, V6.4S
-    WORD $0x4EA65421             // SRSHL V1.4S, V1.4S, V6.4S
-    WORD $0x4EA70C00             // SQADD V0.4S, V0.4S, V7.4S
-    WORD $0x4EA70C21             // SQADD V1.4S, V1.4S, V7.4S
-    WORD $0x0E614800             // SQXTN V0.4H, V0.4S
-    WORD $0x4E614820             // SQXTN2 V0.8H, V1.4S
-    WORD $0x0E214800             // SQXTN V0.8B, V0.8H
+    REQUANT8
     FMOVS F0, (R0)
     VST1 V0.S[1], (R6)
     RET

@@ -277,9 +277,11 @@ func TestClamp(t *testing.T) {
 		src := genI8(n, 17)
 		got := make([]int8, n)
 		want := make([]int8, n)
-		Clamp(got, src, -20, 20)
-		clampGo(want, src, -20, 20)
-		assertI8Eq(t, "Clamp", n, got, want)
+		for _, hi := range []int8{20, -40} { // lo > hi: every element maps to hi
+			Clamp(got, src, -20, hi)
+			clampGo(want, src, -20, hi)
+			assertI8Eq(t, "Clamp", n, got, want)
+		}
 	}
 }
 

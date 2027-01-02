@@ -6,7 +6,7 @@ import "github.com/tphakala/simd/cpu"
 
 // minNEON8 is half a block of the kernels, which take 16 int8 (one .16B register) at a time, and the
 // whole block of ToInt32, which widens 8. Shorter slices use the pure-Go reference. It is a correctness
-// floor: the kernels take the last 8 elements as one load that ends with the slice.
+// floor for all of them but ToInt32: they take the last 8 elements as one load that ends with the slice.
 const minNEON8 = 8
 
 // hasDotProd selects the SDOT DotProduct kernel. FEAT_DotProd is a NEON
@@ -261,11 +261,11 @@ func sumAbsNEON(a []int8) int32
 //go:noescape
 func sadNEON(a, b []int8) int32
 
-// Quantization dispatch (Part of #132). The NEON kernels take blocks of 16, 8 and 8 elements.
-// Quantize and Requantize start at 4; shorter slices use the pure-Go reference. Dequantize
-// needs a whole one: on a Cortex-A72 two halves take 34 ns for 4 elements, against 28 in Go. Requantize
-// also routes out-of-contract inputs (multiplier == math.MinInt32, or shift outside [-31, 30]) to Go,
-// since the kernel assumes the sane domain.
+// Quantization dispatch (Part of #132). The NEON kernels take blocks of 16, 8 and 8 elements. The
+// minimum lengths are correctness floors like minNEON8: the last 4 or 8 elements are one load. Dequantize
+// has no path for less than a block of 8, because on a Cortex-A72 two halves take 34 ns for 4 elements,
+// against 28 in Go. Requantize also routes out-of-contract inputs (multiplier == math.MinInt32, or shift
+// outside [-31, 30]) to Go, since the kernel assumes the sane domain.
 const (
 	minNEONQuant   = 4
 	minNEONDequant = 8

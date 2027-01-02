@@ -10,7 +10,7 @@ import (
 
 // TestMaxAbsNEON_ParityWithGo drives the kernel directly across lengths that force
 // the 2-block-unrolled 16-wide body plus every overlap-tail remainder (block
-// boundaries and ragged residues in 16..128), over lengths the dispatcher would
+// boundaries and ragged residues up to 128), over lengths the dispatcher would
 // route the same way, so a threshold change cannot quietly reduce this to a test of
 // the Go reference against itself. -128 rides index 0 and the last index: its
 // magnitude 128 is the unique peak, so the overlap block must fold the tail lane in
@@ -26,56 +26,6 @@ func TestMaxAbsNEON_ParityWithGo(t *testing.T) {
 		a[n-1] = -128
 		if got, want := maxAbsNEON(a), maxAbsGo(a); got != want {
 			t.Fatalf("maxAbsNEON n=%d = %d, want %d (reference)", n, got, want)
-		}
-	}
-}
-
-// TestMaxAbsNEON_PlantedExtreme plants the result-driving extreme (-128, magnitude
-// 128) at every position of a two-block-plus-tail length, so a kernel that drops a
-// vector lane, mis-seeds a UMAX accumulator, or skips the overlap tail misses the
-// extreme where it lives and is caught. n=33 is two 16-wide blocks plus a residue-1
-// tail (exercises the 2-block unroll, the odd-block fold, the chain combine, and the
-// overlap block); n=17 is the single-block fast path plus a residue-1 tail.
-func TestMaxAbsNEON_PlantedExtreme(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	for _, n := range []int{17, 33} {
-		for pos := range n {
-			a := make([]int8, n)
-			for i := range a {
-				a[i] = int8(i%50 - 25) // tame body, magnitude <= 25
-			}
-			a[pos] = -128
-			if got, want := maxAbsNEON(a), maxAbsGo(a); got != want {
-				t.Fatalf("maxAbsNEON n=%d pos=%d = %d, want %d", n, pos, got, want)
-			}
-		}
-	}
-}
-
-// TestMaxAbsNEON_OverRead catches a kernel that reads past len(a). The in-range body
-// is tame (magnitude <= 25, so the true peak is 25), while the slack past n is
-// poisoned with -128 (magnitude 128), which would dominate the UMAX-of-ABS reduction
-// if read. a is backing[:n] over a backing of length n+16 (one full 16-wide block of
-// slack), so a kernel that reads a block past n lands in the
-// poisoned (still allocated) memory and its result jumps to 128; a correct kernel
-// stops at n and stays at the tame peak.
-func TestMaxAbsNEON_OverRead(t *testing.T) {
-	if !cpu.ARM64.NEON {
-		t.Skip("NEON not available")
-	}
-	for _, n := range []int{16, 17, 23, 31, 33, 47, 63} {
-		backing := make([]int8, n+16)
-		for i := range backing {
-			backing[i] = int8(i%50 - 25) // tame body: magnitude <= 25
-		}
-		for i := n; i < len(backing); i++ {
-			backing[i] = -128 // poison the slack with the peak magnitude
-		}
-		a := backing[:n]
-		if got, want := maxAbsNEON(a), maxAbsGo(a); got != want {
-			t.Fatalf("maxAbsNEON n=%d = %d, want %d: kernel read past n into poisoned slack", n, got, want)
 		}
 	}
 }

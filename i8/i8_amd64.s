@@ -33,6 +33,17 @@
 // reference modulo 2^32. Intermediate products never overflow an int32 lane
 // (|int8 * int8| <= 16384).
 
+// LASTMASK sets the last n % 8 of 8 bytes of mask, for n in CX, and clears the ones in front.
+// The shift is 64 - 8*(n%8), modulo 64. Clobbers AX and DX.
+#define LASTMASK(mask) \
+    MOVQ CX, DX \
+    SHLQ $3, CX \
+    NEGQ CX \
+    MOVQ $-1, AX \
+    SHLQ CX, AX \
+    MOVQ DX, CX \
+    VMOVQ AX, mask
+
 // func addSatAVX2(dst, a, b []int8)
 TEXT ·addSatAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_base+0(FP), DX
@@ -157,7 +168,6 @@ toi16_loop16:
     JNZ  toi16_loop16
 
     // The last 16 elements, when n is not a multiple of 16.
-toi16_remainder:
     TESTQ $15, CX
     JZ   toi16_done
     MOVQ src_base+24(FP), SI   // reload src base (SI advanced past the last block)
@@ -200,7 +210,6 @@ toi32_loop8:
     JNZ  toi32_loop8
 
     // The last 8 elements, when n is not a multiple of 8.
-toi32_remainder:
     TESTQ $7, CX
     JZ   toi32_done
     MOVQ src_base+24(FP), SI   // reload src base
@@ -236,16 +245,9 @@ TEXT ·sumAVX2(SB), NOSPLIT, $0-28
     VPXOR Y5, Y5, Y5
     VPSUBW Y4, Y5, Y3          // Y3 = 0 - (-1) = +1 per int16 lane
 
-    // The last n % 8 elements: a block of 8 that ends with them, and zeros for the elements in front.
-    TESTQ $7, CX
+    TESTQ $7, CX               // the last n % 8 elements
     JZ   sum_block8
-    MOVQ CX, R8
-    SHLQ $3, CX
-    NEGQ CX                    // a shift by 64 - 8*(n%8), modulo 64
-    MOVQ $-1, AX
-    SHLQ CX, AX
-    MOVQ R8, CX
-    VMOVQ AX, X7
+    LASTMASK(X7)
     VMOVQ -8(SI)(CX*1), X0
     VPAND X7, X0, X0
     VPMOVSXBW X0, X0
@@ -296,16 +298,9 @@ TEXT ·dotAVX2(SB), NOSPLIT, $0-52
 
     VPXOR Y2, Y2, Y2           // int32 accumulator = 0
 
-    // The last n % 8 elements: a block of 8 that ends with them, and zeros for the elements in front.
-    TESTQ $7, CX
+    TESTQ $7, CX               // the last n % 8 elements
     JZ   dot_block8
-    MOVQ CX, R8
-    SHLQ $3, CX
-    NEGQ CX                    // a shift by 64 - 8*(n%8), modulo 64
-    MOVQ $-1, AX
-    SHLQ CX, AX
-    MOVQ R8, CX
-    VMOVQ AX, X7
+    LASTMASK(X7)
     VMOVQ -8(SI)(CX*1), X0
     VPAND X7, X0, X0           // a product with zero is zero
     VPMOVSXBW X0, X0
@@ -358,12 +353,11 @@ TEXT ·minMaxAVX2(SB), NOSPLIT, $0-26
     MOVQ a_base+0(FP), SI
     MOVQ a_len+8(FP), CX
 
-    CMPQ CX, $32
-    JLT  mm_halves
+    MOVQ CX, AX
+    SHRQ $5, AX                // AX = full 32-byte blocks
+    JZ   mm_halves
     VMOVDQU (SI), Y0           // min acc = block 0
     VMOVDQU (SI), Y1           // max acc = block 0
-    MOVQ CX, AX
-    SHRQ $5, AX                // AX = full 32-byte blocks (>=1)
     DECQ AX                    // blocks remaining after block 0
     JZ   mm_overlap
     LEAQ 32(SI), DI            // working ptr at block 1
@@ -387,9 +381,13 @@ mm_overlap:
     VPMAXSB Y2, Y1, Y1
 
 mm_reduce:
-    // Fold the 256-bit min accumulator to one byte.
     VEXTRACTI128 $1, Y0, X3
-    VPMINSB X3, X0, X0         // 16 bytes
+    VPMINSB X3, X0, X0
+    VEXTRACTI128 $1, Y1, X3
+    VPMAXSB X3, X1, X1
+
+mm_reduce16:
+    // Fold the 16 bytes of the min accumulator to one.
     VPSRLDQ $8, X0, X3
     VPMINSB X3, X0, X0         // 8 bytes
     VPSRLDQ $4, X0, X3
@@ -400,9 +398,7 @@ mm_reduce:
     VPMINSB X3, X0, X0         // 1 byte
     VMOVQ X0, AX               // AL = running min
 
-    // Fold the 256-bit max accumulator to one byte.
-    VEXTRACTI128 $1, Y1, X3
-    VPMAXSB X3, X1, X1
+    // Fold the 16 bytes of the max accumulator to one.
     VPSRLDQ $8, X1, X3
     VPMAXSB X3, X1, X1
     VPSRLDQ $4, X1, X3
@@ -420,19 +416,19 @@ mm_done:
     RET
 
 mm_halves:
-    // 8 to 31 elements: two blocks of 16, or of 8, that overlap fill one of 32.
+    // 8 to 31 elements: two blocks of 16 that overlap, or two of 8 that fill one of 16.
     CMPQ CX, $16
     JLT  mm_halves8
-    VMOVDQU (SI), X0
-    VINSERTI128 $1, -16(SI)(CX*1), Y0, Y0
-    VMOVDQA Y0, Y1
-    JMP  mm_reduce
+    VMOVDQU (SI), X2
+    VMOVDQU -16(SI)(CX*1), X3
+    VPMINSB X3, X2, X0
+    VPMAXSB X3, X2, X1
+    JMP  mm_reduce16
 mm_halves8:
     VMOVQ (SI), X0
     VPINSRQ $1, -8(SI)(CX*1), X0, X0
-    VINSERTI128 $1, X0, Y0, Y0
-    VMOVDQA Y0, Y1
-    JMP  mm_reduce
+    VMOVDQA X0, X1
+    JMP  mm_reduce16
 
 // func minAVX2(dst, a, b []int8)
 // Element-wise signed min: VPMINSB.
@@ -702,13 +698,10 @@ TEXT ·maxAbsAVX2(SB), NOSPLIT, $0-32
     MOVQ a_base+0(FP), SI
     MOVQ a_len+8(FP), CX
 
-    CMPQ CX, $32
-    JLT  maxabs_halves
-    VPXOR Y0, Y0, Y0           // unsigned-max accumulator = 0
-
     MOVQ CX, AX
     SHRQ $5, AX                // AX = n / 32
-    JZ   maxabs_reduce
+    JZ   maxabs_halves
+    VPXOR Y0, Y0, Y0           // unsigned-max accumulator = 0
 
 maxabs_loop32:
     VPABSB (SI), Y1            // |a| as unsigned bytes
@@ -728,6 +721,8 @@ maxabs_loop32:
 maxabs_reduce:
     VEXTRACTI128 $1, Y0, X1
     VPMAXUB X1, X0, X0         // fold 32 -> 16 bytes
+
+maxabs_reduce16:
     VPSRLDQ $8, X0, X1
     VPMAXUB X1, X0, X0         // 8 bytes
     VPSRLDQ $4, X0, X1
@@ -745,18 +740,18 @@ maxabs_done:
     RET
 
 maxabs_halves:
-    // 8 to 31 elements: two blocks of 16, or of 8, that overlap fill one of 32.
+    // 8 to 31 elements: two blocks of 16 that overlap, or two of 8 that fill one of 16.
     CMPQ CX, $16
     JLT  maxabs_halves8
     VPABSB (SI), X0
     VPABSB -16(SI)(CX*1), X1
-    VINSERTI128 $1, X1, Y0, Y0
-    JMP  maxabs_reduce
+    VPMAXUB X1, X0, X0
+    JMP  maxabs_reduce16
 maxabs_halves8:
     VMOVQ (SI), X0
     VPINSRQ $1, -8(SI)(CX*1), X0, X0
-    VPABSB X0, X0              // clears the upper half, which cannot raise the maximum
-    JMP  maxabs_reduce
+    VPABSB X0, X0
+    JMP  maxabs_reduce16
 
 // func absDiffAVX2(dst, a, b []int8)
 // Saturating absolute difference clamped to [0, 127]: |a-b| = max(saturating
@@ -925,16 +920,9 @@ TEXT ·sumAbsAVX2(SB), NOSPLIT, $0-28
     VPXOR Y0, Y0, Y0           // zero (PSADBW reference)
     VPXOR Y2, Y2, Y2           // u64 accumulator
 
-    // The last n % 8 elements: a block of 8 that ends with them, and zeros for the elements in front.
-    TESTQ $7, CX
+    TESTQ $7, CX               // the last n % 8 elements
     JZ   sumabs_block16
-    MOVQ CX, R8
-    SHLQ $3, CX
-    NEGQ CX                    // a shift by 64 - 8*(n%8), modulo 64
-    MOVQ $-1, AX
-    SHLQ CX, AX
-    MOVQ R8, CX
-    VMOVQ AX, X7
+    LASTMASK(X7)
     VMOVQ -8(SI)(CX*1), X1
     VPAND X7, X1, X1
     VPABSB X1, X1
@@ -996,16 +984,9 @@ TEXT ·sadAVX2(SB), NOSPLIT, $0-52
     VPSLLW $7, Y4, Y4          // 0x0101<<7 = 0x8080 per word -> 0x80 per byte
     VPXOR Y2, Y2, Y2           // u64 accumulator
 
-    // The last n % 8 elements: a block of 8 that ends with them, and zeros for the elements in front.
-    TESTQ $7, CX
+    TESTQ $7, CX               // the last n % 8 elements
     JZ   sad_block16
-    MOVQ CX, R8
-    SHLQ $3, CX
-    NEGQ CX                    // a shift by 64 - 8*(n%8), modulo 64
-    MOVQ $-1, AX
-    SHLQ CX, AX
-    MOVQ R8, CX
-    VMOVQ AX, X7
+    LASTMASK(X7)
     VMOVQ -8(SI)(CX*1), X0
     VMOVQ -8(DI)(CX*1), X1
     VPAND X7, X0, X0
@@ -1068,11 +1049,7 @@ sad_reduce:
 
 // -----------------------------------------------------------------------------
 // Quantization kernels (Part of #132). All three are AVX2 and gate on hasAVX2
-// in i8_amd64.go. The elements behind the last full block are taken by a block
-// that ends with the slice, and a call shorter than a block by two halves (dst and
-// src have distinct element types and cannot alias, so the re-store of identical
-// values is safe). The Go assembler's 3-operand AVX order is dst-last. No
-// hand-encoded directives; every mnemonic is assembler-native.
+// in i8_amd64.go. No hand-encoded directives; every mnemonic is assembler-native.
 // -----------------------------------------------------------------------------
 
 // func quantizeAVX2(dst []int8, src []float32, scale float32, zeroPoint int8)
@@ -1203,7 +1180,6 @@ dequant_loop8:
     DECQ AX
     JNZ  dequant_loop8
 
-dequant_tail:
     ANDQ $7, CX                   // n % 8
     JZ   dequant_done
     MOVQ src_base+24(FP), SI
@@ -1399,16 +1375,9 @@ TEXT ·dotProduct4AVX2(SB), NOSPLIT, $0-144
 
     CMPQ CX, $8
     JLT  b4_short
-    // The last n % 8 elements: a block of 8 that ends with them, and zeros for the elements in front.
-    TESTQ $7, CX
+    TESTQ $7, CX               // the last n % 8 elements
     JZ   b4_block8
-    MOVQ CX, DX
-    SHLQ $3, CX
-    NEGQ CX                    // a shift by 64 - 8*(n%8), modulo 64
-    MOVQ $-1, AX
-    SHLQ CX, AX
-    MOVQ DX, CX
-    VMOVQ AX, X7
+    LASTMASK(X7)
     VMOVQ -8(SI)(CX*1), X0
     VPAND X7, X0, X0           // a product with zero is zero
     VPMOVSXBW X0, X0
@@ -1595,16 +1564,9 @@ TEXT ·dotProduct4AVXVNNI(SB), NOSPLIT, $0-144
 
     CMPQ CX, $8
     JLT  b4vnni_short
-    // The last n % 8 elements: a block of 8 that ends with them, and zeros for the elements in front.
-    TESTQ $7, CX
+    TESTQ $7, CX               // the last n % 8 elements
     JZ   b4vnni_block16
-    MOVQ CX, DX
-    SHLQ $3, CX
-    NEGQ CX                    // a shift by 64 - 8*(n%8), modulo 64
-    MOVQ $-1, AX
-    SHLQ CX, AX
-    MOVQ DX, CX
-    VMOVQ AX, X8
+    LASTMASK(X8)
     VMOVQ -8(SI)(CX*1), X0
     VPAND X8, X0, X0           // a product with zero is zero
     BYTE $0xC4; BYTE $0xE2; BYTE $0x41; BYTE $0x50; BYTE $0xE8  // vpdpbusd X5, X7, X0 (sum vec)

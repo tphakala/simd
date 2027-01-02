@@ -19,10 +19,6 @@ import (
 // must reach the overlap check, skipping the no-op foldpairs, so the tail still
 // runs), plus larger ragged
 // sizes that exercise the odd-block and pairs paths.
-//
-// minMaxNEON is called directly (not via the public MinMax) so the kernel runs on
-// exactly these lengths instead of being routed to the Go reference below the
-// dispatch floor of 8, which is a correctness floor: the kernel loads the last 8 elements.
 func TestMinMaxNEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")

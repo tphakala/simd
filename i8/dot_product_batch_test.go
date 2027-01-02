@@ -27,10 +27,9 @@ func naiveDotProductBatch(rows [][]int8, vec []int8) []int32 {
 // behind a block of 32, and checks every result against the independent oracle.
 // Full-length rows keep every group on the 4-row kernel.
 func TestDotProductBatch(t *testing.T) {
-	vecLens := append(slices.Clone(lengths[:34]), 63, 64, 95, 100, 256)
 	rowCounts := []int{0, 1, 2, 3, 4, 5, 7, 8, 9, 16, 17}
 	seed := uint32(0)
-	for _, vl := range vecLens {
+	for _, vl := range lengths {
 		for _, nr := range rowCounts {
 			seed++
 			vec := genI8(vl, seed)
