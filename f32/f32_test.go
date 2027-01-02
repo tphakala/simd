@@ -459,16 +459,21 @@ func TestExpAccuracy(t *testing.T) {
 	}
 }
 
-// TestActivationsKeepNaN checks that a NaN gives a NaN in every lane of a vector and in the loop for single
+// TestNaNGivesNaN checks that a NaN gives a NaN in every lane of a vector and in the loop for single
 // elements, and that no other element becomes one.
-func TestActivationsKeepNaN(t *testing.T) {
+func TestNaNGivesNaN(t *testing.T) {
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
 		for _, f := range []struct {
 			name string
 			fn   func(dst, src []float32)
-		}{{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}} {
-			for n := 1; n <= 9; n++ { // one AVX2 block and one element more
+		}{
+			{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}, {"ReLU", ReLU},
+			{"Clamp", func(dst, src []float32) { Clamp(dst, src, -1, 1) }},
+			{"ClampScale", func(dst, src []float32) { ClampScale(dst, src, -1, 1, 2) }},
+			{"Log10Floored", func(dst, src []float32) { Log10Floored(dst, src, 1e-3) }},
+		} {
+			for n := 1; n <= 17; n++ { // one AVX-512 block and one element more
 				for at := range n {
 					src, dst := make([]float32, n), make([]float32, n)
 					src[at] = float32(math.NaN())

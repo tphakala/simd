@@ -286,7 +286,7 @@ func reluGo(dst, src []Float16) {
 	}
 	_ = src[len(dst)-1]
 	for i := range dst {
-		if src[i]&0x8000 != 0 { // negative (sign bit set)
+		if src[i] >= fp16SignMask && src[i] <= fp16SignMask|fp16Infinity { // -0 to -Inf; a NaN stays
 			dst[i] = 0
 		} else {
 			dst[i] = src[i]

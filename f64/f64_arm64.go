@@ -777,7 +777,7 @@ func sigmoid64(dst, src []float64) {
 
 func relu64(dst, src []float64) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		reluNEON64(dst, src)
 		return
 	}
@@ -786,7 +786,7 @@ func relu64(dst, src []float64) {
 
 func clampScale64(dst, src []float64, minVal, maxVal, scale float64) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		clampScaleNEON64(dst, src, minVal, maxVal, scale)
 		return
 	}

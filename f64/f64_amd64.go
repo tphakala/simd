@@ -818,7 +818,7 @@ func sigmoid64(dst, src []float64) {
 }
 
 func relu64(dst, src []float64) {
-	if hasAVX && len(dst) >= minAVXElements {
+	if hasAVX {
 		reluAVX(dst, src)
 		return
 	}
@@ -829,7 +829,7 @@ func relu64(dst, src []float64) {
 func reluAVX(dst, src []float64)
 
 func clampScale64(dst, src []float64, minVal, maxVal, scale float64) {
-	if hasAVX && len(dst) >= minAVXElements && len(src) >= minAVXElements {
+	if hasAVX {
 		clampScaleAVX(dst, src, minVal, maxVal, scale)
 		return
 	}

@@ -97,8 +97,8 @@ func TestLogWideLoopMatchesBlocks(t *testing.T) {
 	}
 }
 
-// TestActivationsMatchBlocks covers Sigmoid, Tanh and Exp, which have no 8 lane loop, next to NaN and
-// around the values where a clamp or the scaling changes the result.
+// TestActivationsMatchBlocks covers kernels that have no 8 lane loop, next to NaN and around the
+// values where a clamp or the scaling changes the result.
 func TestActivationsMatchBlocks(t *testing.T) {
 	inf := math.Inf(1)
 	special := []float64{0, math.Copysign(0, -1), 5e-324, -1e-17, 10, -20, 708.7, -708.75, 709, -inf, inf, math.NaN()}
@@ -114,7 +114,10 @@ func TestActivationsMatchBlocks(t *testing.T) {
 	for _, k := range []struct {
 		name string
 		fn   func(dst, src []float64)
-	}{{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}} {
+	}{
+		{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}, {"ReLU", ReLU},
+		{"ClampScale", func(dst, src []float64) { ClampScale(dst, src, -3, 4, 0.25) }},
+	} {
 		t.Run(k.name, func(t *testing.T) {
 			for range 20 {
 				testWideLoopMatchesBlocks(t, fill, k.fn)

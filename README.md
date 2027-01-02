@@ -236,7 +236,7 @@ NEON and pure Go, NaN bit patterns aside), while the f64 `ButterflyComplex` and
 |                 | `CumulativeSum(dst, a)`             | Running sum                   | Sequential                          |
 | **Range**       | `Clamp(dst, a, min, max)`           | Clamp to range                | 8x / 4x / 2x                        |
 | **Activation**  | `Sigmoid(dst, src)`                 | Sigmoid: 1/(1+e^-x)           | 4x (AVX2) / 2x (NEON)               |
-|                 | `ReLU(dst, src)`                    | Rectified Linear Unit         | 4x (AVX) / 2x (NEON)                |
+|                 | `ReLU(dst, src)`                    | Rectified Linear Unit, NaN gives NaN | 4x (AVX) / 2x (NEON)                |
 |                 | `Tanh(dst, src)`                    | Hyperbolic tangent            | 4x (AVX2) / 2x (NEON)               |
 |                 | `Exp(dst, src)`                     | Exponential e^x               | 4x (AVX2) / 2x (NEON)               |
 |                 | `ClampScale(dst, src, min, max, s)` | Fused clamp and scale         | 4x (AVX) / 2x (NEON)                |
@@ -618,7 +618,7 @@ f16.ReLU(dst, a)             // Activation functions
 |                 | `CumulativeSum(dst, a)`             | Running sum                   | Sequential       |
 | **Range**       | `Clamp(dst, a, min, max)`           | Clamp to range                | 8x (NEON+FP16)   |
 |                 | `ClampScale(dst, src, min, max, s)` | Fused clamp and scale         | 8x (NEON)        |
-| **Activation**  | `ReLU(dst, src)`                    | Rectified Linear Unit         | 8x (NEON+FP16)   |
+| **Activation**  | `ReLU(dst, src)`                    | Rectified Linear Unit, NaN gives NaN | 8x (NEON+FP16)   |
 |                 | `Sigmoid(dst, src)`                 | Sigmoid: 1/(1+e^-x)           | Pure Go          |
 |                 | `Tanh(dst, src)`                    | Hyperbolic tangent            | Pure Go          |
 |                 | `Exp(dst, src)`                     | Exponential e^x               | Pure Go          |

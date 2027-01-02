@@ -704,10 +704,10 @@ func relu32Go(dst, src []float32) {
 	}
 	_ = src[len(dst)-1]
 	for i := range dst {
-		if src[i] > 0 {
-			dst[i] = src[i]
-		} else {
+		if src[i] <= 0 { // false for a NaN, which stays
 			dst[i] = 0
+		} else {
+			dst[i] = src[i]
 		}
 	}
 }

@@ -1655,14 +1655,14 @@ TEXT ·clampScaleNEON64(SB), NOSPLIT, $0-72
     FMOVD maxVal+56(FP), F5
     FMOVD scale+64(FP), F6
 
+    // Process 2 elements per iteration
+    LSR $1, R3, R4
+    CBZ R4, clampscale64_neon_scalar
+
     // Duplicate scalars to SIMD vectors
     WORD $0x4E080484                  // DUP V4.2D, V4.D[0] -> V4 = minVal
     WORD $0x4E0804A5                  // DUP V5.2D, V5.D[0] -> V5 = maxVal
     WORD $0x4E0804C6                  // DUP V6.2D, V6.D[0] -> V6 = scale
-
-    // Process 2 elements per iteration
-    LSR $1, R3, R4
-    CBZ R4, clampscale64_neon_scalar
 
 clampscale64_neon_loop2:
     VLD1.P 16(R1), [V0.D2]            // V0 = src[i]
@@ -1679,15 +1679,13 @@ clampscale64_neon_scalar:
     CBZ R3, clampscale64_neon_done
 
 clampscale64_neon_scalar_loop:
-    FMOVD (R1), F0                    // F0 = src[i]
+    FMOVD.P 8(R1), F0                 // F0 = src[i]
+    SUB $1, R3
     FMAXD F0, F4, F0                  // F0 = max(src[i], minVal)
     FMIND F0, F5, F0                  // F0 = min(max(src[i], minVal), maxVal)
     FSUBD F4, F0, F0                  // F0 = clamped - minVal
     FMULD F0, F6, F0                  // F0 = (clamped - minVal) * scale
-    FMOVD F0, (R0)                    // store result
-    ADD $8, R0
-    ADD $8, R1
-    SUB $1, R3
+    FMOVD.P F0, 8(R0)                 // store result
     CBNZ R3, clampscale64_neon_scalar_loop
 
 clampscale64_neon_done:

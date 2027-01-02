@@ -102,8 +102,8 @@ func TestLog10FlooredAffineTail(t *testing.T) {
 	}
 }
 
-// TestActivationsMatchBlocks covers Sigmoid, Tanh and Exp, which have no 16 lane loop, next to NaN and
-// around the values where a clamp or the scaling changes the result.
+// TestActivationsMatchBlocks covers kernels that have no 16 lane loop, next to NaN and around the
+// values where a clamp or the scaling changes the result.
 func TestActivationsMatchBlocks(t *testing.T) {
 	inf := float32(math.Inf(1))
 	special := []float32{0, float32(math.Copysign(0, -1)), 1e-45, -1e-8, 10, -20, 87.68, -87.69, 88, -inf, inf, float32(math.NaN())}
@@ -119,7 +119,10 @@ func TestActivationsMatchBlocks(t *testing.T) {
 	for _, k := range []struct {
 		name string
 		fn   func(dst, src []float32)
-	}{{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}} {
+	}{
+		{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}, {"ReLU", ReLU},
+		{"ClampScale", func(dst, src []float32) { ClampScale(dst, src, -3, 4, 0.25) }},
+	} {
 		t.Run(k.name, func(t *testing.T) {
 			for range 20 {
 				testWideLoopMatchesBlocks(t, fill, k.fn)
