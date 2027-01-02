@@ -5,14 +5,11 @@ import (
 	"testing"
 )
 
-// tailBenchLengths exercises the 16-wide and 8-wide AVX2 pre-blocks (#149) added
-// to the element-wise kernels. Each length is past the blockSat32 (32) dispatch
-// threshold so the SIMD path runs, and the residue n%32 sweeps the pre-block
-// combinations: 32 is aligned (both blocks skipped, empty scalar tail); 40 is
-// residue 8 (8-wide block only); 48 is residue 16 (16-wide block only); 63 is
-// residue 31 (16+8 blocks plus a full 7-element scalar tail); 95 is residue 31
-// with more full 32-blocks; 248 is residue 24 (16+8 blocks, empty scalar tail).
-var tailBenchLengths = []int{32, 40, 48, 63, 95, 248}
+// tailBenchLengths are the ways to cut a slice into the blocks of the AVX2 element-wise
+// kernels, which are 32, 16 and 8 wide (#149): 8 and 15 are shorter than the loop, 15 with
+// elements that only the last block takes; 32 is the loop alone; 40 adds the 8-wide block;
+// 48 the 16-wide one; 63 and 95 both and the last block; 248 both, behind a longer loop.
+var tailBenchLengths = []int{8, 15, 32, 40, 48, 63, 95, 248}
 
 func BenchmarkAbs_N(b *testing.B) {
 	for _, n := range tailBenchLengths {

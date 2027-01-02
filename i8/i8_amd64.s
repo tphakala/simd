@@ -4,9 +4,7 @@
 
 // int8 SIMD kernels on AMD64 (AVX2).
 //
-// All kernels gate on AVX2 in i8_amd64.go and run at least one full vector
-// block (the dispatch guards the minimum length), with a scalar tail for the
-// (n mod block) remainder. The Go assembler's 3-operand AVX order is dst-last:
+// All kernels gate on AVX2 in i8_amd64.go. The Go assembler's 3-operand AVX order is dst-last:
 // VPSUBSB a, b, c is c = b - a, and VPMADDWD a, b, c is c = madd(b, a). Every
 // mnemonic is one the Go assembler emits directly, except the AVX-VNNI kernel
 // dotProduct4AVXVNNI, which spells VPDPBUSD out as VEX-form BYTE directives (the
@@ -14,13 +12,37 @@
 // that kernel and #169). Those bytes are the only lines this file contributes to
 // TestNoUncheckedAmd64Encodings.
 //
-// Saturating arithmetic (VPADDSB/VPSUBSB) clamps each byte lane to [-128, 127];
-// the scalar tail reproduces that with a widened add/sub and an explicit clamp.
+// Elements that do not fill a block are taken by a block that ends with the slice, so the minimum
+// lengths in i8_amd64.go are a correctness floor: a shorter call would load, and a kernel
+// with a dst also store, in front of the slice. Only the 4-row kernels take any length.
+//   - Element-wise (dst may be a, b or both): a block of 16, one of 8 and the loop take each input
+//     byte once and leave up to 7 elements. The last 8 elements are loaded and computed before the
+//     first store, because a result must not be an input again, and stored at the very end.
+//   - Sums: each element counts once, so the block of 8 that ends with the slice has zeros for the
+//     elements that the other blocks count. It and the blocks of 16 and 8 run before the 256-bit
+//     loop: a VEX.128 write clears the upper half of the accumulator, which is still zero there.
+//     The order does not matter, because the sums wrap.
+//   - Conversions, MinMax and MaxAbs: dst cannot alias src, or there is no dst, and taking an
+//     element twice changes nothing. The last block just overlaps the one in front of it, and a
+//     call shorter than a block takes two halves that overlap.
+//
+// Saturating arithmetic (VPADDSB/VPSUBSB) clamps each byte lane to [-128, 127].
 // The reductions (Sum, DotProduct) widen bytes to int16 with VPMOVSXBW and pair-
 // reduce to int32 with VPMADDWD, accumulating in int32 lanes; since int32
 // wrapping addition is associative, the lane-parallel total matches the scalar
 // reference modulo 2^32. Intermediate products never overflow an int32 lane
 // (|int8 * int8| <= 16384).
+
+// LASTMASK sets the last n % 8 of 8 bytes of mask, for n in CX, and clears the ones in front.
+// The shift is 64 - 8*(n%8), modulo 64. Clobbers AX and DX.
+#define LASTMASK(mask) \
+    MOVQ CX, DX \
+    SHLQ $3, CX \
+    NEGQ CX \
+    MOVQ $-1, AX \
+    SHLQ CX, AX \
+    MOVQ DX, CX \
+    VMOVQ AX, mask
 
 // func addSatAVX2(dst, a, b []int8)
 TEXT ·addSatAVX2(SB), NOSPLIT, $0-72
@@ -28,12 +50,12 @@ TEXT ·addSatAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VMOVQ -8(DI)(CX*1), X6
+    VPADDSB X6, X5, X5
 
-    // A 16-wide then an 8-wide XMM block absorb up to 24 of the 0-31 remainder
-    // bytes before the 32-wide loop, shrinking the branchy scalar tail from up to
-    // 31 elements to at most 7. FORWARD blocks (not overlapping): each input byte
-    // is read then its output written exactly once, so in-place dst==a (or dst==b)
-    // stays correct for this non-idempotent op. Both input pointers advance.
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   addsat_block8
     VMOVDQU (SI), X0
@@ -56,7 +78,7 @@ addsat_block8:
 addsat_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX                // AX = n / 32
-    JZ   addsat_remainder
+    JZ   addsat_last
 
 addsat_loop32:
     VMOVDQU (SI), Y0
@@ -69,30 +91,8 @@ addsat_loop32:
     DECQ AX
     JNZ  addsat_loop32
 
-addsat_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   addsat_done
-
-addsat_scalar:
-    MOVBLSX (SI), AX           // a (sign-extended to int32)
-    MOVBLSX (DI), BX           // b
-    ADDL BX, AX                // a + b in int32 (no overflow: |sum| <= 254)
-    CMPL AX, $127
-    JLE  addsat_chklo
-    MOVL $127, AX
-addsat_chklo:
-    CMPL AX, $-128
-    JGE  addsat_store
-    MOVL $-128, AX
-addsat_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DI
-    INCQ DX
-    DECQ CX
-    JNZ  addsat_scalar
-
-addsat_done:
+addsat_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -102,10 +102,12 @@ TEXT ·subSatAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VMOVQ -8(DI)(CX*1), X6
+    VPSUBSB X6, X5, X5
 
-    // 16-wide then 8-wide forward XMM pre-block; shrinks the branchy scalar tail
-    // from up to 31 elements to at most 7. Each input byte is read then written
-    // once, so in-place dst==a/dst==b stays correct. Both input pointers advance.
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   subsat_block8
     VMOVDQU (SI), X0
@@ -128,7 +130,7 @@ subsat_block8:
 subsat_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   subsat_remainder
+    JZ   subsat_last
 
 subsat_loop32:
     VMOVDQU (SI), Y0
@@ -141,30 +143,8 @@ subsat_loop32:
     DECQ AX
     JNZ  subsat_loop32
 
-subsat_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   subsat_done
-
-subsat_scalar:
-    MOVBLSX (SI), AX
-    MOVBLSX (DI), BX
-    SUBL BX, AX                // a - b in int32 (|diff| <= 255)
-    CMPL AX, $127
-    JLE  subsat_chklo
-    MOVL $127, AX
-subsat_chklo:
-    CMPL AX, $-128
-    JGE  subsat_store
-    MOVL $-128, AX
-subsat_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DI
-    INCQ DX
-    DECQ CX
-    JNZ  subsat_scalar
-
-subsat_done:
+subsat_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
@@ -177,7 +157,7 @@ TEXT ·toI16AVX2(SB), NOSPLIT, $0-48
 
     MOVQ CX, AX
     SHRQ $4, AX                // AX = n / 16
-    JZ   toi16_remainder
+    JZ   toi16_halves
 
 toi16_loop16:
     VPMOVSXBW (SI), Y0         // 16 bytes -> 16 int16
@@ -187,12 +167,7 @@ toi16_loop16:
     DECQ AX
     JNZ  toi16_loop16
 
-    // Overlapping final 16-wide block absorbs the (n mod 16) tail instead of a
-    // scalar loop. toI16AVX2 is dispatched only for n >= 16, so src[n-16 .. n) is
-    // in bounds; re-writing the overlap with the same widened int16 values is
-    // idempotent, and src (int8) and dst (int16) are distinct slices that cannot
-    // alias. Guarded on a nonzero residue so aligned n pays nothing.
-toi16_remainder:
+    // The last 16 elements, when n is not a multiple of 16.
     TESTQ $15, CX
     JZ   toi16_done
     MOVQ src_base+24(FP), SI   // reload src base (SI advanced past the last block)
@@ -208,6 +183,13 @@ toi16_done:
     VZEROUPPER
     RET
 
+toi16_halves:
+    VPMOVSXBW (SI), X0         // 8 to 15 elements: the first 8 and the last 8
+    VPMOVSXBW -8(SI)(CX*1), X1
+    VMOVDQU X0, (DX)
+    VMOVDQU X1, -16(DX)(CX*2)
+    RET
+
 // func toI32AVX2(dst []int32, src []int8)
 // Sign-extends 8 int8 -> 8 int32 (256-bit) per iteration with VPMOVSXBD.
 TEXT ·toI32AVX2(SB), NOSPLIT, $0-48
@@ -217,7 +199,7 @@ TEXT ·toI32AVX2(SB), NOSPLIT, $0-48
 
     MOVQ CX, AX
     SHRQ $3, AX                // AX = n / 8
-    JZ   toi32_remainder
+    JZ   toi32_halves
 
 toi32_loop8:
     VPMOVSXBD (SI), Y0         // 8 bytes -> 8 int32
@@ -227,11 +209,7 @@ toi32_loop8:
     DECQ AX
     JNZ  toi32_loop8
 
-    // Overlapping final 8-wide block absorbs the (n mod 8) tail (same idempotent
-    // widening-overlap argument as toI16; dispatched only for n >= 8). A short
-    // non-branchy widening tail, so the win is modest, but it drops the scalar
-    // loop and keeps the kernel uniform with toI16.
-toi32_remainder:
+    // The last 8 elements, when n is not a multiple of 8.
     TESTQ $7, CX
     JZ   toi32_done
     MOVQ src_base+24(FP), SI   // reload src base
@@ -247,10 +225,17 @@ toi32_done:
     VZEROUPPER
     RET
 
+toi32_halves:
+    VPMOVSXBD (SI), X0         // 4 to 7 elements: the first 4 and the last 4
+    VPMOVSXBD -4(SI)(CX*1), X1
+    VMOVDQU X0, (DX)
+    VMOVDQU X1, -16(DX)(CX*4)
+    RET
+
 // func sumAVX2(a []int8) int32
 // Widens 16 bytes/iter to int16 (VPMOVSXBW) and pair-reduces to int32 with
 // VPMADDWD against an all-ones int16 vector, accumulating in Y2; a horizontal
-// add then folds the 8 int32 lanes and a scalar tail adds the remainder.
+// add then folds the 8 int32 lanes.
 TEXT ·sumAVX2(SB), NOSPLIT, $0-28
     MOVQ a_base+0(FP), SI
     MOVQ a_len+8(FP), CX
@@ -260,11 +245,16 @@ TEXT ·sumAVX2(SB), NOSPLIT, $0-28
     VPXOR Y5, Y5, Y5
     VPSUBW Y4, Y5, Y3          // Y3 = 0 - (-1) = +1 per int16 lane
 
-    // An 8-wide XMM block absorbs 8 of the 0-15 remainder bytes before the
-    // 16-wide loop, into the still-zero accumulator, so the VEX.128 write that
-    // zeroes Y2[255:128] is harmless. Legal to reorder because the int32 sum
-    // wraps (associative). Without it a residue of 8-15 falls entirely to the
-    // serial scalar tail. Same shape as i16 dotAVX2 (#160).
+    TESTQ $7, CX               // the last n % 8 elements
+    JZ   sum_block8
+    LASTMASK(X7)
+    VMOVQ -8(SI)(CX*1), X0
+    VPAND X7, X0, X0
+    VPMOVSXBW X0, X0
+    VPMADDWD X3, X0, X1
+    VPADDD X1, X2, X2
+
+sum_block8:
     TESTQ $8, CX               // n % 16 >= 8?
     JZ   sum_blocks16
     VPMOVSXBW (SI), X0         // 8 int16
@@ -292,19 +282,7 @@ sum_reduce:
     VPADDD X3, X2, X2
     VPSHUFD $0xB1, X2, X3      // swap 32-bit within pairs
     VPADDD X3, X2, X2
-    VMOVQ X2, AX               // low int32 = vector total (in EAX)
-
-    ANDQ $7, CX                // the 8-wide block took n % 16 down to n % 8
-    JZ   sum_done
-
-sum_scalar:
-    MOVBLSX (SI), BX
-    ADDL BX, AX
-    INCQ SI
-    DECQ CX
-    JNZ  sum_scalar
-
-sum_done:
+    VMOVQ X2, AX
     MOVL AX, ret+24(FP)
     VZEROUPPER
     RET
@@ -312,9 +290,7 @@ sum_done:
 // func dotAVX2(a, b []int8) int32
 // Widens 16 bytes/iter of each operand to int16 (VPMOVSXBW) and reduces the
 // products to int32 with VPMADDWD, accumulating in Y2; a horizontal add folds
-// the lanes and a scalar tail adds the remaining products. An 8-wide XMM block
-// before the loop absorbs 8 of the 0-15 remainder bytes so a residue of 8-15
-// does not fall entirely to the serial scalar tail (see i16 dotAVX2, #160).
+// the lanes.
 TEXT ·dotAVX2(SB), NOSPLIT, $0-52
     MOVQ a_base+0(FP), SI
     MOVQ a_len+8(FP), CX
@@ -322,9 +298,17 @@ TEXT ·dotAVX2(SB), NOSPLIT, $0-52
 
     VPXOR Y2, Y2, Y2           // int32 accumulator = 0
 
-    // 8-wide XMM block into the still-zero accumulator (the VEX.128 write that
-    // zeroes Y2[255:128] is harmless). Legal to reorder because the int32
-    // accumulation wraps (associative).
+    TESTQ $7, CX               // the last n % 8 elements
+    JZ   dot_block8
+    LASTMASK(X7)
+    VMOVQ -8(SI)(CX*1), X0
+    VPAND X7, X0, X0           // a product with zero is zero
+    VPMOVSXBW X0, X0
+    VPMOVSXBW -8(DI)(CX*1), X1
+    VPMADDWD X1, X0, X4
+    VPADDD X4, X2, X2
+
+dot_block8:
     TESTQ $8, CX               // n % 16 >= 8?
     JZ   dot_blocks16
     VPMOVSXBW (SI), X0         // a -> 8 int16
@@ -356,40 +340,24 @@ dot_reduce:
     VPADDD X3, X2, X2
     VPSHUFD $0xB1, X2, X3
     VPADDD X3, X2, X2
-    VMOVQ X2, AX               // EAX = vector total
-
-    ANDQ $7, CX                // the 8-wide block took n % 16 down to n % 8
-    JZ   dot_done
-
-dot_scalar:
-    MOVBLSX (SI), BX
-    MOVBLSX (DI), DX
-    IMULL DX, BX               // a*b (signed, fits int32)
-    ADDL BX, AX
-    INCQ SI
-    INCQ DI
-    DECQ CX
-    JNZ  dot_scalar
-
-dot_done:
+    VMOVQ X2, AX
     MOVL AX, ret+48(FP)
     VZEROUPPER
     RET
 
 // func minMaxAVX2(a []int8) (minVal, maxVal int8)
 // Signed byte min and max in one pass: VPMINSB/VPMAXSB fold 32-byte blocks into
-// running accumulators, a per-lane cascade reduces a 128-bit lane to a single
-// byte, and an overlapping final 32-byte block folds the (n mod 32) remainder
-// (idempotent, so reprocessing the overlap is exact). The dispatch gates
-// n >= 32, so at least one full block exists.
+// running accumulators, and a per-lane cascade reduces a 128-bit lane to a single
+// byte.
 TEXT ·minMaxAVX2(SB), NOSPLIT, $0-26
     MOVQ a_base+0(FP), SI
     MOVQ a_len+8(FP), CX
 
+    MOVQ CX, AX
+    SHRQ $5, AX                // AX = full 32-byte blocks
+    JZ   mm_halves
     VMOVDQU (SI), Y0           // min acc = block 0
     VMOVDQU (SI), Y1           // max acc = block 0
-    MOVQ CX, AX
-    SHRQ $5, AX                // AX = full 32-byte blocks (>=1)
     DECQ AX                    // blocks remaining after block 0
     JZ   mm_overlap
     LEAQ 32(SI), DI            // working ptr at block 1
@@ -403,11 +371,7 @@ mm_loop:
     JNZ  mm_loop
 
 mm_overlap:
-    // Absorb the (n mod 32) tail with an overlapping final 32-wide block instead
-    // of a serial scalar tail. minMaxAVX2 is dispatched only for n >= 32, so
-    // a+n-32 is in bounds; signed min/max are idempotent, so reprocessing the
-    // overlap with the last full block is bit-exact. Guarded on a nonzero residue
-    // so aligned n pays nothing.
+    // The last 32 elements, when n is not a multiple of 32.
     TESTQ $31, CX
     JZ   mm_reduce
     MOVQ SI, DI                // SI is still a_base (never advanced)
@@ -417,9 +381,13 @@ mm_overlap:
     VPMAXSB Y2, Y1, Y1
 
 mm_reduce:
-    // Fold the 256-bit min accumulator to one byte.
     VEXTRACTI128 $1, Y0, X3
-    VPMINSB X3, X0, X0         // 16 bytes
+    VPMINSB X3, X0, X0
+    VEXTRACTI128 $1, Y1, X3
+    VPMAXSB X3, X1, X1
+
+mm_reduce16:
+    // Fold the 16 bytes of the min accumulator to one.
     VPSRLDQ $8, X0, X3
     VPMINSB X3, X0, X0         // 8 bytes
     VPSRLDQ $4, X0, X3
@@ -430,9 +398,7 @@ mm_reduce:
     VPMINSB X3, X0, X0         // 1 byte
     VMOVQ X0, AX               // AL = running min
 
-    // Fold the 256-bit max accumulator to one byte.
-    VEXTRACTI128 $1, Y1, X3
-    VPMAXSB X3, X1, X1
+    // Fold the 16 bytes of the max accumulator to one.
     VPSRLDQ $8, X1, X3
     VPMAXSB X3, X1, X1
     VPSRLDQ $4, X1, X3
@@ -449,18 +415,34 @@ mm_done:
     VZEROUPPER
     RET
 
+mm_halves:
+    // 8 to 31 elements: two blocks of 16 that overlap, or two of 8 that fill one of 16.
+    CMPQ CX, $16
+    JLT  mm_halves8
+    VMOVDQU (SI), X2
+    VMOVDQU -16(SI)(CX*1), X3
+    VPMINSB X3, X2, X0
+    VPMAXSB X3, X2, X1
+    JMP  mm_reduce16
+mm_halves8:
+    VMOVQ (SI), X0
+    VPINSRQ $1, -8(SI)(CX*1), X0, X0
+    VMOVDQA X0, X1
+    JMP  mm_reduce16
+
 // func minAVX2(dst, a, b []int8)
-// Element-wise signed min: VPMINSB folds 32-byte blocks; a signed scalar tail
-// handles the (n mod 32) remainder.
+// Element-wise signed min: VPMINSB.
 TEXT ·minAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VMOVQ -8(DI)(CX*1), X6
+    VPMINSB X6, X5, X5
 
-    // 16-wide then 8-wide forward XMM pre-block; shrinks the branchy scalar tail
-    // from up to 31 elements to at most 7. Each input byte is read then written
-    // once, so in-place dst==a/dst==b stays correct. Both input pointers advance.
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   min_block8
     VMOVDQU (SI), X0
@@ -483,7 +465,7 @@ min_block8:
 min_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX                // AX = n / 32
-    JZ   min_remainder
+    JZ   min_last
 
 min_loop32:
     VMOVDQU (SI), Y0
@@ -496,40 +478,24 @@ min_loop32:
     DECQ AX
     JNZ  min_loop32
 
-min_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   min_done
-
-min_scalar:
-    MOVBLSX (SI), AX           // a (sign-extended)
-    MOVBLSX (DI), BX           // b
-    CMPL AX, BX
-    JLE  min_store             // a <= b -> keep a
-    MOVL BX, AX
-min_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DI
-    INCQ DX
-    DECQ CX
-    JNZ  min_scalar
-
-min_done:
+min_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func maxAVX2(dst, a, b []int8)
-// Element-wise signed max: VPMAXSB folds 32-byte blocks; a signed scalar tail
-// handles the (n mod 32) remainder.
+// Element-wise signed max: VPMAXSB.
 TEXT ·maxAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VMOVQ -8(DI)(CX*1), X6
+    VPMAXSB X6, X5, X5
 
-    // 16-wide then 8-wide forward XMM pre-block; shrinks the branchy scalar tail
-    // from up to 31 elements to at most 7. Each input byte is read then written
-    // once, so in-place dst==a/dst==b stays correct. Both input pointers advance.
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   max_block8
     VMOVDQU (SI), X0
@@ -552,7 +518,7 @@ max_block8:
 max_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   max_remainder
+    JZ   max_last
 
 max_loop32:
     VMOVDQU (SI), Y0
@@ -565,43 +531,26 @@ max_loop32:
     DECQ AX
     JNZ  max_loop32
 
-max_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   max_done
-
-max_scalar:
-    MOVBLSX (SI), AX
-    MOVBLSX (DI), BX
-    CMPL AX, BX
-    JGE  max_store             // a >= b -> keep a
-    MOVL BX, AX
-max_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DI
-    INCQ DX
-    DECQ CX
-    JNZ  max_scalar
-
-max_done:
+max_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func clampAVX2(dst, src []int8, lo, hi int8)
 // Activation clip: broadcast lo/hi to all 32 lanes, then VPMAXSB(src, lo) and
-// VPMINSB(., hi) per block. With lo > hi every element maps to hi. A scalar tail
-// reproduces the max-then-min clamp on the (n mod 32) remainder.
+// VPMINSB(., hi) per block. With lo > hi every element maps to hi.
 TEXT ·clampAVX2(SB), NOSPLIT, $0-50
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ src_base+24(FP), SI
     VPBROADCASTB lo+48(FP), Y3 // loVec: lo in all 32 lanes
     VPBROADCASTB hi+49(FP), Y4 // hiVec
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VPMAXSB X3, X5, X5
+    VPMINSB X4, X5, X5
 
-    // 16-wide then 8-wide forward XMM pre-block; shrinks the branchy scalar tail
-    // from up to 31 elements to at most 7. Each src byte is read then written
-    // once, so in-place dst==src stays correct. loVec/hiVec are read-only, so the
-    // pre-block reuses their X-halves (X3, X4).
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   clamp_block8
     VMOVDQU (SI), X0
@@ -622,7 +571,7 @@ clamp_block8:
 clamp_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   clamp_remainder
+    JZ   clamp_last
 
 clamp_loop32:
     VMOVDQU (SI), Y0
@@ -634,49 +583,27 @@ clamp_loop32:
     DECQ AX
     JNZ  clamp_loop32
 
-clamp_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   clamp_done
-    MOVBLSX lo+48(FP), DI      // lo (sign-extended)
-    MOVBLSX hi+49(FP), R8      // hi
-
-clamp_scalar:
-    MOVBLSX (SI), AX
-    CMPL AX, DI
-    JGE  clamp_chkhi
-    MOVL DI, AX                // v < lo -> lo
-clamp_chkhi:
-    CMPL AX, R8
-    JLE  clamp_store
-    MOVL R8, AX                // v > hi -> hi
-clamp_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DX
-    DECQ CX
-    JNZ  clamp_scalar
-
-clamp_done:
+clamp_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func absAVX2(dst, a []int8)
 // Saturating absolute value: |a| = max(a, saturating(0 - a)), so abs(-128)
 // clamps to 127 (VPSUBSB saturates 0-(-128)=128 to 127, and the VPMAXSB picks
-// it). A scalar tail negates-if-negative then clamps the (n mod 32) remainder.
+// it).
 TEXT ·absAVX2(SB), NOSPLIT, $0-48
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
 
     VPXOR Y3, Y3, Y3           // zero
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VPSUBSB X5, X3, X6
+    VPMAXSB X6, X5, X5
 
-    // A 16-wide then an 8-wide XMM block absorb up to 24 of the 0-31 remainder
-    // bytes before the 32-wide loop, shrinking the branchy scalar tail from up to
-    // 31 elements to at most 7. FORWARD blocks (not overlapping): each byte is
-    // read then written exactly once, so in-place dst==a stays correct. The
-    // scalar tail's sign branch mispredicts on random data (~3.6 cyc/element), so
-    // moving 24 of those onto branchless SIMD is the win.
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   abs_block8
     VMOVDQU (SI), X0
@@ -697,7 +624,7 @@ abs_block8:
 abs_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   abs_remainder
+    JZ   abs_last
 
 abs_loop32:
     VMOVDQU (SI), Y0
@@ -709,46 +636,25 @@ abs_loop32:
     DECQ AX
     JNZ  abs_loop32
 
-abs_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   abs_done
-
-abs_scalar:
-    MOVBLSX (SI), AX
-    TESTL AX, AX
-    JGE  abs_clamp
-    NEGL AX                    // |a|; -(-128) = 128
-abs_clamp:
-    CMPL AX, $127
-    JLE  abs_store
-    MOVL $127, AX              // saturate 128 -> 127
-abs_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DX
-    DECQ CX
-    JNZ  abs_scalar
-
-abs_done:
+abs_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func negAVX2(dst, a []int8)
 // Saturating negation: VPSUBSB(a, 0) = saturating(0 - a), so neg(-128) clamps to
-// 127. A scalar tail negates then clamps high (-a is always >= -127, so the low
-// bound never binds) on the (n mod 32) remainder.
+// 127.
 TEXT ·negAVX2(SB), NOSPLIT, $0-48
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
 
     VPXOR Y3, Y3, Y3           // zero
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VPSUBSB X5, X3, X5
 
-    // A 16-wide then an 8-wide XMM block absorb up to 24 of the 0-31 remainder
-    // bytes before the 32-wide loop, shrinking the branchy scalar tail from up to
-    // 31 elements to at most 7. FORWARD blocks (not overlapping): each byte is
-    // read then written exactly once, so in-place dst==a stays correct even for
-    // this non-idempotent op. Same template as absAVX2.
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   neg_block8
     VMOVDQU (SI), X0
@@ -767,7 +673,7 @@ neg_block8:
 neg_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   neg_remainder
+    JZ   neg_last
 
 neg_loop32:
     VMOVDQU (SI), Y0
@@ -778,43 +684,24 @@ neg_loop32:
     DECQ AX
     JNZ  neg_loop32
 
-neg_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   neg_done
-
-neg_scalar:
-    MOVBLSX (SI), AX
-    NEGL AX                    // -a; -(-128) = 128
-    CMPL AX, $127
-    JLE  neg_store
-    MOVL $127, AX              // saturate 128 -> 127
-neg_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DX
-    DECQ CX
-    JNZ  neg_scalar
-
-neg_done:
+neg_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func maxAbsAVX2(a []int8) int
 // Per-tensor abs-max for dynamic quantization: VPABSB maps each byte to its
 // magnitude (abs(-128) -> 0x80, i.e. 128 read unsigned), VPMAXUB folds 32-byte
-// blocks into an unsigned-max accumulator, a VPMAXUB/VPSRLDQ cascade reduces a
-// 128-bit lane to one byte, and an overlapping final 32-byte block folds the
-// (n mod 32) remainder (idempotent, so reprocessing the overlap is exact).
-// The result is read zero-extended, so it lands in [0, 128].
+// blocks into an unsigned-max accumulator, and a VPMAXUB/VPSRLDQ cascade reduces a
+// 128-bit lane to one byte. The result is read zero-extended, so it lands in [0, 128].
 TEXT ·maxAbsAVX2(SB), NOSPLIT, $0-32
     MOVQ a_base+0(FP), SI
     MOVQ a_len+8(FP), CX
 
-    VPXOR Y0, Y0, Y0           // unsigned-max accumulator = 0
-
     MOVQ CX, AX
     SHRQ $5, AX                // AX = n / 32
-    JZ   maxabs_reduce
+    JZ   maxabs_halves
+    VPXOR Y0, Y0, Y0           // unsigned-max accumulator = 0
 
 maxabs_loop32:
     VPABSB (SI), Y1            // |a| as unsigned bytes
@@ -823,11 +710,7 @@ maxabs_loop32:
     DECQ AX
     JNZ  maxabs_loop32
 
-    // Absorb the (n mod 32) tail with an overlapping final 32-wide block instead
-    // of a serial scalar tail. maxAbsAVX2 is dispatched only for n >= 32, so
-    // a+n-32 is in bounds; unsigned max is idempotent, so reprocessing the
-    // overlap with the last full block is bit-exact. Guarded on a nonzero residue
-    // so aligned n pays nothing.
+    // The last 32 elements, when n is not a multiple of 32.
     TESTQ $31, CX
     JZ   maxabs_reduce
     MOVQ a_base+0(FP), DI      // reload base (SI has advanced past the last block)
@@ -838,6 +721,8 @@ maxabs_loop32:
 maxabs_reduce:
     VEXTRACTI128 $1, Y0, X1
     VPMAXUB X1, X0, X0         // fold 32 -> 16 bytes
+
+maxabs_reduce16:
     VPSRLDQ $8, X0, X1
     VPMAXUB X1, X0, X0         // 8 bytes
     VPSRLDQ $4, X0, X1
@@ -854,20 +739,37 @@ maxabs_done:
     VZEROUPPER
     RET
 
+maxabs_halves:
+    // 8 to 31 elements: two blocks of 16 that overlap, or two of 8 that fill one of 16.
+    CMPQ CX, $16
+    JLT  maxabs_halves8
+    VPABSB (SI), X0
+    VPABSB -16(SI)(CX*1), X1
+    VPMAXUB X1, X0, X0
+    JMP  maxabs_reduce16
+maxabs_halves8:
+    VMOVQ (SI), X0
+    VPINSRQ $1, -8(SI)(CX*1), X0, X0
+    VPABSB X0, X0
+    JMP  maxabs_reduce16
+
 // func absDiffAVX2(dst, a, b []int8)
 // Saturating absolute difference clamped to [0, 127]: |a-b| = max(saturating
 // (a-b), saturating(b-a)); the VPMAXSB picks the non-negative capped difference,
-// so |127 - (-128)| = 255 saturates to 127. A scalar tail subtracts, negates if
-// negative, and clamps high on the (n mod 32) remainder.
+// so |127 - (-128)| = 255 saturates to 127.
 TEXT ·absDiffAVX2(SB), NOSPLIT, $0-72
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     MOVQ b_base+48(FP), DI
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VMOVQ -8(DI)(CX*1), X6
+    VPSUBSB X6, X5, X7
+    VPSUBSB X5, X6, X5
+    VPMAXSB X7, X5, X5
 
-    // 16-wide then 8-wide forward XMM pre-block; shrinks the branchy scalar tail
-    // from up to 31 elements to at most 7. Each input byte is read then written
-    // once, so in-place dst==a/dst==b stays correct. Both input pointers advance.
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   absdiff_block8
     VMOVDQU (SI), X0           // a
@@ -894,7 +796,7 @@ absdiff_block8:
 absdiff_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   absdiff_remainder
+    JZ   absdiff_last
 
 absdiff_loop32:
     VMOVDQU (SI), Y0           // a
@@ -909,46 +811,23 @@ absdiff_loop32:
     DECQ AX
     JNZ  absdiff_loop32
 
-absdiff_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   absdiff_done
-
-absdiff_scalar:
-    MOVBLSX (SI), AX
-    MOVBLSX (DI), BX
-    SUBL BX, AX                // a - b in int32 (|.| <= 255)
-    TESTL AX, AX
-    JGE  absdiff_clamp
-    NEGL AX                    // |a - b|
-absdiff_clamp:
-    CMPL AX, $127
-    JLE  absdiff_store
-    MOVL $127, AX              // saturate to 127
-absdiff_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DI
-    INCQ DX
-    DECQ CX
-    JNZ  absdiff_scalar
-
-absdiff_done:
+absdiff_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func addScalarSatAVX2(dst, a []int8, s int8)
-// Broadcast s to all 32 lanes and add with signed saturation (VPADDSB). A scalar
-// tail reproduces the widened add + clamp on the (n mod 32) remainder.
+// Broadcast s to all 32 lanes and add with signed saturation (VPADDSB).
 TEXT ·addScalarSatAVX2(SB), NOSPLIT, $0-49
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     VPBROADCASTB s+48(FP), Y1  // s in all 32 lanes
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VPADDSB X1, X5, X5
 
-    // 16-wide then 8-wide forward XMM pre-block; shrinks the branchy scalar tail
-    // from up to 31 elements to at most 7. Each input byte is read then written
-    // once, so in-place dst==a stays correct. sVec is read-only, so the pre-block
-    // reuses its X-half (X1).
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   addscalar_block8
     VMOVDQU (SI), X0
@@ -967,7 +846,7 @@ addscalar_block8:
 addscalar_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   addscalar_remainder
+    JZ   addscalar_last
 
 addscalar_loop32:
     VMOVDQU (SI), Y0
@@ -978,45 +857,23 @@ addscalar_loop32:
     DECQ AX
     JNZ  addscalar_loop32
 
-addscalar_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   addscalar_done
-    MOVBLSX s+48(FP), DI       // s (sign-extended)
-
-addscalar_scalar:
-    MOVBLSX (SI), AX
-    ADDL DI, AX                // a + s (|.| <= 255)
-    CMPL AX, $127
-    JLE  addscalar_chklo
-    MOVL $127, AX
-addscalar_chklo:
-    CMPL AX, $-128
-    JGE  addscalar_store
-    MOVL $-128, AX
-addscalar_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DX
-    DECQ CX
-    JNZ  addscalar_scalar
-
-addscalar_done:
+addscalar_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func subScalarSatAVX2(dst, a []int8, s int8)
-// Broadcast s to all 32 lanes and subtract with signed saturation (VPSUBSB). A
-// scalar tail reproduces the widened subtract + clamp on the (n mod 32) tail.
+// Broadcast s to all 32 lanes and subtract with signed saturation (VPSUBSB).
 TEXT ·subScalarSatAVX2(SB), NOSPLIT, $0-49
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
     VPBROADCASTB s+48(FP), Y1  // s in all 32 lanes
+    LEAQ -8(DX)(CX*1), BX
+    VMOVQ -8(SI)(CX*1), X5     // the last 8, loaded before the first store
+    VPSUBSB X1, X5, X5
 
-    // 16-wide then 8-wide forward XMM pre-block; shrinks the branchy scalar tail
-    // from up to 31 elements to at most 7. Each input byte is read then written
-    // once, so in-place dst==a stays correct. sVec is read-only, so the pre-block
-    // reuses its X-half (X1).
+    // n % 32: a block of 16, then one of 8. The last block, X5, covers what is left.
     TESTQ $16, CX
     JZ   subscalar_block8
     VMOVDQU (SI), X0
@@ -1035,7 +892,7 @@ subscalar_block8:
 subscalar_blocks32:
     MOVQ CX, AX
     SHRQ $5, AX
-    JZ   subscalar_remainder
+    JZ   subscalar_last
 
 subscalar_loop32:
     VMOVDQU (SI), Y0
@@ -1046,36 +903,15 @@ subscalar_loop32:
     DECQ AX
     JNZ  subscalar_loop32
 
-subscalar_remainder:
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   subscalar_done
-    MOVBLSX s+48(FP), DI       // s (sign-extended)
-
-subscalar_scalar:
-    MOVBLSX (SI), AX
-    SUBL DI, AX                // a - s (|.| <= 255)
-    CMPL AX, $127
-    JLE  subscalar_chklo
-    MOVL $127, AX
-subscalar_chklo:
-    CMPL AX, $-128
-    JGE  subscalar_store
-    MOVL $-128, AX
-subscalar_store:
-    MOVB AX, (DX)
-    INCQ SI
-    INCQ DX
-    DECQ CX
-    JNZ  subscalar_scalar
-
-subscalar_done:
+subscalar_last:
+    VMOVQ X5, (BX)
     VZEROUPPER
     RET
 
 // func sumAbsAVX2(a []int8) int32
 // L1 norm: VPABSB maps each byte to its magnitude, VPSADBW against zero sums
-// each group of 8 unsigned bytes into a u64 lane, accumulated in Y2; a fold and
-// a scalar tail produce the int32 total (low 32 bits of the u64 sum, which equals
+// each group of 8 unsigned bytes into a u64 lane, accumulated in Y2; a fold
+// produces the int32 total (low 32 bits of the u64 sum, which equals
 // the int32 two's-complement-wraparound sum of the non-negative terms).
 TEXT ·sumAbsAVX2(SB), NOSPLIT, $0-28
     MOVQ a_base+0(FP), SI
@@ -1084,12 +920,16 @@ TEXT ·sumAbsAVX2(SB), NOSPLIT, $0-28
     VPXOR Y0, Y0, Y0           // zero (PSADBW reference)
     VPXOR Y2, Y2, Y2           // u64 accumulator
 
-    // A 16-wide then an 8-wide XMM block absorb up to 24 of the 0-31 remainder
-    // bytes before the 32-wide loop, into the still-zero u64 accumulator, so the
-    // VEX.128 writes that zero Y2[255:128] are harmless (it is already zero).
-    // Legal to reorder because the sum wraps and PSADBW's u64 partials add
-    // associatively. Same shape as sumAVX2's 8-wide block (#173), scaled to the
-    // 32-wide body. Reduces the serial scalar tail from up to 31 to at most 7.
+    TESTQ $7, CX               // the last n % 8 elements
+    JZ   sumabs_block16
+    LASTMASK(X7)
+    VMOVQ -8(SI)(CX*1), X1
+    VPAND X7, X1, X1
+    VPABSB X1, X1
+    VPSADBW X0, X1, X3
+    VPADDQ X3, X2, X2
+
+sumabs_block16:
     TESTQ $16, CX              // n % 32 >= 16?
     JZ   sumabs_block8
     VPABSB (SI), X1            // 16 |bytes|
@@ -1124,24 +964,8 @@ sumabs_reduce:
     VPADDQ X3, X2, X2          // fold 4 -> 2 u64
     VPSHUFD $0x4E, X2, X3      // swap 64-bit halves
     VPADDQ X3, X2, X2          // -> total in low qword
-    VMOVQ X2, AX               // u64 running total
-
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   sumabs_done
-
-sumabs_scalar:
-    MOVBLSX (SI), BX           // v (sign-extended)
-    TESTL BX, BX
-    JGE  sumabs_add
-    NEGL BX                    // |v|
-sumabs_add:
-    ADDQ BX, AX
-    INCQ SI
-    DECQ CX
-    JNZ  sumabs_scalar
-
-sumabs_done:
-    MOVL AX, ret+24(FP)        // low 32 bits = int32 wraparound sum
+    VMOVQ X2, AX               // low 32 bits = int32 wraparound sum
+    MOVL AX, ret+24(FP)
     VZEROUPPER
     RET
 
@@ -1160,11 +984,19 @@ TEXT ·sadAVX2(SB), NOSPLIT, $0-52
     VPSLLW $7, Y4, Y4          // 0x0101<<7 = 0x8080 per word -> 0x80 per byte
     VPXOR Y2, Y2, Y2           // u64 accumulator
 
-    // A 16-wide then an 8-wide XMM block absorb up to 24 of the 0-31 remainder
-    // bytes before the 32-wide loop, into the still-zero u64 accumulator, so the
-    // VEX.128 writes that zero Y2[255:128] are harmless (it is already zero).
-    // Legal to reorder because the sum wraps and PSADBW's u64 partials add
-    // associatively. Reduces the serial scalar tail from up to 31 to at most 7.
+    TESTQ $7, CX               // the last n % 8 elements
+    JZ   sad_block16
+    LASTMASK(X7)
+    VMOVQ -8(SI)(CX*1), X0
+    VMOVQ -8(DI)(CX*1), X1
+    VPAND X7, X0, X0
+    VPAND X7, X1, X1
+    VPXOR X4, X0, X0
+    VPXOR X4, X1, X1
+    VPSADBW X1, X0, X3
+    VPADDQ X3, X2, X2
+
+sad_block16:
     TESTQ $16, CX
     JZ   sad_block8
     VMOVDQU (SI), X0
@@ -1210,37 +1042,14 @@ sad_reduce:
     VPADDQ X3, X2, X2
     VPSHUFD $0x4E, X2, X3
     VPADDQ X3, X2, X2
-    VMOVQ X2, AX               // u64 running total
-
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 to n % 8
-    JZ   sad_done
-
-sad_scalar:
-    MOVBLSX (SI), BX
-    MOVBLSX (DI), DX
-    SUBL DX, BX                // a - b
-    TESTL BX, BX
-    JGE  sad_add
-    NEGL BX                    // |a - b|
-sad_add:
-    ADDQ BX, AX
-    INCQ SI
-    INCQ DI
-    DECQ CX
-    JNZ  sad_scalar
-
-sad_done:
+    VMOVQ X2, AX
     MOVL AX, ret+48(FP)
     VZEROUPPER
     RET
 
 // -----------------------------------------------------------------------------
 // Quantization kernels (Part of #132). All three are AVX2 and gate on hasAVX2
-// in i8_amd64.go; the dispatch guards the minimum length, so each runs at least
-// one full vector block and absorbs the (n mod block) tail with an overlapping
-// final block (dst and src have distinct element types and cannot alias, so the
-// re-store of identical values is safe). The Go assembler's 3-operand AVX order
-// is dst-last. No hand-encoded directives; every mnemonic is assembler-native.
+// in i8_amd64.go. No hand-encoded directives; every mnemonic is assembler-native.
 // -----------------------------------------------------------------------------
 
 // func quantizeAVX2(dst []int8, src []float32, scale float32, zeroPoint int8)
@@ -1305,16 +1114,18 @@ quant_loop16:
     JNZ  quant_loop16
 
 quant_tail:
-    ANDQ $15, CX                  // n % 16
+    // The rest, or all of 8 to 15 elements, as two halves: the last 8 elements and the 8 in
+    // front of them, or the first 8 when there are fewer than 16.
+    TESTQ $15, CX                 // n % 16
     JZ   quant_done
-    MOVQ src_base+24(FP), SI      // reload bases
-    MOVQ dst_len+8(FP), AX        // n
-    LEAQ -16(AX), BX              // n - 16
-    LEAQ (SI)(BX*4), SI          // &src[n-16]
+    MOVQ src_base+24(FP), SI
     MOVQ dst_base+0(FP), DX
-    ADDQ BX, DX                  // &dst[n-16]
-    VMOVUPS (SI), Y0
-    VMOVUPS 32(SI), Y1
+    XORL AX, AX
+    LEAQ -16(CX), BX
+    CMPQ BX, AX
+    CMOVQLT AX, BX                // BX = max(n - 16, 0)
+    VMOVUPS (SI)(BX*4), Y0
+    VMOVUPS -32(SI)(CX*4), Y1
     VDIVPS Y3, Y0, Y0
     VDIVPS Y3, Y1, Y1
     VCMPPS $0, Y0, Y0, Y7
@@ -1333,7 +1144,8 @@ quant_tail:
     VPERMQ $0xD8, Y2, Y2
     VPACKSSWB Y2, Y2, Y2
     VPERMQ $0xD8, Y2, Y2
-    VMOVDQU X2, (DX)
+    VMOVQ X2, (DX)(BX*1)
+    VMOVHPS X2, -8(DX)(CX*1)
 
 quant_done:
     VZEROUPPER
@@ -1355,7 +1167,7 @@ TEXT ·dequantizeAVX2(SB), NOSPLIT, $0-53
 
     MOVQ CX, AX
     SHRQ $3, AX                     // AX = n / 8
-    JZ   dequant_tail
+    JZ   dequant_halves
 
 dequant_loop8:
     VPMOVSXBD (SI), Y0             // 8 int8 -> 8 int32
@@ -1368,7 +1180,6 @@ dequant_loop8:
     DECQ AX
     JNZ  dequant_loop8
 
-dequant_tail:
     ANDQ $7, CX                   // n % 8
     JZ   dequant_done
     MOVQ src_base+24(FP), SI
@@ -1384,6 +1195,20 @@ dequant_tail:
     VMOVUPS Y0, (DX)
 
 dequant_done:
+    VZEROUPPER
+    RET
+
+dequant_halves:
+    VPMOVSXBD (SI), X0            // 4 to 7 elements: the first 4 and the last 4
+    VPMOVSXBD -4(SI)(CX*1), X1
+    VPSUBD X4, X0, X0
+    VPSUBD X4, X1, X1
+    VCVTDQ2PS X0, X0
+    VCVTDQ2PS X1, X1
+    VMULPS X3, X0, X0
+    VMULPS X3, X1, X1
+    VMOVUPS X0, (DX)
+    VMOVUPS X1, -16(DX)(CX*4)
     VZEROUPPER
     RET
 
@@ -1485,15 +1310,18 @@ requant_loop8:
     JNZ  requant_loop8
 
 requant_tail:
-    MOVQ DI, AX
-    ANDQ $7, AX                  // n % 8
+    // The rest, or all of 4 to 7 elements, as two halves: the last 4 elements and the 4 in
+    // front of them, or the first 4 when there are fewer than 8.
+    TESTQ $7, DI                 // n % 8
     JZ   requant_done
     MOVQ acc_base+24(FP), SI
     MOVQ dst_base+0(FP), DX
-    LEAQ -8(DI), BX             // n - 8
-    LEAQ (SI)(BX*4), SI        // &acc[n-8]
-    ADDQ BX, DX                // &dst[n-8]
-    VMOVDQU (SI), Y0
+    XORL AX, AX
+    LEAQ -8(DI), BX
+    CMPQ BX, AX
+    CMOVQLT AX, BX               // BX = max(n - 8, 0)
+    VMOVDQU (SI)(BX*4), X0
+    VINSERTI128 $1, -16(SI)(DI*4), Y0, Y0
     VPSLLVD Y7, Y0, Y0
     VPMULDQ Y6, Y0, Y1
     VPSRLQ $32, Y0, Y2
@@ -1516,7 +1344,8 @@ requant_tail:
     VPACKSSDW Y0, Y0, Y0
     VPERMQ $0x08, Y0, Y0
     VPACKSSWB Y0, Y0, Y0
-    VMOVQ X0, (DX)
+    VMOVD X0, (DX)(BX*1)
+    VPEXTRD $1, X0, -4(DX)(DI*1)
 
 requant_done:
     VZEROUPPER
@@ -1528,11 +1357,8 @@ requant_done:
 // once per block and reused across the four rows, so the query stays in
 // registers instead of being re-streamed per row (the DotProductBatch win). Each
 // row is at least len(vec) long (the caller's 4-row group gate), so vec_len
-// drives the element count. Structure mirrors dotAVX2: an 8-wide XMM prelude
-// folds n%16>=8 into the still-zero accumulators, a 16-wide YMM loop does the
-// bulk with VPMOVSXBW+VPMADDWD, each row's YMM accumulator reduces to a dword,
-// and an n%8 scalar tail finishes. int32 addition is associative, so any block
-// order is bit-identical to the scalar dotGo reference.
+// drives the element count. Structure mirrors dotAVX2, and fewer than 8 elements
+// go one at a time.
 TEXT ·dotProduct4AVX2(SB), NOSPLIT, $0-144
     MOVQ res_base+0(FP), DI
     MOVQ r0_base+24(FP), R8
@@ -1547,8 +1373,28 @@ TEXT ·dotProduct4AVX2(SB), NOSPLIT, $0-144
     VPXOR Y10, Y10, Y10        // acc r2 = 0
     VPXOR Y11, Y11, Y11        // acc r3 = 0
 
-    // 8-wide XMM block into the still-zero accumulators (the VEX.128 writes that
-    // zero the upper lanes are harmless while the accumulators are zero).
+    CMPQ CX, $8
+    JLT  b4_short
+    TESTQ $7, CX               // the last n % 8 elements
+    JZ   b4_block8
+    LASTMASK(X7)
+    VMOVQ -8(SI)(CX*1), X0
+    VPAND X7, X0, X0           // a product with zero is zero
+    VPMOVSXBW X0, X0
+    VPMOVSXBW -8(R8)(CX*1), X1
+    VPMADDWD X1, X0, X2
+    VPADDD X2, X8, X8
+    VPMOVSXBW -8(R9)(CX*1), X1
+    VPMADDWD X1, X0, X2
+    VPADDD X2, X9, X9
+    VPMOVSXBW -8(R10)(CX*1), X1
+    VPMADDWD X1, X0, X2
+    VPADDD X2, X10, X10
+    VPMOVSXBW -8(R11)(CX*1), X1
+    VPMADDWD X1, X0, X2
+    VPADDD X2, X11, X11
+
+b4_block8:
     TESTQ $8, CX               // n % 16 >= 8?
     JZ    b4_blocks16
     VPMOVSXBW (SI), X0         // vec -> 8 int16
@@ -1635,7 +1481,12 @@ b4_reduce:
     VMOVQ X11, AX
     MOVL AX, 12(DI)
 
-    ANDQ $7, CX                // the 8-wide block took n % 16 down to n % 8
+    VZEROUPPER
+    RET
+
+b4_short:
+    VMOVDQU X8, (DI)           // fewer than 8 elements, one at a time
+    TESTQ CX, CX
     JZ   b4_done
 
 b4_scalar:
@@ -1675,9 +1526,9 @@ b4_done:
 // so sum(ur_i*vec_i) = dot(row,vec) + 128*sum(vec_i), and the true signed dot is
 // that VPDPBUSD accumulator minus 128*sum(vec). vec is the signed operand and is
 // shared across the four rows, so the correction 128*sum(vec) is computed once,
-// via a fifth accumulator VPDPBUSD(ones=0x01.., vec) that sums vec over exactly
-// the VNNI-processed prefix. The scalar tail (n % 8) runs directly as
-// signed*signed, so no correction applies there. Every add is int32 modulo 2^32;
+// via a fifth accumulator VPDPBUSD(ones=0x01.., vec) that sums vec over the same
+// blocks. Fewer than 8 elements go one at a time as signed*signed, so no correction
+// applies there. Every add is int32 modulo 2^32;
 // the bias identity is exact over that ring and wrapping adds are associative,
 // so results are bit-identical to dotGo for all inputs, including forced overflow.
 //
@@ -1711,13 +1562,28 @@ TEXT ·dotProduct4AVXVNNI(SB), NOSPLIT, $0-144
     VPXOR Y4, Y4, Y4           // acc r3 = 0
     VPXOR Y5, Y5, Y5           // acc sum(vec) = 0
 
-    // Two XMM peels (16-wide then 8-wide) run BEFORE the 32-wide YMM loop, into
-    // the still-zero accumulators, so their VEX.128 writes (which zero the upper
-    // YMM lanes) are harmless: the lanes are zero until the YMM loop fills them,
-    // and it accumulates on top afterward. Together they take n % 32 down to
-    // n % 8, matching the AVX2 kernel's 8-wide prelude so the scalar tail is at
-    // most 7 elements rather than 15. Legal to reorder because the int32 sums wrap
-    // and add associatively.
+    CMPQ CX, $8
+    JLT  b4vnni_short
+    TESTQ $7, CX               // the last n % 8 elements
+    JZ   b4vnni_block16
+    LASTMASK(X8)
+    VMOVQ -8(SI)(CX*1), X0
+    VPAND X8, X0, X0           // a product with zero is zero
+    BYTE $0xC4; BYTE $0xE2; BYTE $0x41; BYTE $0x50; BYTE $0xE8  // vpdpbusd X5, X7, X0 (sum vec)
+    VMOVQ -8(R8)(CX*1), X8
+    VPXOR X6, X8, X8
+    BYTE $0xC4; BYTE $0xE2; BYTE $0x39; BYTE $0x50; BYTE $0xC8  // vpdpbusd X1, X8, X0
+    VMOVQ -8(R9)(CX*1), X9
+    VPXOR X6, X9, X9
+    BYTE $0xC4; BYTE $0xE2; BYTE $0x31; BYTE $0x50; BYTE $0xD0  // vpdpbusd X2, X9, X0
+    VMOVQ -8(R10)(CX*1), X8
+    VPXOR X6, X8, X8
+    BYTE $0xC4; BYTE $0xE2; BYTE $0x39; BYTE $0x50; BYTE $0xD8  // vpdpbusd X3, X8, X0
+    VMOVQ -8(R11)(CX*1), X9
+    VPXOR X6, X9, X9
+    BYTE $0xC4; BYTE $0xE2; BYTE $0x31; BYTE $0x50; BYTE $0xE0  // vpdpbusd X4, X9, X0
+
+b4vnni_block16:
     TESTQ $16, CX              // n % 32 >= 16?
     JZ    b4vnni_block8
     VMOVDQU (SI), X0           // vec[0..16)
@@ -1744,7 +1610,7 @@ TEXT ·dotProduct4AVXVNNI(SB), NOSPLIT, $0-144
     // zeroed by the move, so after the bias XOR the padding row lanes are 0x80
     // (128) but the padding vec lanes are 0, hence every padding product 128*0 = 0
     // contributes nothing to a row accumulator or to the vec sum. The same VEX.128
-    // XMM VPDPBUSD encodings as the 16-wide block above.
+    // XMM VPDPBUSD encodings as the 16-wide block above. The masked block works the same way.
 b4vnni_block8:
     TESTQ $8, CX               // (n % 16) >= 8?
     JZ    b4vnni_loop32_setup
@@ -1849,7 +1715,12 @@ b4vnni_reduce:
     SUBL BX, AX
     MOVL AX, 12(DI)
 
-    ANDQ $7, CX                // the 16- and 8-wide blocks took n % 32 down to n % 8
+    VZEROUPPER
+    RET
+
+b4vnni_short:
+    VMOVDQU X1, (DI)           // fewer than 8 elements, one at a time
+    TESTQ CX, CX
     JZ   b4vnni_done
 
 b4vnni_scalar:

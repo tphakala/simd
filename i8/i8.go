@@ -53,12 +53,9 @@
 // AddSaturate, SubSaturate, AbsDiff, Max and Min accept dst equal to a, to b, or
 // to both; AddScalarSaturate, SubScalarSaturate and Clamp accept dst equal to the
 // source. Each SIMD block reads its whole block of inputs into registers before
-// storing any output byte, and the scalar tail reads each byte before it writes
-// that byte. The element-wise kernels absorb their sub-block remainder with
-// forward blocks that read then write each byte once, not the idempotent
-// overlapping-final-block trick the reductions and the widening conversions use,
-// so an exact overlay is well defined byte by byte on the AVX2 and NEON kernels
-// and the pure-Go fallback.
+// storing any output byte. A last block that overlaps the one before it is read
+// before the first store. So an exact overlay is well defined on the AVX2 and NEON
+// kernels and the pure-Go fallback.
 //
 // A destination must not overlap an input at a shifted offset: a SIMD load pulls
 // a whole block of an input ahead of the stores, so a shifted overlay clobbers

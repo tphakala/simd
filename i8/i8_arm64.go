@@ -4,11 +4,10 @@ package i8
 
 import "github.com/tphakala/simd/cpu"
 
-// NEON processes 16 int8 (one .16B register) per iteration; ToInt32 widens 8.
-const (
-	minNEON16 = 16
-	minNEON8  = 8
-)
+// minNEON8 is half a block of the kernels, which take 16 int8 (one .16B register) at a time, and the
+// whole block of ToInt32, which widens 8. Shorter slices use the pure-Go reference. It is a correctness
+// floor for all of them but ToInt32: they take the last 8 elements as one load that ends with the slice.
+const minNEON8 = 8
 
 // hasDotProd selects the SDOT DotProduct kernel. FEAT_DotProd is a NEON
 // extension, so it implies NEON, but require both explicitly to be safe.
@@ -17,7 +16,7 @@ var hasDotProd = cpu.ARM64.NEON && cpu.ARM64.DOTPROD
 var hasNEON = cpu.ARM64.NEON
 
 func addSatI8(dst, a, b []int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		addSatNEON(dst, a, b)
 		return
 	}
@@ -25,7 +24,7 @@ func addSatI8(dst, a, b []int8) {
 }
 
 func subSatI8(dst, a, b []int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		subSatNEON(dst, a, b)
 		return
 	}
@@ -33,7 +32,7 @@ func subSatI8(dst, a, b []int8) {
 }
 
 func toI16(dst []int16, src []int8) {
-	if hasNEON && len(src) >= minNEON16 {
+	if hasNEON && len(src) >= minNEON8 {
 		toI16NEON(dst, src)
 		return
 	}
@@ -49,7 +48,7 @@ func toI32(dst []int32, src []int8) {
 }
 
 func sumI8(a []int8) int32 {
-	if hasNEON && len(a) >= minNEON16 {
+	if hasNEON && len(a) >= minNEON8 {
 		return sumNEON(a)
 	}
 	return sumGo(a)
@@ -57,9 +56,9 @@ func sumI8(a []int8) int32 {
 
 func dotI8(a, b []int8) int32 {
 	switch {
-	case hasDotProd && len(a) >= minNEON16:
+	case hasDotProd && len(a) >= minNEON8:
 		return dotSDOT(a, b)
-	case hasNEON && len(a) >= minNEON16:
+	case hasNEON && len(a) >= minNEON8:
 		return dotNEON(a, b)
 	default:
 		return dotGo(a, b)
@@ -68,7 +67,7 @@ func dotI8(a, b []int8) int32 {
 
 func dotProductBatchI8(results []int32, rows [][]int8, vec []int8) {
 	vecLen := len(vec)
-	if hasDotProd && len(rows) >= 4 && vecLen >= minNEON16 {
+	if hasDotProd && len(rows) >= 4 && vecLen > 0 {
 		if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
 			dotProductBatchLong(results, rows, vec)
 			return
@@ -88,7 +87,7 @@ func dotProductBatchI8(results []int32, rows [][]int8, vec []int8) {
 // ragged group (any row shorter than vec) and the trailing rows past the last
 // full group both go through the shared dotProductBatchRows fallback (per-row
 // dotI8, scoring 0 for an empty clamped row). The caller guarantees FEAT_DotProd,
-// len(rows) >= 4, vecLen >= minNEON16, and len(results) == len(rows).
+// len(rows) >= 4, vecLen > 0, and len(results) == len(rows).
 func dotProductBatch4SDOT(results []int32, rows [][]int8, vec []int8, vecLen int) {
 	i := 0
 	for i+3 < len(rows) {
@@ -103,21 +102,16 @@ func dotProductBatch4SDOT(results []int32, rows [][]int8, vec []int8, vecLen int
 	dotProductBatchRows(results[i:], rows[i:], vec)
 }
 
-// minMaxI8 dispatches the signed int8 min/max reduction. The NEON kernel folds
-// 16-byte blocks through a 2-block unroll with dual min/max accumulator pairs,
-// folds an overlapping final .16B block in place of a scalar tail, then reduces
-// with SMINV/SMAXV, so the n >= minNEON16 (16) gate is a correctness floor (the
-// overlap block reloads a[n-16]), not just a performance cut; shorter slices use
-// the pure-Go reference.
+// minMaxI8 dispatches the signed int8 min/max reduction.
 func minMaxI8(a []int8) (minVal, maxVal int8) {
-	if hasNEON && len(a) >= minNEON16 {
+	if hasNEON && len(a) >= minNEON8 {
 		return minMaxNEON(a)
 	}
 	return minMaxGo(a)
 }
 
 func minI8(dst, a, b []int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		minNEON(dst, a, b)
 		return
 	}
@@ -125,7 +119,7 @@ func minI8(dst, a, b []int8) {
 }
 
 func maxI8(dst, a, b []int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		maxNEON(dst, a, b)
 		return
 	}
@@ -133,7 +127,7 @@ func maxI8(dst, a, b []int8) {
 }
 
 func clampElemI8(dst, src []int8, lo, hi int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		clampNEON(dst, src, lo, hi)
 		return
 	}
@@ -141,7 +135,7 @@ func clampElemI8(dst, src []int8, lo, hi int8) {
 }
 
 func absI8(dst, a []int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		absNEON(dst, a)
 		return
 	}
@@ -149,28 +143,23 @@ func absI8(dst, a []int8) {
 }
 
 func negI8(dst, a []int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		negNEON(dst, a)
 		return
 	}
 	negGo(dst, a)
 }
 
-// maxAbsI8 dispatches the per-tensor abs-max reduction. The NEON kernel folds
-// 16-byte blocks through a 2-block unroll with dual UMAX-of-ABS accumulators,
-// folds an overlapping final .16B block in place of a scalar tail, then reduces
-// with UMAXV, so the n >= minNEON16 (16) gate is a correctness floor (the overlap
-// block reloads a[n-16]), not just a performance cut; shorter slices use the
-// pure-Go reference.
+// maxAbsI8 dispatches the per-tensor abs-max reduction.
 func maxAbsI8(a []int8) int {
-	if hasNEON && len(a) >= minNEON16 {
+	if hasNEON && len(a) >= minNEON8 {
 		return maxAbsNEON(a)
 	}
 	return maxAbsGo(a)
 }
 
 func absDiffI8(dst, a, b []int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		absDiffNEON(dst, a, b)
 		return
 	}
@@ -178,7 +167,7 @@ func absDiffI8(dst, a, b []int8) {
 }
 
 func addScalarSatI8(dst, a []int8, s int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		addScalarSatNEON(dst, a, s)
 		return
 	}
@@ -186,7 +175,7 @@ func addScalarSatI8(dst, a []int8, s int8) {
 }
 
 func subScalarSatI8(dst, a []int8, s int8) {
-	if hasNEON && len(dst) >= minNEON16 {
+	if hasNEON && len(dst) >= minNEON8 {
 		subScalarSatNEON(dst, a, s)
 		return
 	}
@@ -194,14 +183,14 @@ func subScalarSatI8(dst, a []int8, s int8) {
 }
 
 func sumAbsI8(a []int8) int32 {
-	if hasNEON && len(a) >= minNEON16 {
+	if hasNEON && len(a) >= minNEON8 {
 		return sumAbsNEON(a)
 	}
 	return sumAbsGo(a)
 }
 
 func sadI8(a, b []int8) int32 {
-	if hasNEON && len(a) >= minNEON16 {
+	if hasNEON && len(a) >= minNEON8 {
 		return sadNEON(a, b)
 	}
 	return sadGo(a, b)
@@ -272,14 +261,15 @@ func sumAbsNEON(a []int8) int32
 //go:noescape
 func sadNEON(a, b []int8) int32
 
-// Quantization dispatch (Part of #132). NEON processes 16/8/8 lanes per
-// iteration; shorter slices use the pure-Go reference. Requantize also routes
-// out-of-contract inputs (multiplier == math.MinInt32, or shift outside
-// [-31, 30]) to Go, since the kernel assumes the sane domain.
+// Quantization dispatch (Part of #132). The NEON kernels take blocks of 16, 8 and 8 elements. The
+// minimum lengths are correctness floors like minNEON8: the last 4 or 8 elements are one load. Dequantize
+// has no path for less than a block of 8, because on a Cortex-A72 two halves take 34 ns for 4 elements,
+// against 28 in Go. Requantize also routes out-of-contract inputs (multiplier == math.MinInt32, or shift
+// outside [-31, 30]) to Go, since the kernel assumes the sane domain.
 const (
-	minNEONQuant   = 16 // quantizeNEON packs 16 int8 per iteration
-	minNEONDequant = 8  // dequantizeNEON widens 8 int8 per iteration
-	minNEONRequant = 8  // requantizeNEON processes 8 int32 per iteration
+	minNEONQuant   = 4
+	minNEONDequant = 8
+	minNEONRequant = 4
 )
 
 func quantizeI8(dst []int8, src []float32, scale float32, zeroPoint int8) {

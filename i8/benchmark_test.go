@@ -65,16 +65,13 @@ func BenchmarkDotProduct(b *testing.B) {
 	}
 }
 
-// BenchmarkSum_N and BenchmarkDotProduct_N guard the 8-wide AVX2 tail block
-// (#149): n%16 in 8..15 exercises the block, aligned n (16, 32) does not. The
-// fixed 4096-byte benchmarks above are all n%16==0 and cannot see the tail
-// sawtooth, so residue lengths (24, 40, 248) must be measured explicitly; n=16
-// is the aligned sentinel where the block never runs.
+// BenchmarkSum_N and BenchmarkDotProduct_N guard the 8-wide block (#149) and the
+// masked last block behind the 16-wide loop. The fixed 4096-byte benchmarks above
+// are all n%16==0 and run neither, so other lengths must be measured explicitly.
 func BenchmarkSum_N(b *testing.B) {
-	// 16 is the aligned sentinel (block skipped); 24/40/248 are residue 8 (block,
-	// empty scalar tail); 31 is residue 15 (block plus the full 7-element scalar
-	// tail), so the guard times the block in isolation and alongside a tail.
-	for _, n := range []int{16, 24, 31, 40, 248} {
+	// 16 is the loop alone; 24, 40 and 248 add the 8-wide block; 31 adds both, and 15 is
+	// both without the loop.
+	for _, n := range []int{15, 16, 24, 31, 40, 248} {
 		a := genI8(n, 1)
 		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
 			b.SetBytes(int64(n))
@@ -86,7 +83,7 @@ func BenchmarkSum_N(b *testing.B) {
 }
 
 func BenchmarkDotProduct_N(b *testing.B) {
-	for _, n := range []int{16, 24, 31, 40, 248} {
+	for _, n := range []int{15, 16, 24, 31, 40, 248} {
 		a, c := genI8(n, 1), genI8(n, 2)
 		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
 			b.SetBytes(int64(n))
@@ -213,17 +210,14 @@ func BenchmarkSAD(b *testing.B) {
 	}
 }
 
-// BenchmarkSumAbs_N and BenchmarkSAD_N guard the 16- and 8-wide AVX2 tail blocks
-// (#149) on the 32-wide reduction bodies: a residue of 1..31 bytes was served by
-// a serial scalar accumulator chain, so a worst-case residue of 31 cost up to 31
-// dependent adds. The fixed 4096-byte benchmarks above are all n%32==0 and cannot
-// see the sawtooth, so residue lengths must be measured explicitly. 32 is the
-// aligned sentinel (both blocks skipped); 40 is residue 8 (only the 8-wide block);
-// 48 is residue 16 (only the 16-wide block); 63 is residue 31 (both blocks plus
-// the full 7-element scalar tail, the worst case); 95 is residue 31 with more
-// 32-wide blocks; 248 is a realistic length (residue 24, both blocks).
+// BenchmarkSumAbs_N and BenchmarkSAD_N guard the 16- and 8-wide AVX2 blocks (#149)
+// and the masked last block on the 32-wide reduction bodies. The fixed 4096-byte
+// benchmarks above are all n%32==0 and run none of them, so other lengths must be
+// measured explicitly. 15 is the 8-wide and the masked block; 32 is the loop alone;
+// 40 adds the 8-wide block; 48 the 16-wide one; 63 and 95 add all three, the worst
+// case; 248 is a realistic length (both blocks, no masked one).
 func BenchmarkSumAbs_N(b *testing.B) {
-	for _, n := range []int{32, 40, 48, 63, 95, 248} {
+	for _, n := range []int{15, 32, 40, 48, 63, 95, 248} {
 		a := genI8(n, 1)
 		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
 			b.SetBytes(int64(n))
@@ -235,7 +229,7 @@ func BenchmarkSumAbs_N(b *testing.B) {
 }
 
 func BenchmarkSAD_N(b *testing.B) {
-	for _, n := range []int{32, 40, 48, 63, 95, 248} {
+	for _, n := range []int{15, 32, 40, 48, 63, 95, 248} {
 		a, c := genI8(n, 1), genI8(n, 2)
 		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
 			b.SetBytes(int64(n))

@@ -19,20 +19,12 @@ import (
 // must reach the overlap check, skipping the no-op foldpairs, so the tail still
 // runs), plus larger ragged
 // sizes that exercise the odd-block and pairs paths.
-//
-// minMaxNEON is called directly (not via the public MinMax) so the kernel runs on
-// exactly these lengths instead of being routed to the Go reference below the
-// dispatch floor. The n >= minNEON16 gate is a correctness floor once the overlap
-// block reloads a[n-16], so lengths below it are skipped.
 func TestMinMaxNEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	sizes := []int{16, 17, 18, 19, 20, 23, 24, 25, 30, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 127, 128, 255, 256, 257}
+	sizes := []int{8, 9, 12, 15, 16, 17, 18, 19, 20, 23, 24, 25, 30, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 127, 128, 255, 256, 257}
 	for _, n := range sizes {
-		if n < minNEON16 {
-			continue // minMaxNEON is called directly here and needs a full 16-elem block
-		}
 		for _, swap := range []bool{false, true} {
 			a := make([]int8, n)
 			// A tame in-range body keeps the two planted extremes the unique
