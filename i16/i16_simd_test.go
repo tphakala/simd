@@ -22,4 +22,4 @@ func fillPattern(a, b []int16) {
 
 // paritySizes straddle every SIMD block size in this package (8 lanes on NEON
 // and SSE2, 16 on AVX2) so each vector body and its scalar tail are covered.
-var paritySizes = []int{0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 23, 31, 32, 33, 100, 1000, 1023, 1024, 1025}
+var paritySizes = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 31, 32, 33, 100, 1000, 1023, 1024, 1025}

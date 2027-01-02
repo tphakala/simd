@@ -11,7 +11,7 @@ import (
 )
 
 // TestFIRValidQ15NEON_ParityWithGo drives the kernel directly across output
-// lengths that force the 8-wide and 4-wide vector blocks plus every scalar-output-tail
+// lengths that force the 8-wide and 4-wide vector blocks plus every
 // remainder, over the combFilterConst tap count (5) and neighbors. -MaxInt16/MaxInt16
 // ride the ends of taps and the extremes of int32 are in x. A tap of -32768 sends the
 // call to the scalar-output tail, so it is planted at each position in turn, over a
@@ -90,8 +90,8 @@ func TestFIRValidQ15NEON_OverRead(t *testing.T) {
 	}
 }
 
-// TestFIRValidQ15NEON_NoOverwrite guards the scalar-output tail: the kernel may
-// not write past n. outLen=15 runs the 8-output loop, the block of 4 and 3 tail outputs.
+// TestFIRValidQ15NEON_NoOverwrite guards the last block: the kernel may
+// not write past n. outLen=15 runs the 8-output loop and the block of 4 twice.
 func TestFIRValidQ15NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
@@ -126,7 +126,7 @@ func TestFIRValidQ15NEON_AllocFree(t *testing.T) {
 }
 
 // TestFIRSymValidQ15NEON_ParityWithGo drives the kernel directly across output
-// lengths that force the 8-wide and 4-wide vector blocks plus every scalar-output-tail
+// lengths that force the 8-wide and 4-wide vector blocks plus every
 // remainder, over the combFilterConst pair count (2) and neighbors including K=0.
 // -MaxInt16/MaxInt16 ride the center and pair extremes and the extremes of int32 are in
 // x. A coefficient of -32768 sends the call to the scalar-output tail, so it is planted
@@ -217,8 +217,8 @@ func TestFIRSymValidQ15NEON_OverRead(t *testing.T) {
 	}
 }
 
-// TestFIRSymValidQ15NEON_NoOverwrite guards the scalar-output tail: the kernel may
-// not write past n. outLen=15 runs the 8-output loop, the block of 4 and 3 tail outputs.
+// TestFIRSymValidQ15NEON_NoOverwrite guards the last block: the kernel may
+// not write past n. outLen=15 runs the 8-output loop and the block of 4 twice.
 func TestFIRSymValidQ15NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")

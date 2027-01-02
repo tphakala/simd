@@ -4,8 +4,10 @@ package i16
 
 import "github.com/tphakala/simd/cpu"
 
-// NEON processes 8 int16 pairs (one .8H register) per iteration.
-const minNEONElements = 8
+// NEON processes 8 int16 pairs (one .8H register) per iteration, and 4 to 7 pairs as
+// two blocks of 4. This is a correctness floor: with fewer pairs the second block would
+// start in front of the slices.
+const minNEONElements = 4
 
 // The dot kernel has an 8-wide block before its scalar tail, so it shares the
 // 8-element threshold. Eight is where the kernel stops losing and starts
@@ -25,9 +27,8 @@ const minNEONElements = 8
 // and understate the kernel at small n. They measure what a caller sees, not
 // what this constant should be; reproduce the numbers above before moving it.
 //
-// This is an independent literal rather than an alias of minNEONElements, which
-// it happens to equal, so retuning the interleave kernels cannot silently move
-// the dot threshold.
+// This is an independent literal rather than an alias of minNEONElements, so
+// retuning the interleave kernels cannot silently move the dot threshold.
 const minNEONDot = 8 // the kernel's 8-wide block, below its 16-wide body
 
 var hasNEON = cpu.ARM64.NEON
@@ -52,10 +53,10 @@ func deinterleave2I16(a, b, src []int16) {
 // kernel call. Below that the Go path runs, which reuses each x load across four
 // lags just as the kernel does.
 //
-// At x=8, the kernel's narrowest block, and 16 lags, the public XCorr is 1.7x
-// ahead of xcorrGo on Cortex-A76 (57.3 vs 94.6 ns). The committed benchmarks
-// start at x=25 and do not cover this, so re-measure before moving it.
-const minNEONXCorr = 8
+// At x=4, the kernel's narrowest block, and 8 lags, the public XCorr takes 32 ns on
+// Cortex-A76, against 44 in Go. The committed benchmarks start at x=25 and do not
+// cover this. It is a correctness floor too: for fewer samples the kernel gives zeros.
+const minNEONXCorr = 4
 
 // The block loop is inlined here rather than shared with amd64 through a driver
 // taking the kernel as a parameter: an indirect call defeats escape analysis
@@ -76,7 +77,7 @@ func xcorrI16(dst []int32, x, y []int16) {
 		xcorr4NEON(dst[k:k+xcorrLagBlock], x, xcorrWindow(x, y, k))
 	}
 	// Remainder lags go through the dot dispatcher, not dotNEON directly, so
-	// they still honour minNEONDot if minNEONXCorr is ever lowered below it.
+	// they still honour minNEONDot, which is above minNEONXCorr.
 	for ; k < m; k++ {
 		dst[k] = dotI16(x, y[k:k+len(x)])
 	}
@@ -89,19 +90,17 @@ func dotI16(a, b []int16) int32 {
 	return dotGo(a, b)
 }
 
-// Tier-3 thresholds: one 8-wide (.8H) vector block each. Like minNEONDot they
-// are independent literals rather than aliases of minNEONElements, so retuning
-// one op can never silently move another's cut. mulQ15NEON, absNEON, maxAbsNEON
-// and sumNEON are correct at any length: each writes element-wise or accumulates
-// from zero and falls through to a scalar tail, so their thresholds are
-// performance cuts only. minMaxNEON is the exception: it seeds its min/max
-// accumulators from the first 8-wide block and folds an overlapping final block
-// in place of a scalar tail, so it needs a full block present and minNEONMinMax
-// = 8 is a correctness floor, not just a performance cut.
+// Tier-3 thresholds. Like minNEONDot they are independent literals rather than
+// aliases of minNEONElements, so retuning one op can never silently move another's
+// cut. sumNEON is correct at any length, so minNEONSum is a performance cut only.
+// The others are correctness floors: the last block of a kernel ends with the last
+// element, so with fewer elements it would read or write in front of the slice.
+// That block has 4 elements in mulQ15NEON, absNEON and maxAbsNEON, and 8 in
+// minMaxNEON.
 const (
-	minNEONMulQ15 = 8
-	minNEONAbs    = 8
-	minNEONMaxAbs = 8
+	minNEONMulQ15 = 4
+	minNEONAbs    = 4
+	minNEONMaxAbs = 4
 	minNEONSum    = 8
 	minNEONMinMax = 8
 )

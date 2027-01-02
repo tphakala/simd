@@ -14,6 +14,11 @@ import (
 // the longest pass of a kernel, and the lags cover zero to two blocks of four with every number
 // left over.
 func TestXCorr_StaysInBounds(t *testing.T) {
+	forTiers(t, xcorrStaysInBounds)
+}
+
+func xcorrStaysInBounds(t *testing.T) {
+	t.Helper()
 	const maxX, maxLags = 44, 9
 	for _, side := range memtest.Sides {
 		xs, ys := memtest.Guarded[int16](t, side, maxX), memtest.Guarded[int16](t, side, maxX+maxLags-1)
@@ -53,4 +58,26 @@ func TestDotProducts_StayInBounds(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestStaysInBounds does the same for all other operations. A load outside of a slice faults even when
+// the kernel drops the value. The results are up to the parity tests.
+func TestStaysInBounds(t *testing.T) {
+	const maxN = 32 + 31
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for _, side := range memtest.Sides {
+			as, bs, dsts, pairs := memtest.Guarded[int16](t, side, maxN), memtest.Guarded[int16](t, side, maxN), memtest.Guarded[int16](t, side, maxN), memtest.Guarded[int16](t, side, 2*maxN)
+			for n := range maxN + 1 {
+				a, b, dst := memtest.Touching(as, side, n), memtest.Touching(bs, side, n), memtest.Touching(dsts, side, n)
+				MulQ15(dst, a, b)
+				Abs(dst, a)
+				MaxAbs(a)
+				MinMax(a)
+				Sum(a)
+				Interleave2(memtest.Touching(pairs, side, 2*n), a, b)
+				Deinterleave2(a, b, memtest.Touching(pairs, side, 2*n))
+			}
+		}
+	})
 }

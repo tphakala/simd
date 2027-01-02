@@ -14,6 +14,9 @@ func TestInterleave2NEON_ParityWithGo(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	for _, n := range paritySizes {
+		if n < minNEONElements {
+			continue // the kernel takes the last block of the slice
+		}
 		a := make([]int16, n)
 		b := make([]int16, n)
 		fillPattern(a, b)
@@ -36,6 +39,9 @@ func TestDeinterleave2NEON_ParityWithGo(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	for _, n := range paritySizes {
+		if n < minNEONElements {
+			continue // the kernel takes the last block of the slice
+		}
 		src := make([]int16, n*2)
 		for i := range src {
 			src[i] = int16(i) ^ math.MinInt16
@@ -59,7 +65,7 @@ func TestDeinterleave2NEON_ParityWithGo(t *testing.T) {
 	}
 }
 
-// TestInterleave2NEON_NoOverwrite guards the scalar tail: the kernel must not
+// TestInterleave2NEON_NoOverwrite guards the last block: the kernel must not
 // write past n*2 output elements when n is not a multiple of the 8-lane block.
 func TestInterleave2NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
@@ -81,7 +87,7 @@ func TestInterleave2NEON_NoOverwrite(t *testing.T) {
 	}
 }
 
-// TestDeinterleave2NEON_NoOverwrite guards both output buffers' scalar tails.
+// TestDeinterleave2NEON_NoOverwrite guards the last block of both output buffers.
 func TestDeinterleave2NEON_NoOverwrite(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
@@ -168,7 +174,7 @@ func TestXCorr4NEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	for _, xn := range []int{1, 2, 7, 8, 9, 15, 16, 17, 23, 31, 32, 33, 64, 240} {
+	for _, xn := range []int{4, 5, 6, 7, 8, 9, 15, 16, 17, 23, 31, 32, 33, 64, 240} {
 		x := genI16(xn, 111)
 		y := genI16(xn+3, 112) // exactly the window the dispatcher passes
 		dst := make([]int32, xcorrLagBlock)
@@ -191,11 +197,14 @@ func TestXCorr4NEON_ShortWindowIsBounded(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	x := genI16(32, 113)
-	for _, yn := range []int{0, 1, 2, 3, 4, 8, 16, 31, 34} {
+	for _, yn := range []int{0, 1, 2, 3, 4, 7, 8, 16, 31, 34} {
 		y := genI16(yn, 114)
 		dst := make([]int32, xcorrLagBlock)
 		xcorr4NEON(dst, x, y) // must not fault or read past y
 		n := max(min(len(x), yn-3), 0)
+		if n < minNEONXCorr {
+			n = 0 // the kernel has no loop for so few samples
+		}
 		for k := range xcorrLagBlock {
 			if got, want := dst[k], dotOracle(x[:n], y[min(k, yn):]); got != want {
 				t.Errorf("xcorr4NEON short window yn=%d: dst[%d] = %d, want %d", yn, k, got, want)
@@ -212,6 +221,9 @@ func TestMulQ15NEON_ParityWithGo(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	for _, n := range tier3Lengths {
+		if n < minNEONMulQ15 {
+			continue // the kernel takes the last block of the slice
+		}
 		a, b := genI16(n, 131), genI16(n, 132)
 		got := make([]int16, n)
 		want := make([]int16, n)
@@ -226,13 +238,13 @@ func TestMulQ15NEON_ParityWithGo(t *testing.T) {
 }
 
 // TestMulQ15NEON_MinInt16 pins the RSHRN rounding-narrow wrap at the kernel:
-// (-32768)^2 must narrow to -32768 in the vector lanes and in the scalar tail.
+// (-32768)^2 must narrow to -32768 in every lane.
 // A saturating substitute (SQRDMULH) would return 32767 in every position.
 func TestMulQ15NEON_MinInt16(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	for n := 1; n <= 32; n++ {
+	for n := minNEONMulQ15; n <= 32; n++ {
 		a := make([]int16, n)
 		for i := range a {
 			a[i] = math.MinInt16
@@ -254,10 +266,11 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	for _, n := range tier3Lengths {
-		a := genI16(n, 133)
-		if n > 0 {
-			a[0] = math.MinInt16
+		if n < minNEONAbs {
+			continue // the kernel takes the last block of the slice
 		}
+		a := genI16(n, 133)
+		a[0] = math.MinInt16
 		got := make([]int16, n)
 		want := make([]int16, n)
 		absNEON(got, a)
@@ -272,18 +285,21 @@ func TestAbsNEON_ParityWithGo(t *testing.T) {
 
 // TestMaxAbsNEON_ParityWithGo drives the kernel directly across the sweep,
 // then pins the widened extreme: a planted -32768 must come back as 32768
-// from every lane position and from the scalar tail.
+// from every lane position.
 func TestMaxAbsNEON_ParityWithGo(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
 	for _, n := range tier3Lengths {
+		if n < minNEONMaxAbs {
+			continue // the kernel takes the last block of the slice
+		}
 		a := genI16(n, 134)
 		if got, want := maxAbsNEON(a), maxAbsGo(a); got != want {
 			t.Errorf("maxAbsNEON n=%d: got %d, want %d", n, got, want)
 		}
 	}
-	for _, n := range []int{8, 9, 16, 17, 24} {
+	for _, n := range []int{4, 5, 7, 8, 9, 16, 17, 24} {
 		for pos := range n {
 			a := make([]int16, n)
 			a[pos] = math.MinInt16
@@ -306,7 +322,7 @@ func TestMaxAbsNEON_NoOverRead(t *testing.T) {
 	for i := range backing {
 		backing[i] = math.MinInt16
 	}
-	for _, n := range []int{1, 7, 8, 9, 15, 16, 17, 24, 33, 64} {
+	for _, n := range []int{4, 7, 8, 9, 15, 16, 17, 24, 33, 64} {
 		a := backing[:n]
 		for i := range a {
 			a[i] = int16(i%50 - 25)
@@ -479,7 +495,7 @@ func TestXCorr4NEON_LongWindowIsClamped(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	for _, xn := range []int{1, 8, 9, 16, 17, 32} {
+	for _, xn := range []int{4, 8, 9, 16, 17, 32} {
 		// x MUST be a prefix of a longer allocation: the mutant this test
 		// exists for reads past the end of x, and past a standalone slice that
 		// is zeroed memory, which multiplies to 0 and leaves the answer

@@ -223,19 +223,18 @@ sub_done:
 // Signed int32 min and max over res in one pass. The dispatch gates len(res) >=
 // 8, so at least one full 8-element block exists: the min and max accumulators
 // start from block 0 and fold the remaining full blocks with VPMINSD/VPMAXSD,
-// then a horizontal reduce collapses the 8 lanes to a scalar and a scalar tail
-// folds the (n mod 8) remainder. Every compare is signed (VPMINSD/VPMAXSD and
-// the CMPL tail), so the int32 sign bit is honored exactly like minMaxGo.
+// the last 8 elements are one more block when n is not a multiple of 8 (an element
+// may count twice), and a horizontal reduce collapses the 8 lanes to a scalar. Every
+// compare is signed, so the int32 sign bit is honored exactly like minMaxGo.
 TEXT ·minMaxAVX2(SB), NOSPLIT, $0-32
     MOVQ res_base+0(FP), R8
     MOVQ res_len+8(FP), CX           // n (>=8)
-    MOVQ CX, R9
-    SHRQ $3, R9                      // R9 = full 8-element blocks (>=1)
     VMOVDQU (R8), Y0                 // min acc = block 0
     VMOVDQU (R8), Y1                 // max acc = block 0
-    MOVQ R9, AX                      // block counter
+    MOVQ CX, AX
+    SHRQ $3, AX                      // AX = full 8-element blocks (>=1)
     DECQ AX                          // blocks remaining after block 0
-    JZ   mm_reduce                   // single block: accumulators already hold it
+    JZ   mm_overlap                  // single block: accumulators already hold it
     LEAQ 32(R8), SI                  // working res ptr at block 1
 mm_loop:
     VMOVDQU (SI), Y2
@@ -245,8 +244,14 @@ mm_loop:
     DECQ AX
     JNZ  mm_loop
 
-mm_reduce:
+mm_overlap:
+    TESTQ $7, CX
+    JZ   mm_reduce
+    VMOVDQU -32(R8)(CX*4), Y2        // the last 8, some of them a second time
+    VPMINSD Y2, Y0, Y0
+    VPMAXSD Y2, Y1, Y1
 
+mm_reduce:
     // horizontal min of Y0 -> AX (low 32 bits), max of Y1 -> DX (low 32 bits)
     VEXTRACTI128 $1, Y0, X3
     VPMINSD X3, X0, X0               // fold lanes 4..7 into 0..3
@@ -264,28 +269,6 @@ mm_reduce:
     VPMAXSD X3, X1, X1
     VMOVQ X1, DX                     // EDX = running max
 
-    // scalar tail: (n mod 8) residuals at &res[fullBlocks*8]
-    MOVQ CX, BX
-    ANDQ $7, BX
-    JZ   mm_done
-    MOVQ R9, R10
-    SHLQ $5, R10                     // fullBlocks * 32 bytes
-    ADDQ R8, R10                     // tail ptr
-mm_tail:
-    MOVL (R10), R11                  // r (32-bit)
-    CMPL R11, AX
-    JGE  mm_tail_max
-    MOVL R11, AX                     // r < min -> new min
-mm_tail_max:
-    CMPL R11, DX
-    JLE  mm_tail_next
-    MOVL R11, DX                     // r > max -> new max
-mm_tail_next:
-    ADDQ $4, R10
-    DECQ BX
-    JNZ  mm_tail
-
-mm_done:
     MOVL AX, minVal+24(FP)
     MOVL DX, maxVal+28(FP)
     VZEROUPPER
@@ -346,42 +329,36 @@ sum_avx2_done:
 // func absAVX2(dst, a []int32)
 // Wrapping absolute value, 8 lanes per iteration: VPABSD wraps at the type
 // minimum (abs(MinInt32) = MinInt32 in a 32-bit lane), which is absGo's
-// contract. The scalar tail negates only the negative elements; NEGL of
-// 0x80000000 wraps to itself in 32-bit, so the tail needs no special case.
+// contract. The last 4 elements are one XMM block, which may overlap the ones before
+// it. It is loaded first and stored last, because dst may be a. That needs len(dst) >= 4.
 TEXT ·absAVX2(SB), NOSPLIT, $0-48
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
     MOVQ a_base+24(FP), SI
 
-    MOVQ CX, AX
-    SHRQ $3, AX                // AX = n / 8
-    JZ   abs_avx2_tail
+    VPABSD -16(SI)(CX*4), X1   // the last 4, loaded before the first store
+    LEAQ -16(DX)(CX*4), R8
+    TESTQ $4, CX               // n % 8 >= 4?
+    JZ   abs_avx2_blocks8
+    VPABSD (SI), X0
+    VMOVDQU X0, (DX)
+    ADDQ $16, SI
+    ADDQ $16, DX
+
+abs_avx2_blocks8:
+    SHRQ $3, CX                // CX = n / 8
+    JZ   abs_avx2_last
 
 abs_avx2_loop8:
     VPABSD (SI), Y0
     VMOVDQU Y0, (DX)
     ADDQ $32, SI
     ADDQ $32, DX
-    DECQ AX
+    DECQ CX
     JNZ  abs_avx2_loop8
 
-abs_avx2_tail:
-    ANDQ $7, CX
-    JZ   abs_avx2_done
-
-abs_avx2_scalar:
-    MOVL (SI), AX
-    TESTL AX, AX
-    JGE  abs_avx2_store
-    NEGL AX                    // |v|; NEGL of MinInt32 wraps to itself
-abs_avx2_store:
-    MOVL AX, (DX)
-    ADDQ $4, SI
-    ADDQ $4, DX
-    DECQ CX
-    JNZ  abs_avx2_scalar
-
-abs_avx2_done:
+abs_avx2_last:
+    VMOVDQU X1, (R8)
     VZEROUPPER
     RET
 
@@ -706,8 +683,8 @@ butterfly_done:
 // func maxAbsAVX2(a []int32) int32
 // Peak magnitude with celtMaxabs32 semantics: the same signed int32 min/max
 // reduction as minMaxAVX2 (VMOVDQU block 0 into both accumulators, VPMINSD/
-// VPMAXSD fold, horizontal reduce to a scalar min in AX and max in DX, CMPL
-// scalar tail), then a combine to max(maxVal, -minVal). NEGL forms -minVal with
+// VPMAXSD fold, an overlapping last block, horizontal reduce to a scalar min in AX
+// and max in DX), then a combine to max(maxVal, -minVal). NEGL forms -minVal with
 // the two's-complement wrap (-MinInt32 == MinInt32), and the signed CMPL/JGE
 // picks the larger of maxVal and -minVal. The dispatch gates len(a) >= 8, so at
 // least one full 8-element block exists; every compare is signed, matching
@@ -715,13 +692,12 @@ butterfly_done:
 TEXT ·maxAbsAVX2(SB), NOSPLIT, $0-28
     MOVQ a_base+0(FP), R8
     MOVQ a_len+8(FP), CX             // n (>=8)
-    MOVQ CX, R9
-    SHRQ $3, R9                      // R9 = full 8-element blocks (>=1)
     VMOVDQU (R8), Y0                 // min acc = block 0
     VMOVDQU (R8), Y1                 // max acc = block 0
-    MOVQ R9, AX                      // block counter
+    MOVQ CX, AX
+    SHRQ $3, AX                      // AX = full 8-element blocks (>=1)
     DECQ AX                          // blocks remaining after block 0
-    JZ   maxabs_reduce               // single block: accumulators already hold it
+    JZ   maxabs_overlap              // single block: accumulators already hold it
     LEAQ 32(R8), SI                  // working ptr at block 1
 maxabs_loop:
     VMOVDQU (SI), Y2
@@ -731,8 +707,14 @@ maxabs_loop:
     DECQ AX
     JNZ  maxabs_loop
 
-maxabs_reduce:
+maxabs_overlap:
+    TESTQ $7, CX
+    JZ   maxabs_reduce
+    VMOVDQU -32(R8)(CX*4), Y2        // the last 8, some of them a second time
+    VPMINSD Y2, Y0, Y0
+    VPMAXSD Y2, Y1, Y1
 
+maxabs_reduce:
     // horizontal min of Y0 -> AX (low 32 bits), max of Y1 -> DX (low 32 bits)
     VEXTRACTI128 $1, Y0, X3
     VPMINSD X3, X0, X0               // fold lanes 4..7 into 0..3
@@ -750,28 +732,6 @@ maxabs_reduce:
     VPMAXSD X3, X1, X1
     VMOVQ X1, DX                     // EDX = running max
 
-    // scalar tail: (n mod 8) residuals at &a[fullBlocks*8]
-    MOVQ CX, BX
-    ANDQ $7, BX
-    JZ   maxabs_combine
-    MOVQ R9, R10
-    SHLQ $5, R10                     // fullBlocks * 32 bytes
-    ADDQ R8, R10                     // tail ptr
-maxabs_tail:
-    MOVL (R10), R11                  // r (32-bit)
-    CMPL R11, AX
-    JGE  maxabs_tail_max
-    MOVL R11, AX                     // r < min -> new min
-maxabs_tail_max:
-    CMPL R11, DX
-    JLE  maxabs_tail_next
-    MOVL R11, DX                     // r > max -> new max
-maxabs_tail_next:
-    ADDQ $4, R10
-    DECQ BX
-    JNZ  maxabs_tail
-
-maxabs_combine:
     NEGL AX                          // AX = -min (wrapping; -MinInt32 == MinInt32)
     CMPL DX, AX                      // signed max vs -min
     JGE  maxabs_ret_max              // max >= -min: result = max (DX)
@@ -872,12 +832,13 @@ sumsq_avx2_done:
 // each VPSRLQ $15 to keep the low 32 = arithmetic-shift result, VPSLLQ $32 +
 // VPBLENDD $0xAA to reassemble), and VPADDD-accumulates them (wrapping int32). The
 // window pointer BX slides by 4 bytes per tap; the taps pointer R10 by 2. After
-// all taps the 8 outputs are stored. The scalar-output tail runs the full inner
-// tap loop per remaining output (MOVLQSX/MOVWQSX, IMULQ, SARQ $15, ADDL), so the
-// per-product truncation is preserved and the result is bit-exact with
-// firValidQ15Go. The dispatch gates n = len(dst) >= 8, and the kernel reads x only
-// up to index n-1+len(taps)-1 <= len(x)-1, so there is no over-read. dst must not
-// overlap x. Frame is dst+x+taps slice headers: dst+0, x+24, taps+48.
+// all taps the 8 outputs are stored. 2 to 7 remaining outputs step back and take one
+// more block, which ends with the last output. 4 to 7 outputs in all take one block
+// whose lanes are the first 4 and the last 4 outputs. One remaining output runs the
+// inner tap loop in scalar code (MOVLQSX/MOVWQSX, IMULQ, SARQ $15, ADDL). Each product
+// is truncated before it is added, so the result is bit-exact with firValidQ15Go. The
+// dispatch gates n = len(dst) >= 4, which the kernel needs, and it reads x only up to
+// index n-1+len(taps)-1 <= len(x)-1, so there is no over-read. dst must not overlap x. Frame is dst+x+taps slice headers: dst+0, x+24, taps+48.
 TEXT ·firValidQ15AVX2(SB), NOSPLIT, $0-72
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX        // n = number of outputs
@@ -887,7 +848,7 @@ TEXT ·firValidQ15AVX2(SB), NOSPLIT, $0-72
 
     MOVQ CX, R9
     SHRQ $3, R9                   // R9 = n / 8 = full 8-output blocks
-    JZ   fir_avx2_tail
+    JZ   fir_avx2_halves
 
 fir_avx2_block:
     VPXOR Y2, Y2, Y2             // acc = 0
@@ -918,8 +879,45 @@ fir_avx2_tap:
     JNZ   fir_avx2_block
 
 fir_avx2_tail:
-    ANDQ $7, CX                  // CX = n mod 8 = scalar-output tail count
+    ANDQ $7, CX                  // n % 8 outputs are left
     JZ   fir_avx2_done
+    CMPQ CX, $1                  // one alone costs less than another block
+    JEQ  fir_avx2_tail_out
+    SUBQ $8, CX                  // step back: one more block, which ends with the last output
+    LEAQ (SI)(CX*4), SI
+    LEAQ (DX)(CX*4), DX
+    MOVL $1, R9
+    XORL CX, CX
+    JMP  fir_avx2_block
+
+fir_avx2_halves:
+    // 4 to 7 outputs: one block whose halves are the first 4 and the last 4.
+    LEAQ -16(SI)(CX*4), R12      // window of the last 4
+    VPXOR Y2, Y2, Y2
+fir_avx2_halves_tap:
+    MOVWQSX (DI), AX
+    VMOVD   AX, X3
+    VPBROADCASTD X3, Y3
+    VMOVDQU (SI), X0
+    VINSERTI128 $1, (R12), Y0, Y0
+    VPMULDQ  Y3, Y0, Y4
+    VPSRLQ   $32, Y0, Y1
+    VPMULDQ  Y3, Y1, Y5
+    VPSRLQ   $15, Y4, Y4
+    VPSRLQ   $15, Y5, Y5
+    VPSLLQ   $32, Y5, Y5
+    VPBLENDD $0xAA, Y5, Y4, Y6
+    VPADDD   Y6, Y2, Y2
+    ADDQ  $4, SI
+    ADDQ  $4, R12
+    ADDQ  $2, DI
+    DECQ  R8
+    JNZ   fir_avx2_halves_tap
+    VMOVDQU X2, (DX)
+    VEXTRACTI128 $1, Y2, -16(DX)(CX*4)
+    VZEROUPPER
+    RET
+
 fir_avx2_tail_out:
     XORL R11, R11               // acc32 = 0
     MOVQ SI, BX                 // BX = window pointer for this output
@@ -936,10 +934,6 @@ fir_avx2_tail_tap:
     DECQ    R12
     JNZ     fir_avx2_tail_tap
     MOVL    R11, (DX)          // store output
-    ADDQ    $4, SI             // next output window base
-    ADDQ    $4, DX             // next dst
-    DECQ    CX
-    JNZ     fir_avx2_tail_out
 
 fir_avx2_done:
     VZEROUPPER
@@ -960,12 +954,12 @@ fir_avx2_done:
 // broadcasts pairs[k-1], forms the 8 truncated products with the same recombine,
 // and VPADDD-accumulates. The center base R10 slides +32 per block; the left
 // pointer BX slides -4 per pair, the right pointer R13 +4, the coeff pointer R11
-// +2. After all pairs the 8 outputs are stored. The scalar-output tail runs the
-// full center+pairs computation per remaining output, adding each mirror pair as
-// a wrapping int32 sum (MOVL/ADDL) then sign-extending to int64 for the multiply
+// +2. After all pairs the 8 outputs are stored. Remaining outputs are handled as in
+// firValidQ15AVX2. The scalar code for one of them adds each mirror pair as a wrapping
+// int32 sum (MOVL/ADDL) then sign-extends to int64 for the multiply
 // (MOVLQSX/IMULQ/SARQ $15/ADDL), so the per-pair fold-then-truncate is preserved
 // and the result is bit-exact with firSymValidQ15Go. The dispatch gates n =
-// len(dst) >= 8, and the kernel reads x only up to index (n-1)+2K <= len(x)-1 (and
+// len(dst) >= 4, which the kernel needs, and it reads x only up to index (n-1)+2K <= len(x)-1 (and
 // down to x[0] at i=0,k=K), so there is no over-read. dst must not overlap x.
 // Frame is dst+x+center+pairs: dst+0, x+24, center+48, pairs+56 (bytes 50-55 are
 // alignment padding before the 8-byte-aligned pairs slice header).
@@ -985,7 +979,7 @@ TEXT ·firSymValidQ15AVX2(SB), NOSPLIT, $0-80
 
     MOVQ    CX, R9
     SHRQ    $3, R9                  // R9 = n / 8 = full 8-output blocks
-    JZ      sym_avx2_tail
+    JZ      sym_avx2_halves
 
 sym_avx2_block:
     // center contribution -> acc
@@ -1036,8 +1030,62 @@ sym_avx2_store:
     JNZ   sym_avx2_block
 
 sym_avx2_tail:
-    ANDQ $7, CX                   // CX = n mod 8 = scalar-output tail count
+    ANDQ $7, CX                   // n % 8 outputs are left
     JZ   sym_avx2_done
+    CMPQ CX, $1                   // one alone costs less than another block
+    JEQ  sym_avx2_tail_out
+    SUBQ $8, CX                   // step back: one more block, which ends with the last output
+    LEAQ (R10)(CX*4), R10
+    LEAQ (DX)(CX*4), DX
+    MOVL $1, R9
+    XORL CX, CX
+    JMP  sym_avx2_block
+
+sym_avx2_halves:
+    // 4 to 7 outputs: one block whose halves are the first 4 and the last 4. R12 is the
+    // distance between them.
+    LEAQ -16(CX*4), R12
+    VMOVDQU (R10), X0
+    VINSERTI128 $1, (R10)(R12*1), Y0, Y0
+    VPMULDQ  Y7, Y0, Y4
+    VPSRLQ   $32, Y0, Y1
+    VPMULDQ  Y7, Y1, Y5
+    VPSRLQ   $15, Y4, Y4
+    VPSRLQ   $15, Y5, Y5
+    VPSLLQ   $32, Y5, Y5
+    VPBLENDD $0xAA, Y5, Y4, Y2
+    LEAQ 4(R10), R13              // right window of pair 1
+    SUBQ $4, R10                  // left window of pair 1
+    TESTQ R8, R8
+    JZ    sym_avx2_halves_store
+sym_avx2_halves_pair:
+    MOVWQSX (DI), AX
+    VMOVD   AX, X3
+    VPBROADCASTD X3, Y3
+    VMOVDQU (R10), X0
+    VINSERTI128 $1, (R10)(R12*1), Y0, Y0
+    VMOVDQU (R13), X1
+    VINSERTI128 $1, (R13)(R12*1), Y1, Y1
+    VPADDD  Y1, Y0, Y0            // the fold, wrapping, before the multiply
+    VPMULDQ  Y3, Y0, Y4
+    VPSRLQ   $32, Y0, Y1
+    VPMULDQ  Y3, Y1, Y5
+    VPSRLQ   $15, Y4, Y4
+    VPSRLQ   $15, Y5, Y5
+    VPSLLQ   $32, Y5, Y5
+    VPBLENDD $0xAA, Y5, Y4, Y6
+    VPADDD   Y6, Y2, Y2
+    SUBQ  $4, R10
+    ADDQ  $4, R13
+    ADDQ  $2, DI
+    DECQ  R8
+    JNZ   sym_avx2_halves_pair
+sym_avx2_halves_store:
+    VMOVDQU X2, (DX)
+    VEXTRACTI128 $1, Y2, (DX)(R12*1)
+    VZEROUPPER
+    RET
+
 sym_avx2_tail_out:
     // center contribution
     MOVWQSX center+48(FP), AX    // center, sign-extended int64
@@ -1069,10 +1117,6 @@ sym_avx2_tail_pair:
     JNZ     sym_avx2_tail_pair
 sym_avx2_tail_store:
     MOVL R9, (DX)                // store output
-    ADDQ $4, R10                 // next output center base
-    ADDQ $4, DX                  // next dst
-    DECQ CX
-    JNZ  sym_avx2_tail_out
 
 sym_avx2_done:
     VZEROUPPER
@@ -1316,8 +1360,8 @@ clamp_avx2_done:
 //
 // They work in blocks of 8 frames, a frame being one sample of each channel. The last block
 // ends at the last frame and overlaps the one before it when the length is not a multiple of
-// 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer returns
-// without a load or a store. The first []int32 argument gives the number of frames. b has to
+// 8, so there is no scalar tail. 4 to 7 frames are two blocks of 4, the second of which ends at
+// the last frame. A kernel called with fewer than 4 returns without a load or a store. The first []int32 argument gives the number of frames. b has to
 // hold as many samples, and dst or src the bytes of all frames.
 
 // func interleave2Int16LEAVX2(dst []byte, a, b []int32)
@@ -1330,7 +1374,7 @@ TEXT ·interleave2Int16LEAVX2(SB), NOSPLIT, $0-72
     MOVQ a_len+32(FP), CX
     MOVQ b_base+48(FP), DX
     CMPQ CX, $8
-    JLT  int16le_avx2_ret
+    JLT  int16le_avx2_halves
     SUBQ $16, CX
     JLT  int16le_avx2_block8
 
@@ -1374,6 +1418,19 @@ int16le_avx2_done:
 int16le_avx2_ret:
     RET
 
+int16le_avx2_halves:
+    CMPQ CX, $4
+    JLT  int16le_avx2_ret
+    VMOVDQU (DX), X0                 // 4 to 7 frames: the first 4 and the last 4
+    VMOVDQU -16(DX)(CX*4), X1
+    VPSLLD $16, X0, X0
+    VPSLLD $16, X1, X1
+    VPBLENDW $0x55, (SI), X0, X0
+    VPBLENDW $0x55, -16(SI)(CX*4), X1, X1
+    VMOVDQU X0, (DI)
+    VMOVDQU X1, -16(DI)(CX*4)
+    RET
+
 // Byte shuffles for interleave2Int24LEAVX2. A block of 8 frames is 48 bytes, or three XMM
 // stores: the first takes its bytes from samples 0 to 2, the second from 2 to 5 and the third
 // from 5 to 7. An index of 0x80 gives a zero byte, which the other channel fills.
@@ -1406,7 +1463,7 @@ TEXT ·interleave2Int24LEAVX2(SB), NOSPLIT, $0-72
     MOVQ a_len+32(FP), CX
     MOVQ b_base+48(FP), DX
     SUBQ $8, CX
-    JLT  int24le_avx2_ret
+    JLT  int24le_avx2_halves
     VMOVDQU int24le_ends_a<>(SB), Y4
     VMOVDQU int24le_ends_b<>(SB), Y5
     VMOVDQU int24le_mid_a<>(SB), X6
@@ -1445,6 +1502,41 @@ int24le_avx2_done:
     VZEROUPPER
 
 int24le_avx2_ret:
+    RET
+
+int24le_avx2_halves:
+    CMPQ CX, $-4
+    JLT  int24le_avx2_ret
+    // 4 to 7 frames: the first 4 and the last 4, 24 bytes each. The low lane of the shuffles for
+    // the ends gives bytes 0 to 15 of them, and the high lane bytes 8 to 23.
+    VMOVDQU int24le_ends_a<>(SB), X4
+    VMOVDQU int24le_ends_b<>(SB), X5
+    VMOVDQU int24le_ends_a<>+16(SB), X6
+    VMOVDQU int24le_ends_b<>+16(SB), X7
+    VMOVDQU (SI), X0
+    VMOVDQU (DX), X1
+    VPSHUFB X6, X0, X2               // bytes 8 to 23
+    VPSHUFB X7, X1, X3
+    VPSHUFB X4, X0, X0
+    VPSHUFB X5, X1, X1
+    VPOR X1, X0, X0
+    VPOR X3, X2, X2
+    LEAQ 32(CX*4), AX                // 4*n
+    VMOVDQU -16(SI)(AX*1), X1
+    VMOVDQU -16(DX)(AX*1), X3
+    VPSHUFB X4, X1, X4
+    VPSHUFB X5, X3, X5
+    VPSHUFB X6, X1, X1
+    VPSHUFB X7, X3, X3
+    VPOR X5, X4, X4
+    VPOR X3, X1, X1
+    LEAQ (DI)(AX*1), R8
+    SHRQ $1, AX
+    ADDQ AX, R8                      // the end of dst
+    VMOVDQU X0, (DI)
+    VMOVDQU X2, 8(DI)
+    VMOVDQU X4, -24(R8)
+    VMOVDQU X1, -16(R8)
     RET
 
 // func shiftLeftAVX2(dst, a []int32, shift int)
@@ -1513,7 +1605,7 @@ TEXT ·packInt16LEAVX2(SB), NOSPLIT, $0-48
     MOVQ a_base+24(FP), SI
     MOVQ a_len+32(FP), CX
     CMPQ CX, $8
-    JLT  pack16_avx2_ret
+    JLT  pack16_avx2_halves
     VPCMPEQD Y7, Y7, Y7
     VPSRLD $16, Y7, Y7               // 0x0000FFFF in every lane
     SUBQ $16, CX
@@ -1554,6 +1646,18 @@ pack16_avx2_done:
 pack16_avx2_ret:
     RET
 
+pack16_avx2_halves:
+    CMPQ CX, $4
+    JLT  pack16_avx2_ret
+    VPCMPEQD X7, X7, X7              // 4 to 7 samples: the first 4 and the last 4
+    VPSRLD $16, X7, X7
+    VPAND (SI), X7, X0
+    VPAND -16(SI)(CX*4), X7, X1
+    VPACKUSDW X1, X0, X0
+    VMOVQ X0, (DI)
+    VPEXTRQ $1, X0, -8(DI)(CX*2)
+    RET
+
 // The bytes of four packed samples, then 4 unused ones, then the first bytes again. A load at
 // offset 0, 4, 8 or 12 gives a shuffle that rotates the 12 bytes to where the first, second,
 // third or fourth group of four samples has them in 48 bytes of output.
@@ -1571,7 +1675,7 @@ TEXT ·packInt24LEAVX2(SB), NOSPLIT, $0-48
     MOVQ a_base+24(FP), SI
     MOVQ a_len+32(FP), CX
     CMPQ CX, $8
-    JLT  pack24_avx2_ret
+    JLT  pack24_avx2_halves
     VBROADCASTI128 pack24_shuf<>+0(SB), Y4
     VBROADCASTI128 pack24_shuf<>+4(SB), Y5
     SUBQ $32, CX
@@ -1638,6 +1742,21 @@ pack24_avx2_done:
 pack24_avx2_ret:
     RET
 
+pack24_avx2_halves:
+    CMPQ CX, $4
+    JLT  pack24_avx2_ret
+    VMOVDQU pack24_shuf<>(SB), X4    // 4 to 7 samples: the first 4 and the last 4, 12 bytes each
+    VMOVDQU (SI), X0
+    VMOVDQU -16(SI)(CX*4), X1
+    VPSHUFB X4, X0, X0
+    VPSHUFB X4, X1, X1
+    LEAQ (CX)(CX*2), CX
+    VMOVQ X0, (DI)
+    VPEXTRD $2, X0, 8(DI)
+    VMOVQ X1, -12(DI)(CX*1)
+    VPEXTRD $2, X1, -4(DI)(CX*1)
+    RET
+
 // func unpackInt16LEAVX2(dst []int32, src []byte)
 // Sets dst[i] to the int16 at src[2*i:].
 TEXT ·unpackInt16LEAVX2(SB), NOSPLIT, $0-48
@@ -1645,7 +1764,7 @@ TEXT ·unpackInt16LEAVX2(SB), NOSPLIT, $0-48
     MOVQ dst_len+8(FP), CX
     MOVQ src_base+24(FP), SI
     CMPQ CX, $8
-    JLT  unpack16_avx2_ret
+    JLT  unpack16_avx2_halves
     SUBQ $16, CX
     JLT  unpack16_avx2_block8
 
@@ -1679,6 +1798,15 @@ unpack16_avx2_done:
 unpack16_avx2_ret:
     RET
 
+unpack16_avx2_halves:
+    CMPQ CX, $4
+    JLT  unpack16_avx2_ret
+    VPMOVSXWD (SI), X0               // 4 to 7 samples: the first 4 and the last 4
+    VPMOVSXWD -8(SI)(CX*2), X1
+    VMOVDQU X0, (DI)
+    VMOVDQU X1, -16(DI)(CX*4)
+    RET
+
 // Each sample goes to the top three bytes of its lane, and an arithmetic shift by 8 brings it
 // down with its sign. The low lane has its four samples in the first 12 bytes. The high lane
 // is loaded from 4 bytes before its samples, which keeps the load inside the block.
@@ -1695,7 +1823,7 @@ TEXT ·unpackInt24LEAVX2(SB), NOSPLIT, $0-48
     MOVQ dst_len+8(FP), CX
     MOVQ src_base+24(FP), SI
     CMPQ CX, $8
-    JLT  unpack24_avx2_ret
+    JLT  unpack24_avx2_halves
     VMOVDQU unpack24_shuf<>(SB), Y7
     SUBQ $16, CX
     JLT  unpack24_avx2_block8
@@ -1743,6 +1871,23 @@ unpack24_avx2_done:
 unpack24_avx2_ret:
     RET
 
+unpack24_avx2_halves:
+    CMPQ CX, $4
+    JLT  unpack24_avx2_ret
+    LEAQ (CX)(CX*2), DX              // 4 to 7 samples: the first 4 and the last 4, 12 bytes each
+    VMOVQ (SI), X0
+    VPINSRD $2, 8(SI), X0, X0
+    VMOVQ -12(SI)(DX*1), X1
+    VPINSRD $2, -4(SI)(DX*1), X1, X1
+    VMOVDQU unpack24_shuf<>(SB), X7
+    VPSHUFB X7, X0, X0
+    VPSHUFB X7, X1, X1
+    VPSRAD $8, X0, X0
+    VPSRAD $8, X1, X1
+    VMOVDQU X0, (DI)
+    VMOVDQU X1, -16(DI)(CX*4)
+    RET
+
 // func deinterleave2Int16LEAVX2(a, b []int32, src []byte)
 // Sets a[i] and b[i] to the two int16 values at src[4*i:], the halves of a dword.
 TEXT ·deinterleave2Int16LEAVX2(SB), NOSPLIT, $0-72
@@ -1751,7 +1896,7 @@ TEXT ·deinterleave2Int16LEAVX2(SB), NOSPLIT, $0-72
     MOVQ b_base+24(FP), DX
     MOVQ src_base+48(FP), SI
     CMPQ CX, $8
-    JLT  deint16_avx2_ret
+    JLT  deint16_avx2_halves
     SUBQ $16, CX
     JLT  deint16_avx2_block8
 
@@ -1803,6 +1948,21 @@ deint16_avx2_done:
 deint16_avx2_ret:
     RET
 
+deint16_avx2_halves:
+    CMPQ CX, $4
+    JLT  deint16_avx2_ret
+    VMOVDQU (SI), X0                 // 4 to 7 frames: the first 4 and the last 4
+    VINSERTI128 $1, -16(SI)(CX*4), Y0, Y0
+    VPSRAD $16, Y0, Y2
+    VPSLLD $16, Y0, Y0
+    VPSRAD $16, Y0, Y0
+    VMOVDQU X0, (DI)
+    VEXTRACTI128 $1, Y0, -16(DI)(CX*4)
+    VMOVDQU X2, (DX)
+    VEXTRACTI128 $1, Y2, -16(DX)(CX*4)
+    VZEROUPPER
+    RET
+
 // func deinterleave2Int24LEAVX2(a, b []int32, src []byte)
 // Sets a[i] and b[i] to the two 24-bit integers at src[6*i:]. The samples are unpacked as in
 // unpackInt24LEAVX2, which gives a b a b in every lane, and then the two channels are split.
@@ -1812,7 +1972,7 @@ TEXT ·deinterleave2Int24LEAVX2(SB), NOSPLIT, $0-72
     MOVQ b_base+24(FP), DX
     MOVQ src_base+48(FP), SI
     SUBQ $8, CX
-    JLT  deint24_avx2_ret
+    JLT  deint24_avx2_halves
     VBROADCASTI128 unpack24_shuf<>+0(SB), Y6
     VBROADCASTI128 unpack24_shuf<>+16(SB), Y7
 
@@ -1850,11 +2010,36 @@ deint24_avx2_done:
 deint24_avx2_ret:
     RET
 
+deint24_avx2_halves:
+    CMPQ CX, $-4
+    JLT  deint24_avx2_ret
+    ADDQ $8, CX                      // 4 to 7 frames: the first 4 and the last 4, 24 bytes each
+    LEAQ (CX)(CX*2), R8
+    LEAQ (SI)(R8*2), R8              // the end of src
+    VBROADCASTI128 unpack24_shuf<>+0(SB), Y6
+    VBROADCASTI128 unpack24_shuf<>+16(SB), Y7
+    VMOVDQU (SI), X0
+    VMOVDQU 8(SI), X1
+    VINSERTI128 $1, -24(R8), Y0, Y0
+    VINSERTI128 $1, -16(R8), Y1, Y1
+    VPSHUFB Y6, Y0, Y0
+    VPSHUFB Y7, Y1, Y1
+    VPSRAD $8, Y0, Y0
+    VPSRAD $8, Y1, Y1
+    VSHUFPS $0x88, Y1, Y0, Y2
+    VSHUFPS $0xDD, Y1, Y0, Y3
+    VMOVDQU X2, (DI)
+    VEXTRACTI128 $1, Y2, -16(DI)(CX*4)
+    VMOVDQU X3, (DX)
+    VEXTRACTI128 $1, Y3, -16(DX)(CX*4)
+    VZEROUPPER
+    RET
+
 // The next two kernels round without a sum that can overflow: with t = x >> (shift-1),
 // t - t>>1 is t/2 rounded up. A shift of 0 has nothing to round, so t is x and the mask in
 // Y7 drops the second term.
 
-// SATROUND16 replaces the 8 samples in v by their quotients. Y6 has max(shift-1, 0) in every lane.
+// SATROUND16 replaces the samples in v by their quotients. Y6 has max(shift-1, 0) in every lane.
 #define SATROUND16(v, tmp) \
     VPSRAVD Y6, v, v \
     VPSRAD $1, v, tmp \
@@ -1868,8 +2053,6 @@ TEXT ·packInt16LESaturateAVX2(SB), NOSPLIT, $0-56
     MOVQ a_base+24(FP), SI
     MOVQ a_len+32(FP), CX
     MOVQ shift+48(FP), AX
-    SUBQ $8, CX
-    JLT  satpack16_avx2_ret
     SUBL $1, AX                      // borrows at a shift of 0
     SBBL BX, BX                      // -1 at a shift of 0, or else 0
     SUBL BX, AX                      // max(shift-1, 0)
@@ -1878,6 +2061,8 @@ TEXT ·packInt16LESaturateAVX2(SB), NOSPLIT, $0-56
     VPBROADCASTD X6, Y6
     VMOVD BX, X7
     VPBROADCASTD X7, Y7
+    SUBQ $8, CX
+    JLT  satpack16_avx2_halves
     XORL AX, AX                      // the number of samples done
     SUBQ $8, CX
     JLT  satpack16_avx2_tail
@@ -1919,7 +2104,19 @@ satpack16_avx2_last:
 satpack16_avx2_done:
     VZEROUPPER
 
-satpack16_avx2_ret:
+    RET
+
+satpack16_avx2_halves:
+    CMPQ CX, $-4
+    JLT  satpack16_avx2_done
+    VMOVDQU (SI), X0                 // 4 to 7 samples: the first 4 and the last 4
+    VINSERTI128 $1, 16(SI)(CX*4), Y0, Y0
+    SATROUND16(Y0, Y2)
+    VEXTRACTI128 $1, Y0, X1
+    VPACKSSDW X1, X0, X0
+    VMOVQ X0, (DI)
+    VPEXTRQ $1, X0, 8(DI)(CX*2)
+    VZEROUPPER
     RET
 
 // The words of the lower and of the upper qword in turn, in both halves.
@@ -1937,8 +2134,6 @@ TEXT ·interleave2Int16LESaturateAVX2(SB), NOSPLIT, $0-80
     MOVQ a_len+32(FP), CX
     MOVQ b_base+48(FP), DX
     MOVQ shift+72(FP), AX
-    SUBQ $8, CX                      // where the last block starts
-    JLT  satint16_avx2_ret
     SUBL $1, AX                      // borrows at a shift of 0
     SBBL BX, BX                      // -1 at a shift of 0, or else 0
     SUBL BX, AX                      // max(shift-1, 0)
@@ -1948,6 +2143,8 @@ TEXT ·interleave2Int16LESaturateAVX2(SB), NOSPLIT, $0-80
     VMOVD BX, X7
     VPBROADCASTD X7, Y7
     VMOVDQU satint16_shuf<>(SB), Y5
+    SUBQ $8, CX                      // where the last block starts
+    JLT  satint16_avx2_halves
     XORL AX, AX                      // the number of frames done
 
 satint16_avx2_loop8:
@@ -1971,7 +2168,22 @@ satint16_avx2_loop8:
 satint16_avx2_done:
     VZEROUPPER
 
-satint16_avx2_ret:
+    RET
+
+satint16_avx2_halves:
+    CMPQ CX, $-4
+    JLT  satint16_avx2_done
+    VMOVDQU (SI), X0                 // 4 to 7 frames: the first 4 and the last 4
+    VINSERTI128 $1, 16(SI)(CX*4), Y0, Y0
+    VMOVDQU (DX), X1
+    VINSERTI128 $1, 16(DX)(CX*4), Y1, Y1
+    SATROUND16(Y0, Y2)
+    SATROUND16(Y1, Y3)
+    VPACKSSDW Y1, Y0, Y0
+    VPSHUFB Y5, Y0, Y0
+    VMOVDQU X0, (DI)
+    VEXTRACTI128 $1, Y0, 16(DI)(CX*4)
+    VZEROUPPER
     RET
 
 // func windowOverlapAddQ31AVX2(dst, a, b, w []int32)

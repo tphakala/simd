@@ -65,15 +65,15 @@ func addAVX2(dst, a, b []int32)
 //go:noescape
 func subAVX2(dst, a, b []int32)
 
-// Tier-3 thresholds: one 8-wide (256-bit) vector block each, independent
-// literals rather than aliases of minAVXElements, which they happen to equal,
-// so retuning the interleave kernels cannot silently move these. Both kernels
-// gate on AVX2 (VPADDD/VPABSD are 256-bit integer ops) and are correct at any
-// length (each falls through to a scalar tail), so these are performance cuts
-// only, never a safety requirement.
+// Tier-3 thresholds, independent literals rather than aliases of minAVXElements,
+// so retuning the interleave kernels cannot silently move these. Both kernels gate
+// on AVX2 (VPADDD/VPABSD are 256-bit integer ops). sumAVX2 is correct at any length
+// (it falls through to a scalar tail), so minAVX2Sum is a performance cut only.
+// minAVX2Abs is a correctness floor: the last block of absAVX2 is the last 4
+// elements, so with fewer it would read and write in front of the slices.
 const (
 	minAVX2Sum = 8
-	minAVX2Abs = 8
+	minAVX2Abs = 4
 )
 
 func sumI32(a []int32) int32 {
@@ -195,8 +195,8 @@ func butterflyI32(lo, hi []int32) {
 func butterflyAVX2(lo, hi []int32)
 
 // minMaxI32 dispatches the signed int32 min/max reduction. The AVX2 kernel does
-// the reduction in 8-wide VPMINSD/VPMAXSD lanes with a scalar tail, so it gates
-// on AVX2 and at least one full 8-element block; shorter slices use the pure-Go
+// the reduction in 8-wide VPMINSD/VPMAXSD lanes, the last of them the last 8
+// elements, so it needs AVX2 and at least one full 8-element block; shorter slices use the pure-Go
 // reference. res is non-empty (the public MinMax guards the empty case).
 func minMaxI32(res []int32) (minVal, maxVal int32) {
 	if hasAVX2 && len(res) >= minAVXElements {
@@ -210,8 +210,8 @@ func minMaxAVX2(res []int32) (minVal, maxVal int32)
 
 // minAVX2MaxAbs is one 8-wide (256-bit) block, an independent literal like the
 // tier-3 thresholds above. The kernel does the signed min/max reduction in
-// 8-wide VPMINSD/VPMAXSD lanes with a scalar tail before combining to
-// max(maxVal, -minVal), so it gates on AVX2 and at least one full 8-element
+// 8-wide VPMINSD/VPMAXSD lanes, the last of them the last 8 elements, before
+// combining to max(maxVal, -minVal), so it needs AVX2 and at least one full 8-element
 // block; shorter slices use the pure-Go reference. a is non-empty (the public
 // MaxAbs guards the empty case).
 const minAVX2MaxAbs = 8
@@ -251,15 +251,14 @@ func sumSqShiftedQ31I32(a []int32, shift int) int32 {
 //go:noescape
 func sumSqShiftedQ31AVX2(a []int32, shift int) int32
 
-// minAVX2FIR is one 8-wide (256-bit) output block: FIRValidQ15's AVX2 kernel
-// vectorizes over 8 outputs per iteration with a scalar-output tail, so it gates
-// on AVX2 and at least one full 8-output block; shorter outputs use the pure-Go
-// reference. The kernel is correct at any output length via the scalar-output
-// tail, so this is a performance cut only, never a safety requirement. It gates
+// minAVX2FIR is half an 8-wide (256-bit) output block: FIRValidQ15's AVX2 kernel
+// vectorizes over 8 outputs per iteration, and puts the first 4 and the last 4 of 4 to
+// 7 outputs into one block. Shorter outputs use the pure-Go reference. This is a
+// correctness floor: with fewer outputs the kernel would write in front of dst. It gates
 // on AVX2 because VPMULDQ/VPSRLQ/VPSLLQ/VPBLENDD/VPADDD are 256-bit integer ops.
 // len(dst) here is the number of valid outputs, or of one part of them in a long call:
 // the public FIRValidQ15 sees to that.
-const minAVX2FIR = 8
+const minAVX2FIR = 4
 
 func firValidQ15I32(dst, x []int32, taps []int16) {
 	if hasAVX2 && len(dst) >= minAVX2FIR {
@@ -272,15 +271,12 @@ func firValidQ15I32(dst, x []int32, taps []int16) {
 //go:noescape
 func firValidQ15AVX2(dst, x []int32, taps []int16)
 
-// minAVX2SymFIR is one 8-wide (256-bit) output block: FIRSymValidQ15's AVX2
-// kernel vectorizes over 8 outputs per iteration with a scalar-output tail, so it
-// gates on AVX2 and at least one full 8-output block; shorter outputs use the
-// pure-Go reference. The kernel is correct at any output length via the
-// scalar-output tail, so this is a performance cut only, never a safety
-// requirement. It gates on AVX2 because VPMULDQ/VPSRLQ/VPSLLQ/VPBLENDD/VPADDD are
+// minAVX2SymFIR is half an 8-wide (256-bit) output block, and a correctness floor for
+// FIRSymValidQ15's AVX2 kernel for the same reason as minAVX2FIR. Shorter outputs use the
+// pure-Go reference. It gates on AVX2 because VPMULDQ/VPSRLQ/VPSLLQ/VPBLENDD/VPADDD are
 // 256-bit integer ops. len(dst) here is the number of valid outputs, or of one part
 // of them in a long call: the public FIRSymValidQ15 sees to that.
-const minAVX2SymFIR = 8
+const minAVX2SymFIR = 4
 
 func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {
 	if hasAVX2 && len(dst) >= minAVX2SymFIR {
@@ -355,7 +351,7 @@ func clampAVX2(dst, a []int32, minVal, maxVal int32)
 // minAVX2PCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
 // frames, so it cannot go below 8. They take 7.1 to 12.3 ns for 8 frames on an i5-7260U, against
 // 9.8 to 39.8 ns with the kernels turned off.
-const minAVX2PCM = 8
+const minAVX2PCM = 4
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {
 	if hasAVX2 && len(a) >= minAVX2PCM {

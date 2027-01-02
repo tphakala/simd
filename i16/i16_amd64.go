@@ -49,21 +49,20 @@ const (
 )
 
 // XCorr vectorizes once x is long enough for the vector width to pay for the
-// kernel call, and below 8 the Go reference runs.
+// kernel call, and below that the Go reference runs. The kernels are correct at any
+// length, so these are performance cuts only.
 //
-// Both kernels vectorize from 8 (see xcorr4AVX2's 8-wide block), so the cut at
-// 16 is not about AVX2 needing 16 elements to vectorize. It is that AVX2's fold
-// pays four extra VEXTRACTI128 plus VZEROUPPER, a flat cost only the 16-wide
-// body amortizes: measured at len(x) 8-15 AVX2 is 5-13% slower than SSE2, and at
-// len(x) >= 16 it is never slower.
+// xcorr4AVX2 has an 8- and a 4-wide block next to its 16-wide loop, and it is ahead
+// from its narrowest block up. 8 lags on an i7-1260P take 10 ns for 4 samples against
+// 16 in Go, and 11 and 16 ns for 12 and 15 samples against 15 and 19 with the SSE2
+// kernel, whose tail is scalar. Only at 9 to 11 samples is SSE2 up to 6% faster.
 const (
 	minSSE2XCorr = 8
-	minAVX2XCorr = 16
+	minAVX2XCorr = 4
 	// The AVX-VNNI kernel shares xcorr4AVX2's structure below the 16-wide loop
-	// (identical 8- and 4-wide blocks, identical fold), so it carries the same
-	// fold overhead and the same break-even against SSE2: its cut is 16 too, an
+	// (identical 8- and 4-wide blocks, identical fold), so its cut is 4 too, an
 	// independent literal per the dot precedent above rather than an alias.
-	minAVXVNNIXCorr = 16
+	minAVXVNNIXCorr = 4
 )
 
 // The block loops below are identical except for the kernel they call, and
@@ -134,22 +133,22 @@ func deinterleave2I16(a, b, src []int16) {
 	}
 }
 
-// Tier-3 thresholds: one 16-wide (256-bit) vector block each, independent
+// Tier-3 thresholds: half a 16-wide (256-bit) vector block each, independent
 // literals per the dot precedent above. These ops are AVX2-or-Go: unlike
 // dot/xcorr/interleave they ship no SSE2 tier, matching i8 and the i32
 // arithmetic, because cheap store-bound element work does not earn a third
 // tier's maintenance. Below AVX2 the Go reference runs.
 //
-// The kernels are correct at any length (each falls through to a scalar tail),
-// so these are performance cuts only, never a safety requirement. Nothing here
-// keeps a kernel in bounds: the tier-3 kernels carry no in-assembly clamp, and
-// the public wrappers are what reconcile the operand lengths.
+// For all but sumAVX2 they are correctness floors, not just performance cuts: the
+// last block of a kernel is the last 8 elements, so with fewer it would read or
+// write in front of the slice. The tier-3 kernels carry no in-assembly clamp
+// either, and the public wrappers are what reconcile the operand lengths.
 const (
-	minAVX2MulQ15 = 16
-	minAVX2Abs    = 16
-	minAVX2MaxAbs = 16
-	minAVX2Sum    = 16
-	minAVX2MinMax = 16
+	minAVX2MulQ15 = 8
+	minAVX2Abs    = 8
+	minAVX2MaxAbs = 8
+	minAVX2Sum    = 8
+	minAVX2MinMax = 8
 )
 
 func mulQ15I16(dst, a, b []int16) {
