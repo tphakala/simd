@@ -54,11 +54,11 @@ const (
 //
 // Both kernels vectorize from 8 (see xcorr4AVX2's 8-wide block), so the cut at
 // 16 is not about AVX2 needing 16 elements to vectorize. It is that AVX2's fold
-// pays four extra VEXTRACTI128 plus VZEROUPPER, a flat cost only the 16-wide
-// body amortizes. At 12 to 15 samples of one fixed length xcorr4AVX2 is ahead all
-// the same, but when the length changes from call to call it loses: 8 lags of 8 to
-// 31 samples in random order took 24 ns on an i7-1260P with the cut at 4, and 22
-// with SSE2 below 16.
+// pays four extra VEXTRACTI128 plus VZEROUPPER, a flat cost that weighs most below
+// the 16-wide body. At 9 to 11 samples xcorr4AVX2 is up to 6% slower than
+// xcorr4SSE2. It is ahead at 12 to 15 samples of one fixed length, but not when the
+// length changes from call to call: 8 lags of 8 to 31 samples in random order took
+// 24 ns on an i7-1260P with the cut at 4, and 22 with SSE2 below 16.
 //
 // 4 to 7 samples fill the 4-wide block of xcorr4AVX2, which the SSE2 kernel does
 // not have: 8 lags of 4 samples take 11 ns there against 16 in Go.

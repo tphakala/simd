@@ -392,8 +392,8 @@ func TestXCorr4AMD64_ShortWindowIsBounded(t *testing.T) {
 // TestMinAVXVNNIXCorr pins the threshold of the AVX-VNNI tier, because TestRoutes sees it only on a CPU with
 // AVX-VNNI. The kernel takes one block of 16 like the AVX2 one.
 func TestMinAVXVNNIXCorr(t *testing.T) {
-	if minAVXVNNIXCorr > 16 {
-		t.Errorf("minAVXVNNIXCorr is %d, want at most 16", minAVXVNNIXCorr)
+	if minAVXVNNIXCorr != 16 {
+		t.Errorf("minAVXVNNIXCorr is %d, want 16", minAVXVNNIXCorr)
 	}
 }
 
