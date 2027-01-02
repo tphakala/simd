@@ -427,7 +427,7 @@ func DotProductStrided(dst, base, query []float32, rowCount, dims, stride int) b
 // dst[i] = sum(signal[i+j] * kernel[j]) for j in 0..len(kernel)-1.
 // Output length is len(signal) - len(kernel) + 1.
 //
-// This is equivalent to applying a FIR filter without zero-padding.
+// This is equivalent to applying a FIR filter without zero-padding. dst must not overlap signal or kernel.
 func ConvolveValid(dst, signal, kernel []float32) {
 	if len(kernel) == 0 || len(signal) < len(kernel) {
 		return

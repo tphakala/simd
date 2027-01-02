@@ -565,7 +565,7 @@ func Autocorrelate(autoc, x []float64, maxLag int) {
 // Output length is len(signal) - len(kernel) + 1.
 //
 // Processes min(len(dst), len(signal)-len(kernel)+1) output elements.
-// This is equivalent to applying a FIR filter without zero-padding.
+// This is equivalent to applying a FIR filter without zero-padding. dst must not overlap signal or kernel.
 func ConvolveValid(dst, signal, kernel []float64) {
 	if len(kernel) == 0 || len(signal) < len(kernel) {
 		return

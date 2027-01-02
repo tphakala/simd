@@ -581,11 +581,11 @@ func BenchmarkConvolveValid(b *testing.B) {
 	}
 }
 
-// BenchmarkConvolveValid_FewOutputs measures calls with few outputs, where the cost around the dot
-// products counts most.
+// BenchmarkConvolveValid_FewOutputs measures ConvolveValid and ConvolveValidMaxAbs with few outputs, where
+// the cost around the dot products and the outputs that do not fill a block count most.
 func BenchmarkConvolveValid_FewOutputs(b *testing.B) {
-	for _, taps := range []int{4, 8, 16, 32} {
-		for _, outputs := range []int{1, 7, 8, 9, 16} {
+	for _, taps := range []int{1, 3, 4, 8, 16, 32} {
+		for _, outputs := range []int{1, 7, 8, 9, 11, 15, 16} {
 			signal, kernel, dst := make([]float32, outputs+taps-1), make([]float32, taps), make([]float32, outputs)
 			for i := range signal {
 				signal[i] = float32(i%100) + 0.5
@@ -596,6 +596,11 @@ func BenchmarkConvolveValid_FewOutputs(b *testing.B) {
 			b.Run(fmt.Sprintf("out%d_ker%d", outputs, taps), func(b *testing.B) {
 				for b.Loop() {
 					ConvolveValid(dst, signal, kernel)
+				}
+			})
+			b.Run(fmt.Sprintf("MaxAbs_out%d_ker%d", outputs, taps), func(b *testing.B) {
+				for b.Loop() {
+					ConvolveValidMaxAbs(signal, kernel)
 				}
 			})
 		}

@@ -315,44 +315,60 @@ func dotProduct4Batch(dst []float32, di int, base []float32, off0, off1, off2, o
 	dotProduct4NEON(results, r0, r1, r2, r3, q, dims)
 }
 
-// convolveBlock is the number of outputs that convolveValidNEON and convolveValidMaxAbsNEON compute at a
-// time.
-const convolveBlock = 8
+const (
+	// convolveBlock is the number of outputs that convolveValidNEON and convolveValidMaxAbsNEON compute at
+	// a time.
+	convolveBlock = 8
 
-// convolveValid32 gives every output the bits of dotProduct of its window, however long dst is.
-func convolveValid32(dst, signal, kernel []float32) {
-	kLen := len(kernel)
-	// Mirror dotProduct's NEON length threshold (>= 4). Where this is false, dotProduct runs
-	// dotProductGo, and so does convolveValid32Go.
-	if kLen >= 4 && hasNEON {
-		if len(dst)*kLen > convolveMaxProducts {
-			convolveValidLong(dst, signal, kernel)
-			return
-		}
-		n := len(dst) &^ (convolveBlock - 1)
-		if n > 0 {
-			convolveValidNEON(dst[:n], signal, kernel)
-		}
-		// The outputs that do not fill a block. With factor 1 and phase 0 the decimating kernel is
-		// valid convolution, and one call of it computes all of them.
-		if n < len(dst) {
-			convolveDecimateNEON(dst[n:], signal[n:], kernel, 1, 0)
-		}
-		return
+	// convolveSingles is the largest rest behind the blocks that is faster one output at a time than with
+	// one more block. convolveValidMaxAbsNEON has the same limit.
+	convolveSingles = 2
+)
+
+// convolveInBlocks returns how many of n outputs convolveValidNEON computes: all of them, or all but the last 1
+// to 7.
+func convolveInBlocks(n int) int {
+	if n > convolveBlock && n%convolveBlock > convolveSingles {
+		return n
 	}
-	convolveValid32Go(dst, signal, kernel)
+	return n &^ (convolveBlock - 1)
 }
 
-// convolveValidLong computes a call with more than convolveMaxProducts products: the whole blocks in
-// parts, each through a function with a stack check, then the outputs that are left.
+// convolveValid32 gives every output the bits of dotProduct of its window, however long dst is. Only the
+// bits of a NaN can differ, for a filter of fewer than 4 taps: dotProduct computes that in Go, where the
+// compiler chooses the factor whose NaN a product keeps.
+func convolveValid32(dst, signal, kernel []float32) {
+	if !hasNEON {
+		convolveValid32Go(dst, signal, kernel)
+		return
+	}
+	if len(dst)*len(kernel) > convolveMaxProducts {
+		convolveValidLong(dst, signal, kernel)
+		return
+	}
+	n := convolveInBlocks(len(dst))
+	if n == len(dst) {
+		convolveValidNEON(dst, signal, kernel)
+		return
+	}
+	if n > 0 {
+		convolveValidNEON(dst[:n], signal, kernel)
+	}
+	// The outputs that are left. With factor 1 and phase 0 the decimating kernel is valid convolution, and
+	// one call of it computes all of them.
+	convolveDecimateNEON(dst[n:], signal[n:], kernel, 1, 0)
+}
+
+// convolveValidLong computes a call with more than convolveMaxProducts products: the blocks in parts, each
+// through a function with a stack check, then the outputs that are left.
 func convolveValidLong(dst, signal, kernel []float32) {
 	part := max(convolveMaxProducts/(convolveBlock*len(kernel)), 1) * convolveBlock
-	for len(dst) >= convolveBlock {
-		n := min(len(dst)&^(convolveBlock-1), part)
-		convolveValidPart(dst[:n], signal, kernel)
-		dst, signal = dst[n:], signal[n:]
+	n := convolveInBlocks(len(dst))
+	for i := 0; i < n; i += part {
+		i = min(i, n-convolveBlock) // with fewer than 8 outputs, the last part starts in the one before it
+		convolveValidPart(dst[i:min(i+part, n)], signal[i:], kernel)
 	}
-	convolveDecimateLong(dst, signal, kernel, 1, 0)
+	convolveDecimateLong(dst[n:], signal[n:], kernel, 1, 0)
 }
 
 // convolveValidPart has a stack check, where the runtime can stop the goroutine. It calls the kernel
@@ -364,9 +380,7 @@ func convolveValidPart(dst, signal, kernel []float32) {
 }
 
 func convolveDecimate32(dst, signal, kernel []float32, factor, phase int) {
-	// Mirror dotProduct's NEON length threshold (>= 4) so the fused kernel and a
-	// per-window DotProductUnsafe pick the same backend, keeping results identical.
-	if hasNEON && len(kernel) >= 4 {
+	if hasNEON {
 		convolveDecimateNEON(dst, signal, kernel, factor, phase)
 		return
 	}
@@ -375,14 +389,12 @@ func convolveDecimate32(dst, signal, kernel []float32, factor, phase int) {
 
 func convolveValidMaxAbs32(signal, kernel []float32) float32 {
 	if (len(signal)-len(kernel))*len(kernel) > convolveMaxProducts {
-		if hasNEON && len(kernel) >= 4 {
+		if hasNEON {
 			return convolveValidMaxAbsBlocks(signal, kernel)
 		}
 		return convolveValidMaxAbsLong(signal, kernel)
 	}
-	// Mirror dotProduct's NEON threshold (>= 4) so the fused kernel and
-	// ConvolveValid pick the same backend, keeping the peak bit-identical.
-	if hasNEON && len(kernel) >= 4 {
+	if hasNEON {
 		return convolveValidMaxAbsNEON(signal, kernel)
 	}
 	return convolveValidMaxAbsGo(signal, kernel)

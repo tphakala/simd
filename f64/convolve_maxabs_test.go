@@ -68,13 +68,17 @@ func TestConvolveValidMaxAbs_OutputsAroundParts(t *testing.T) {
 }
 
 // TestConvolveValidMaxAbs_NaNInOnePart covers a call in three parts. The last output of the first or
-// the second part is NaN, and the peak is in a part in front of it or behind it.
+// the second part is NaN, and the peak is in a part in front of it or behind it. A last part of 7 or 11
+// outputs is no multiple of 8, and must not take in the NaN in front of it.
 func TestConvolveValidMaxAbs_NaNInOnePart(t *testing.T) {
 	const taps, part = 32, convolveMaxProducts / 32
 	kernel := make([]float64, taps)
 	kernel[0] = 1
-	for _, c := range []struct{ nan, peak int }{{part - 1, 3*part - 1}, {2*part - 1, 3*part - 1}, {2*part - 1, 0}} {
-		signal := make([]float64, 3*part+taps-1)
+	for _, c := range []struct{ outputs, nan, peak int }{
+		{3 * part, part - 1, 3*part - 1}, {3 * part, 2*part - 1, 3*part - 1}, {3 * part, 2*part - 1, 0},
+		{2*part + 7, 2*part - 1, 2*part + 6}, {2*part + 11, 2*part - 1, 2*part + 10},
+	} {
+		signal := make([]float64, c.outputs+taps-1)
 		signal[c.nan], signal[c.peak] = math.NaN(), 1
 		if got := ConvolveValidMaxAbs(signal, kernel); got != 1 {
 			t.Errorf("ConvolveValidMaxAbs, output %d is NaN and output %d is 1: got %v, want 1", c.nan, c.peak, got)
