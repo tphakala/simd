@@ -96,6 +96,32 @@ func TestDotProductRowMajorRaggedAndTails(t *testing.T) {
 	})
 }
 
+// TestDotProductRowMajor_RowsOutOfRange cuts base off at every length, so that the first row past its
+// end is at each place of a group of four rows. The large values behind the end give a wrong score to
+// a row that is read there.
+func TestDotProductRowMajor_RowsOutOfRange(t *testing.T) {
+	const rows = 9
+	got := make([]float32, rows)
+	for _, dims := range []int{1, 2, 7, 8, 17} {
+		query := deterministicF32Vector(900+dims, dims)
+		for _, stride := range []int{dims, dims + 3} {
+			whole := deterministicF32Vector(800+dims, 2*rows*stride)
+			for n := rows * stride; n >= 0; n-- {
+				whole[n] = 1e6
+				base := whole[:n]
+				DotProductStrided(got, base, query, rows, dims, stride)
+				assertCloseSlice(t, got, scalarStridedOracle(base, query, rows, dims, stride))
+				for place := range batchDotRows {
+					ids := []uint32{0, 1, 2, 3}
+					ids[place] = rows - 1
+					DotProductIndexed(got[:len(ids)], base, query, ids, dims)
+					assertCloseSlice(t, got[:len(ids)], scalarIndexedOracle(base, query, ids, dims))
+				}
+			}
+		}
+	}
+}
+
 func TestDotProductRowMajorOptimizedStatus(t *testing.T) {
 	const dims = 64
 	const rows = 8
