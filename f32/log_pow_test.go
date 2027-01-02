@@ -239,7 +239,7 @@ func checkPowSpecialValues(t *testing.T, name string, pow func(dst, base, exps [
 	want := make([]float32, len(base))
 	pow(want, cleanBase, cleanExps)
 	for i, x := range base {
-		if special[i] || len(base) < 4 { // less than one vector on every CPU
+		if special[i] {
 			want[i] = float32(math.Pow(float64(x), float64(exps[i])))
 		}
 		if exps[i] == 0 {

@@ -810,7 +810,7 @@ func sigmoid64(dst, src []float64) {
 	// fault with SIGILL (same fix class as the f32 sigmoid32/tanh32 gating).
 	// FMA is not used here, so AVX2 alone is the correct guard; AVX1-only CPUs
 	// fall back to the accurate Go path.
-	if hasAVX2 && len(dst) >= minAVXElements {
+	if hasAVX2 {
 		sigmoidAVX(dst, src)
 		return
 	}
@@ -841,7 +841,7 @@ func tanh64(dst, src []float64) {
 	// (VCVTTPD2DQ/VPMOVSXDQ/VPSLLQ/VPADDQ) that do not exist on AVX1-only CPUs.
 	// FMA is not used here, so AVX2 alone is the correct guard; AVX1-only CPUs
 	// fall back to the accurate Go path.
-	if hasAVX2 && len(dst) >= minAVXElements {
+	if hasAVX2 {
 		tanhAVX(dst, src)
 		return
 	}
@@ -856,7 +856,7 @@ func exp64(dst, src []float64) {
 	// (VCVTTPD2DQ/VPMOVSXDQ/VPSLLQ/VPADDQ) that do not exist on AVX1-only CPUs.
 	// FMA is not used here, so AVX2 alone is the correct guard; AVX1-only CPUs
 	// fall back to the accurate Go path.
-	if hasAVX2 && len(dst) >= minAVXElements {
+	if hasAVX2 {
 		expAVX(dst, src)
 		return
 	}
@@ -866,12 +866,12 @@ func exp64(dst, src []float64) {
 // logSIMDOK reports whether the AVX log/pow kernels can run: they need AVX2
 // (YMM integer ops for the exponent extraction) and FMA (polynomial
 // evaluation). AVX1-only or FMA-less CPUs use the accurate Go path.
-func logSIMDOK(n int) bool {
-	return hasAVX2 && hasAVXFMA && n >= minAVXElements
+func logSIMDOK() bool {
+	return hasAVX2 && hasAVXFMA
 }
 
 func log64(dst, src []float64) {
-	if logSIMDOK(len(dst)) {
+	if logSIMDOK() {
 		logAVX(dst, src, logLn2Hi64, logLn2Lo64, 1.0)
 		return
 	}
@@ -881,7 +881,7 @@ func log64(dst, src []float64) {
 func log2_64(dst, src []float64) {
 	// log2(x) = e + ln(m)*log2(e): the e term is exact, so no hi/lo split is
 	// needed and exact powers of two come out exact.
-	if logSIMDOK(len(dst)) {
+	if logSIMDOK() {
 		logAVX(dst, src, 1.0, 0.0, logLog2E64)
 		return
 	}
@@ -889,12 +889,15 @@ func log2_64(dst, src []float64) {
 }
 
 func log10_64(dst, src []float64) {
-	if logSIMDOK(len(dst)) {
+	if logSIMDOK() {
 		logAVX(dst, src, logL102Hi64, logL102Lo64, logLog10E64)
 		return
 	}
 	log10Go(dst, src)
 }
+
+// powScanMin is the number of elements that posFiniteAVX2 and allFiniteAVX2 need.
+const powScanMin = minAVXElements
 
 // The names of the kernels for the code in log_dispatch.go.
 func powSIMD64(dst, src []float64, exp float64) { powAVX(dst, src, exp) }

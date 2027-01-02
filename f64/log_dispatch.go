@@ -34,13 +34,13 @@ func finite64(x float64) bool {
 }
 
 func pow64(dst, src []float64, exp float64) {
-	if !logSIMDOK(len(dst)) || exp == 0 || !finite64(exp) {
+	if !logSIMDOK() || exp == 0 || !finite64(exp) {
 		powGo(dst, src, exp)
 		return
 	}
 	// The look at src[0] spares a slice of zeros, such as the power spectrum of silence,
-	// the scan.
-	if src[0] > 0 && posFiniteSIMD64(src[:len(dst)]) {
+	// the scan. powRuns64 looks at the elements of a slice that is too short for it.
+	if len(dst) >= powScanMin && src[0] > 0 && posFiniteSIMD64(src[:len(dst)]) {
 		powSIMD64(dst, src, exp)
 		return
 	}
@@ -48,11 +48,11 @@ func pow64(dst, src []float64, exp float64) {
 }
 
 func powElem64(dst, base, exp []float64) {
-	if !logSIMDOK(len(dst)) {
+	if !logSIMDOK() {
 		powElemGo(dst, base, exp)
 		return
 	}
-	if base[0] > 0 && posFiniteSIMD64(base[:len(dst)]) && allFiniteSIMD64(exp[:len(dst)]) {
+	if len(dst) >= powScanMin && base[0] > 0 && posFiniteSIMD64(base[:len(dst)]) && allFiniteSIMD64(exp[:len(dst)]) {
 		powElemSIMD64(dst, base, exp)
 		return
 	}
@@ -63,11 +63,14 @@ func powElem64(dst, base, exp []float64) {
 // end of a run.
 const powRunBlock = 16
 
-// powRuns64 is Pow for a slice with bases that the kernel does not take. math.Pow computes
-// those, and the kernel the runs of other bases between them.
+// powRuns64 is Pow for a slice with bases that the kernel does not take, or one too short for
+// the scan. math.Pow computes those bases, and the kernel the runs of other ones between them.
 func powRuns64(dst, src []float64, exp float64) {
 	src = src[:len(dst)]
-	atZero := math.Pow(0, exp) // once, for silence
+	var atZero float64 // +0 to the power exp
+	if exp < 0 {
+		atZero = math.Inf(1)
+	}
 	for i := 0; i < len(src); {
 		for ; i < len(src) && !posFinite64(src[i]); i++ {
 			if math.Float64bits(src[i]) == 0 {

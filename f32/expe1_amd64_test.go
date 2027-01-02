@@ -9,12 +9,11 @@ import (
 )
 
 // expE1AVX2Func adapts expE1AVX2 to expE1Func. The kernel needs len(dst) >= 8 and
-// len(src) >= len(dst), so shorter inputs go to the Go fallback, as the
-// dispatcher does.
+// len(src) >= len(dst), so the dispatcher gets the shorter inputs.
 func expE1AVX2Func(dst, src []float32) {
 	n := min(len(dst), len(src))
 	if n < minAVXElements {
-		expE1Go(dst[:n], src[:n])
+		ExpE1(dst[:n], src[:n])
 		return
 	}
 	expE1AVX2(dst[:n], src[:n])

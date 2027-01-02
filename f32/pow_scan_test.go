@@ -11,8 +11,8 @@ import (
 	"github.com/tphakala/simd/internal/memtest"
 )
 
-// powVector returns the number of elements from which on Pow and PowElem use the kernels on this CPU.
-// It does not ask logSIMDOK32, so that a wrong gate is noticed.
+// powVector returns the number of elements that the scans need on this CPU, and skips the test on a CPU
+// without the kernels. It does not ask logSIMDOK32, so that a wrong gate is noticed.
 func powVector(t *testing.T) int {
 	t.Helper()
 	switch {
@@ -26,20 +26,21 @@ func powVector(t *testing.T) int {
 }
 
 // TestPowKernelLengths checks that the pow kernels stay inside a slice of any length and give an
-// element the same bits in each, and that Pow and PowElem use them from one vector of elements on,
-// and math.Pow below that.
+// element the same bits in each, and that Pow and PowElem use them at every length.
 func TestPowKernelLengths(t *testing.T) {
-	vector := powVector(t)
+	powVector(t)
 	const maxN, p = 40, float32(0.4)
 	rng := rand.New(rand.NewPCG(331, 2))
 	base, exps := make([]float32, maxN), make([]float32, maxN)
-	kernel, ref := make([]float32, maxN), make([]float32, maxN)
+	kernel := make([]float32, maxN)
 	for i := range base {
 		exps[i] = p
-		for kernel[i] == ref[i] { // until the kernel and math.Pow differ
+		for {
 			base[i] = float32(math.Exp(4*rng.Float64() - 2))
 			powSIMD32(kernel[i:i+1], base[i:i+1], p)
-			ref[i] = float32(math.Pow(float64(base[i]), float64(p)))
+			if kernel[i] != float32(math.Pow(float64(base[i]), float64(p))) {
+				break // the kernel and math.Pow differ
+			}
 		}
 	}
 	for _, side := range memtest.Sides {
@@ -48,25 +49,20 @@ func TestPowKernelLengths(t *testing.T) {
 			src, e, dst := memtest.Touching(srcs, side, n), memtest.Touching(es, side, n), memtest.Touching(dsts, side, n)
 			copy(src, base)
 			copy(e, exps)
-			public := kernel
-			if n < vector {
-				public = ref
-			}
 			for _, c := range []struct {
 				name string
 				fn   func()
-				want []float32
 			}{
-				{"powSIMD32", func() { powSIMD32(dst, src, p) }, kernel},
-				{"powElemSIMD32", func() { powElemSIMD32(dst, src, e) }, kernel},
-				{"Pow", func() { Pow(dst, src, p) }, public},
-				{"PowElem", func() { PowElem(dst, src, e) }, public},
+				{"powSIMD32", func() { powSIMD32(dst, src, p) }},
+				{"powElemSIMD32", func() { powElemSIMD32(dst, src, e) }},
+				{"Pow", func() { Pow(dst, src, p) }},
+				{"PowElem", func() { PowElem(dst, src, e) }},
 			} {
 				clear(dst)
 				c.fn()
 				for i := range dst {
-					if dst[i] != c.want[i] {
-						t.Fatalf("%s: n=%d element %d = %v, want %v", c.name, n, i, dst[i], c.want[i])
+					if dst[i] != kernel[i] {
+						t.Fatalf("%s: n=%d element %d = %v, want %v", c.name, n, i, dst[i], kernel[i])
 					}
 				}
 			}

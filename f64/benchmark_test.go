@@ -801,6 +801,30 @@ func BenchmarkExp(b *testing.B) {
 	}
 }
 
+// BenchmarkShortSlices covers slices that are shorter than an AVX2 vector.
+func BenchmarkShortSlices(b *testing.B) {
+	src, dst := []float64{0.7, 2.5, 0.03, 1.3, 9, 0.4, 3.1}, make([]float64, 7)
+	for _, f := range []struct {
+		name string
+		fn   func(dst, src []float64)
+	}{
+		{"Sigmoid", Sigmoid},
+		{"Tanh", Tanh},
+		{"Exp", Exp},
+		{"Log", Log},
+		{"Pow", func(dst, src []float64) { Pow(dst, src, 0.35) }},
+		{"PowElem", func(dst, src []float64) { PowElem(dst, src, src) }},
+	} {
+		for _, n := range []int{1, 3} {
+			b.Run(fmt.Sprintf("%s_%d", f.name, n), func(b *testing.B) {
+				for b.Loop() {
+					f.fn(dst[:n], src[:n])
+				}
+			})
+		}
+	}
+}
+
 // =============================================================================
 // Quick Summary Benchmark
 // =============================================================================

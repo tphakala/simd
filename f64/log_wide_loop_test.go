@@ -50,17 +50,17 @@ func fillLogInput(rng *rand.Rand, src []float64) {
 	}
 }
 
-// testWideLoopMatchesBlocks checks that the 8 lane loop of a kernel gives the bits of its loop with
-// fewer lanes, which a call with 4 elements runs, wherever an element lands in the slice. The slices
-// touch a guard page on one side and then on the other, and each length runs into another slice and
-// in place. fill writes the input.
+// testWideLoopMatchesBlocks checks that the 8 lane loop of a kernel and its loop for single elements give
+// the bits of its loop with 2 or 4 lanes, which a call with 4 elements runs, wherever an element lands in
+// the slice. The slices touch a guard page on one side and then on the other, and each length runs into
+// another slice and in place. fill writes the input.
 func testWideLoopMatchesBlocks(t *testing.T, fill func(src []float64), kernel func(dst, src []float64)) {
 	t.Helper()
 	const maxN = 35 // four wide passes, and three elements left over
 	want, block := make([]float64, maxN), make([]float64, 4)
 	for _, side := range memtest.Sides {
 		srcs, dsts := memtest.Guarded[float64](t, side, maxN), memtest.Guarded[float64](t, side, maxN)
-		for n := 8; n <= maxN; n++ {
+		for n := 1; n <= maxN; n++ {
 			src := memtest.Touching(srcs, side, n)
 			fill(src)
 			for i, x := range src {
@@ -92,6 +92,32 @@ func TestLogWideLoopMatchesBlocks(t *testing.T) {
 		t.Run(k.name, func(t *testing.T) {
 			for range 40 {
 				testWideLoopMatchesBlocks(t, fill, k.log)
+			}
+		})
+	}
+}
+
+// TestActivationsMatchBlocks covers Sigmoid, Tanh and Exp, which have no 8 lane loop, next to NaN and
+// around the values where a clamp or the scaling changes the result.
+func TestActivationsMatchBlocks(t *testing.T) {
+	inf := math.Inf(1)
+	special := []float64{0, math.Copysign(0, -1), 5e-324, -1e-17, 10, -20, 708.7, -708.75, 709, -inf, inf, math.NaN()}
+	rng := rand.New(rand.NewPCG(473, 0))
+	fill := func(src []float64) {
+		for i := range src {
+			src[i] = 40*rng.Float64() - 20
+			if rng.IntN(4) == 0 {
+				src[i] = special[rng.IntN(len(special))]
+			}
+		}
+	}
+	for _, k := range []struct {
+		name string
+		fn   func(dst, src []float64)
+	}{{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}} {
+		t.Run(k.name, func(t *testing.T) {
+			for range 20 {
+				testWideLoopMatchesBlocks(t, fill, k.fn)
 			}
 		})
 	}

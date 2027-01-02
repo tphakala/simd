@@ -923,6 +923,10 @@ func ConvolveValidMaxAbsMulti(signal []float32, kernels [][]float32) float32 {
 // This is commonly used as an activation function in neural networks.
 // Processes min(len(dst), len(src)) elements.
 //
+// The SIMD paths have a maximum relative error of about 5e-6 from src[i] = -20 on and
+// give 2.06e-9, the value there, for every smaller one. Elsewhere math.Exp is used, and
+// the result below -20 is 0. NaN gives NaN.
+//
 // Uses AVX2 on AMD64 (8x float32), NEON on ARM64 (4x float32). FMA is not
 // used: the kernel reconstructs 2^k with 256-bit integer ops instead.
 func Sigmoid(dst, src []float32) {
@@ -981,8 +985,11 @@ func ClampScale(dst, src []float32, minVal, maxVal, scale float32) {
 }
 
 // Tanh computes the hyperbolic tangent: dst[i] = tanh(src[i]).
-// Uses fast approximation: tanh(x) ≈ x / (1 + |x|) for |x| < 1, sign(x) for |x| >= 2.5, polynomial otherwise.
 // Processes min(len(dst), len(src)) elements.
+//
+// The SIMD paths compute (1 - e^(-2x)) / (1 + e^(-2x)) with the polynomial of Exp. Their
+// maximum absolute error is about 2e-6, so the relative error grows towards x = 0, and
+// a tiny x gives 0. Elsewhere math.Tanh is used. NaN gives NaN.
 //
 // Uses AVX2 on AMD64 (8x float32), NEON on ARM64 (4x float32).
 func Tanh(dst, src []float32) {
@@ -1007,7 +1014,7 @@ func TanhInPlace(a []float32) {
 // The SIMD paths use range reduction plus a degree-5 polynomial, giving a
 // maximum relative error of about 7e-6. Inputs are clamped to [-88, 88] so
 // results stay finite (exp(88) is near MaxFloat32); inputs below about -88
-// underflow to 0. This matches the pure-Go fallback's clamping.
+// underflow to 0. This matches the pure-Go fallback's clamping. NaN gives NaN.
 //
 // Uses AVX2 on AMD64 (8x float32), NEON on ARM64 (4x float32), and falls
 // back to math.Exp otherwise.
@@ -1135,8 +1142,8 @@ func Log10FlooredAffine(dst, src []float32, floor, alpha, beta float32) {
 // positive finite elements (relative error ~1.4e-5, mirroring the Exp core);
 // overflow yields +Inf and underflow 0, as in math.Pow, but a power within that
 // error of either limit can land on the other side of it. math.Pow computes each
-// element that is zero, negative, infinite, or NaN, and all of them if the slice
-// is shorter than one vector or exp is zero or not finite.
+// element that is zero, negative, infinite, or NaN, and all of them if exp is zero
+// or not finite.
 // Allocation-free and safe for concurrent use on disjoint buffers.
 func Pow(dst, src []float32, exp float32) {
 	n := min(len(dst), len(src))
@@ -1157,7 +1164,7 @@ func PowInPlace(a []float32, exp float32) {
 // PowElem raises each base to its own exponent: dst[i] = base[i]**exp[i].
 // Processes min(len(dst), len(base), len(exp)) elements; edge cases match
 // math.Pow. The kernel computes each element with a positive finite base and a
-// finite exponent, and math.Pow the others; accuracy and short slices as in Pow.
+// finite exponent, and math.Pow the others; accuracy as in Pow.
 func PowElem(dst, base, exp []float32) {
 	n := min(len(dst), len(base), len(exp))
 	if n == 0 {
@@ -1180,7 +1187,7 @@ func PowElem(dst, base, exp []float32) {
 // E1(x) = +Inf for x <= 0 (including -0 and -Inf), and NaN for NaN.
 //
 // Uses a fused AVX2+FMA kernel on AMD64 (8x float32) and NEON on ARM64 (4x
-// float32); other hosts, and slices shorter than one vector, use a float64
+// float32); other hosts, and ARM64 for a slice of one element, use a float64
 // evaluation of the same approximations rounded to float32. Allocation-free and
 // safe for concurrent use on disjoint buffers.
 func ExpE1(dst, src []float32) {

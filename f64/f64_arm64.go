@@ -768,7 +768,7 @@ func realFFTPowerNEON(dst, zRe, zIm, twRe, twIm []float64, n int)
 
 func sigmoid64(dst, src []float64) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		sigmoidNEON64(dst, src)
 		return
 	}
@@ -798,7 +798,7 @@ func clampScaleNEON64(dst, src []float64, minVal, maxVal, scale float64)
 
 func tanh64(dst, src []float64) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		tanhNEON64(dst, src)
 		return
 	}
@@ -807,7 +807,7 @@ func tanh64(dst, src []float64) {
 
 func exp64(dst, src []float64) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		expNEON64(dst, src)
 		return
 	}
@@ -816,7 +816,7 @@ func exp64(dst, src []float64) {
 
 func log64(dst, src []float64) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		logNEON64(dst, src, logLn2Hi64, logLn2Lo64, 1.0)
 		return
 	}
@@ -826,7 +826,7 @@ func log64(dst, src []float64) {
 func log2_64(dst, src []float64) {
 	// log2(x) = e + ln(m)*log2(e): the e term is exact, so no hi/lo split is
 	// needed and exact powers of two come out exact.
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		logNEON64(dst, src, 1.0, 0.0, logLog2E64)
 		return
 	}
@@ -834,17 +834,20 @@ func log2_64(dst, src []float64) {
 }
 
 func log10_64(dst, src []float64) {
-	if hasNEON && len(dst) >= 2 {
+	if hasNEON {
 		logNEON64(dst, src, logL102Hi64, logL102Lo64, logLog10E64)
 		return
 	}
 	log10Go(dst, src)
 }
 
-// logSIMDOK reports whether the pow kernels can run for n elements.
-func logSIMDOK(n int) bool {
-	return hasNEON && n >= 2
+// logSIMDOK reports whether the pow kernels can run.
+func logSIMDOK() bool {
+	return hasNEON
 }
+
+// powScanMin is the number of elements that posFiniteNEON and allFiniteNEON need.
+const powScanMin = 2
 
 // The names of the kernels for the code in log_dispatch.go.
 func powSIMD64(dst, src []float64, exp float64) { powNEON64(dst, src, exp) }
