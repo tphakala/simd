@@ -1328,7 +1328,7 @@ clamp_avx2_done:
 // They work in blocks of 8 frames, a frame being one sample of each channel. The last block
 // ends at the last frame and overlaps the one before it when the length is not a multiple of
 // 8, so there is no scalar tail. 4 to 7 frames are two blocks of 4, the second of which ends at
-// the last frame. A kernel called with fewer than 4 returns without a load or a store. The first
+// the last frame. A kernel called with fewer than 4 returns without a store. The first
 // []int32 argument gives the number of frames. b has to hold as many samples, and dst or src
 // the bytes of all frames.
 

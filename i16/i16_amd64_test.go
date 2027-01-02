@@ -421,10 +421,10 @@ func TestMulQ15AVX2_ParityWithGo(t *testing.T) {
 }
 
 // TestMulQ15AVX2_MinInt16 pins VPMULHRSW's wrap at the one product outside
-// int16 range: (-32768)^2 rounds to +32768 and must land as -32768 in the
-// every lane. This is the load-bearing runtime check
-// for the instruction's non-saturating behavior; a saturating substitute
-// would return 32767 in every position.
+// int16 range: (-32768)^2 rounds to +32768 and must land as -32768 in
+// every lane. This is the load-bearing runtime check for the instruction's
+// non-saturating behavior; a saturating substitute would return 32767 in every
+// position.
 func TestMulQ15AVX2_MinInt16(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")

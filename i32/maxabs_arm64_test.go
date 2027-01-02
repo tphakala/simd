@@ -36,7 +36,7 @@ func TestMaxAbsNEON_ParityWithGo(t *testing.T) {
 
 // TestMaxAbsNEON_PlantedExtreme plants the result-driving extreme at every position
 // of a block-plus-tail length, so a kernel that drops a vector lane or skips the
-// scalar tail misses the extreme where it lives and is caught. MaxInt32 drives the
+// last block misses the extreme where it lives and is caught. MaxInt32 drives the
 // answer through the max accumulator; MinInt32+1 (a large-magnitude negative)
 // drives it through the min accumulator, so both lanes are load-bearing.
 func TestMaxAbsNEON_PlantedExtreme(t *testing.T) {
