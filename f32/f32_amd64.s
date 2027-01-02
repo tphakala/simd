@@ -2399,6 +2399,7 @@ fma32_sse_done:
     RET
 
 // func clampSSE(dst, a []float32, minVal, maxVal float32)
+// MAXPS and MINPS return the source for a NaN, so the bound is the destination in both.
 TEXT ·clampSSE(SB), NOSPLIT, $0-56
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
@@ -2414,8 +2415,10 @@ TEXT ·clampSSE(SB), NOSPLIT, $0-56
 
 clamp32_sse_loop4:
     MOVUPS (SI), X0
-    MAXPS X1, X0
-    MINPS X2, X0
+    MOVAPS X1, X3
+    MAXPS X0, X3
+    MOVAPS X2, X0
+    MINPS X3, X0
     MOVUPS X0, (DX)
     ADDQ $16, SI
     ADDQ $16, DX
@@ -2428,8 +2431,10 @@ clamp32_sse_remainder:
 
 clamp32_sse_scalar:
     MOVSS (SI), X0
-    MAXSS X1, X0
-    MINSS X2, X0
+    MOVAPS X1, X3
+    MAXSS X0, X3
+    MOVAPS X2, X0
+    MINSS X3, X0
     MOVSS X0, (DX)
     ADDQ $4, SI
     ADDQ $4, DX

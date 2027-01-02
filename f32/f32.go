@@ -348,6 +348,7 @@ func MulAdd(dst, a, b []float32) {
 
 // Clamp clamps each element to [min, max].
 // If minVal > maxVal, every element that is not NaN becomes maxVal.
+// NaN gives NaN. minVal and maxVal must not be NaN.
 func Clamp(dst, a []float32, minVal, maxVal float32) {
 	n := min(len(a), len(dst))
 	if n == 0 {
@@ -951,6 +952,7 @@ func SigmoidInPlace(a []float32) {
 
 // ReLU computes the Rectified Linear Unit: dst[i] = max(0, src[i]).
 // This is commonly used as an activation function in neural networks.
+// NaN gives NaN. The sign of a zero result is not specified.
 // Processes min(len(dst), len(src)) elements.
 //
 // Uses AVX on AMD64 (8x float32), NEON on ARM64 (4x float32).
@@ -963,6 +965,7 @@ func ReLU(dst, src []float32) {
 }
 
 // ReLUInPlace computes ReLU in-place: a[i] = max(0, a[i]).
+// See [ReLU] for NaN and the sign of a zero result.
 func ReLUInPlace(a []float32) {
 	if len(a) == 0 {
 		return
@@ -973,6 +976,7 @@ func ReLUInPlace(a []float32) {
 // ClampScale performs fused clamp and scale: dst[i] = (clamp(src[i], min, max) - min) * scale.
 // This is useful for normalizing data to a specific range.
 // If minVal > maxVal, every element that is not NaN becomes (maxVal - minVal) * scale.
+// NaN gives NaN. minVal and maxVal must not be NaN.
 // Processes min(len(dst), len(src)) elements.
 //
 // Uses AVX on AMD64 (8x float32), NEON on ARM64 (4x float32).
@@ -1085,7 +1089,7 @@ func Log10(dst, src []float32) {
 // floored base-10 logarithm. The floor is an exact lower clamp applied before the
 // logarithm, so a zero, negative, or tiny input maps to log10(floor) rather than
 // -Inf or NaN; pass a small positive floor (for example a spectrogram noise
-// floor) to keep every result finite.
+// floor) to keep every result finite. NaN in src gives NaN. floor must not be NaN.
 //
 // It composes an exact lower clamp with the existing log10 kernel: it is
 // equivalent to Clamp(dst, src, floor, +Inf) then Log10(dst, dst), bit-identical

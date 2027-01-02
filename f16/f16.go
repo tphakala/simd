@@ -200,7 +200,7 @@ func Neg(dst, a []Float16) {
 	neg16(dst[:n], a[:n])
 }
 
-// ReLU computes the Rectified Linear Unit: dst[i] = max(0, src[i]).
+// ReLU computes the Rectified Linear Unit: dst[i] = max(0, src[i]). NaN gives NaN.
 func ReLU(dst, src []Float16) {
 	n := min(len(dst), len(src))
 	if n == 0 {
@@ -264,7 +264,7 @@ func AddScalar(dst, a []Float16, s Float16) {
 }
 
 // Clamp clamps each element to [minVal, maxVal]. If minVal > maxVal, every element that is not
-// NaN becomes maxVal.
+// NaN becomes maxVal. NaN gives NaN. minVal and maxVal must not be NaN.
 func Clamp(dst, a []Float16, minVal, maxVal Float16) {
 	n := min(len(a), len(dst))
 	if n == 0 {
@@ -477,6 +477,7 @@ func Deinterleave2(a, b, src []Float16) {
 
 // ClampScale performs fused clamp and scale: dst[i] = (clamp(src[i], min, max) - min) * scale.
 // If minVal > maxVal, every element that is not NaN becomes (maxVal - minVal) * scale.
+// NaN gives NaN. minVal and maxVal must not be NaN.
 func ClampScale(dst, src []Float16, minVal, maxVal, scale Float16) {
 	n := min(len(dst), len(src))
 	if n == 0 {
@@ -485,7 +486,7 @@ func ClampScale(dst, src []Float16, minVal, maxVal, scale Float16) {
 	clampScale16(dst[:n], src[:n], minVal, maxVal, scale)
 }
 
-// ReLUInPlace computes ReLU in-place: a[i] = max(0, a[i]).
+// ReLUInPlace computes ReLU in-place: a[i] = max(0, a[i]). NaN gives NaN.
 func ReLUInPlace(a []Float16) {
 	if len(a) == 0 {
 		return

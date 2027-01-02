@@ -19,8 +19,9 @@ import (
 //     flip bits, so they are bit-identical including NaN payloads: exact compare.
 //   - Exactly-rounded element ops (Add, Mul, Sub) are single IEEE operations:
 //     bit-exact with NaN treated as equal to NaN.
-//   - Min/Max/Clamp select values; their NaN handling differs between VMINPS/
-//     VMAXPS and the scalar `<`/`>` reference, so they run on finite inputs only.
+//   - Min/Max/Clamp select values and run on finite inputs only: the NaN handling of
+//     Min and Max differs between VMINPS/VMAXPS and the scalar `<`/`>` reference, and
+//     Clamp takes its bounds, which must not be NaN, from the input.
 //   - Accumulating ops (Sum, DotProduct, FMA, CumulativeSum, ConvolveValid,
 //     ConvolveDecimate) reorder additions or fuse the multiply-add, so they are
 //     compared within a rigorous epsilon * sum-of-magnitudes bound on bounded
@@ -51,7 +52,7 @@ func f32sUnit(raw []byte) []float32 {
 }
 
 // f32sFinite is f32sBits with NaN and Inf remapped to a finite value, for the
-// select ops (Min/Max/Clamp) whose non-finite handling differs by design.
+// select ops (Min/Max/Clamp), see above.
 func f32sFinite(raw []byte) []float32 {
 	out := make([]float32, len(raw)/4)
 	for i := range out {

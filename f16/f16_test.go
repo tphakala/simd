@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
@@ -464,6 +465,22 @@ func TestReLU(t *testing.T) {
 			t.Errorf("ReLU()[%d] = %v, want %v", i, got, want[i])
 		}
 	}
+}
+
+// TestReLUBoundaries checks the ends of the range that gives 0, which are -0 and -Inf, and the NaN next to
+// each of them, in a NEON block and behind it.
+func TestReLUBoundaries(t *testing.T) {
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		src := slices.Repeat([]Float16{0x7FFF, 0x8000, 0xFC00, 0xFC01}, 3)
+		dst := make([]Float16, len(src))
+		ReLU(dst, src)
+		for i, x := range src {
+			if f16IsNaN(x) != f16IsNaN(dst[i]) || !f16IsNaN(x) && dst[i] != 0 {
+				t.Errorf("ReLU(%#04x)[%d] = %#04x", x, i, dst[i])
+			}
+		}
+	})
 }
 
 func TestSigmoid(t *testing.T) {

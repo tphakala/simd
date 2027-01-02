@@ -224,8 +224,7 @@ func TestVectorPathClampScale64(t *testing.T) {
 }
 
 // TestClamp_ReversedBounds checks Clamp and ClampScale with minVal above maxVal at every length up
-// to two of the widest vectors and one more, because a short slice takes the Go loop and a long one
-// a kernel.
+// to two of the widest vectors and one more, because a short slice runs other code than a long one.
 func TestClamp_ReversedBounds(t *testing.T) {
 	const minVal, maxVal, scale = float64(5), float64(-5), float64(2)
 	forTiers(t, func(t *testing.T) {

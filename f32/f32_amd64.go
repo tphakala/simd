@@ -296,7 +296,7 @@ func sqrt32(dst, a []float32) {
 }
 
 // absPow34_32 needs no FMA, so plain AVX gates the VEX kernel. AVX-512 CPUs also
-// have AVX and run the same kernel. Unlike exp/relu/pow, no minimum-length guard is needed:
+// have AVX and run the same kernel. No minimum-length guard is needed:
 // like the element-wise abs/neg/sqrt kernels, these compute the block count with a
 // shift and fall through to a scalar tail for short inputs, so a full-width load is
 // never issued out of bounds.
@@ -1100,7 +1100,7 @@ func sigmoid32(dst, src []float32) {
 func sigmoidAVX(dst, src []float32)
 
 func relu32(dst, src []float32) {
-	if hasAVX && len(dst) >= minAVXElements && len(src) >= minAVXElements {
+	if hasAVX {
 		reluAVX(dst, src)
 		return
 	}
@@ -1111,7 +1111,7 @@ func relu32(dst, src []float32) {
 func reluAVX(dst, src []float32)
 
 func clampScale32(dst, src []float32, minVal, maxVal, scale float32) {
-	if hasAVX && len(dst) >= minAVXElements && len(src) >= minAVXElements {
+	if hasAVX {
 		clampScaleAVX(dst, src, minVal, maxVal, scale)
 		return
 	}
