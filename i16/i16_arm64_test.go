@@ -197,7 +197,7 @@ func TestXCorr4NEON_ShortWindowIsBounded(t *testing.T) {
 		t.Skip("NEON not available")
 	}
 	x := genI16(32, 113)
-	for _, yn := range []int{0, 1, 2, 3, 4, 7, 8, 16, 31, 34} {
+	for _, yn := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 31, 34} {
 		y := genI16(yn, 114)
 		dst := make([]int32, xcorrLagBlock)
 		xcorr4NEON(dst, x, y) // must not fault or read past y
