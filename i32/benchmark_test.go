@@ -127,8 +127,8 @@ func BenchmarkMinMaxGo_1000(b *testing.B) {
 }
 
 // Tier-3 benchmarks. 1000 is a multiple of both vector widths; 25 and 1003
-// are deliberate non-multiples of 4 and 8, so the scalar tails are always on
-// the clock rather than structurally idle. Sum SetBytes counts a; Abs counts
+// are deliberate non-multiples of 4 and 8, so the rest behind the last full
+// block is always on the clock rather than structurally idle. Sum SetBytes counts a; Abs counts
 // a read and dst written.
 
 func benchmarkSum(b *testing.B, n int, fn func(a []int32) int32) {

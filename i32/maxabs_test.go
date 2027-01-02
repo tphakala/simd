@@ -72,7 +72,7 @@ func TestMaxAbsOracle(t *testing.T) {
 // TestMaxAbs sweeps every tier-3 length against both the pure-Go reference and the
 // independent oracle, so a fault cannot hide by agreeing with the reference alone.
 // MinInt32 rides index 0 so the wrapping -minVal combine is exercised at every
-// length, and MaxInt32 rides the last index so the scalar tail must be folded in.
+// length, and MaxInt32 rides the last index so the last block must be folded in.
 func TestMaxAbs(t *testing.T) {
 	for _, n := range tier3Lengths {
 		a := genI32(n, 71)
@@ -97,7 +97,7 @@ func TestMaxAbs(t *testing.T) {
 
 // TestMaxAbs_Random crosses random int32 (organically hitting the full range) with
 // the hand-picked specials, at every length that straddles a vector block and its
-// scalar tail on both arches, checking against the reference and the oracle.
+// rest on both arches, checking against the reference and the oracle.
 func TestMaxAbs_Random(t *testing.T) {
 	rng := rand.New(rand.NewSource(19))
 	specials := []int32{math.MinInt32, math.MaxInt32, 0, -1, 1}
@@ -207,7 +207,7 @@ func TestMaxAbs_PeakGrowsByOne(t *testing.T) {
 
 // TestMaxAbs_Unaligned sweeps every element offset so neither an aligned-load
 // substitution nor an off-by-one block boundary can survive. The driving extremes
-// ride the ends so the head block and the scalar tail both stay load-bearing.
+// ride the ends so the head block and the last block both stay load-bearing.
 func TestMaxAbs_Unaligned(t *testing.T) {
 	const span = 300
 	backing := genI32(span, 33)

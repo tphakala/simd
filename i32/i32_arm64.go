@@ -243,9 +243,9 @@ func sumSqShiftedQ31I32(a []int32, shift int) int32 {
 func sumSqShiftedQ31NEON(a []int32, shift int) int32
 
 // minNEONFIR is one 4-wide (.4S) output block, the smallest of FIRValidQ15's NEON
-// kernel: it takes 8 outputs per pass, then 4, with a scalar-output tail. Shorter
-// outputs use the pure-Go reference. The kernel is correct at any output length via
-// that tail, so this is a performance cut only, never a safety requirement. len(dst)
+// kernel: it takes 8 outputs per pass, then 4, and 2 or 3 that are left over take a block of
+// 4 that ends with the last output. Shorter outputs use the pure-Go reference. This is a
+// correctness floor: with fewer outputs that block would start in front of dst. len(dst)
 // here is the number of valid outputs, or of one part of them in a long call: the
 // public FIRValidQ15 sees to that.
 const minNEONFIR = 4
@@ -264,12 +264,10 @@ func firValidQ15I32(dst, x []int32, taps []int16) {
 //go:noescape
 func firValidQ15NEON(dst, x []int32, taps []int16)
 
-// minNEONSymFIR is one 4-wide (.4S) output block, the smallest of FIRSymValidQ15's NEON
-// kernel: it takes 8 outputs per pass, then 4, with a scalar-output tail. Shorter
-// outputs use the pure-Go reference. The kernel is correct at any output length via
-// that tail, so this is a performance cut only, never a safety requirement. len(dst)
-// here is the number of valid outputs, or of one part of them in a long call: the
-// public FIRSymValidQ15 sees to that.
+// minNEONSymFIR is one 4-wide (.4S) output block, and a correctness floor for
+// FIRSymValidQ15's NEON kernel for the same reason as minNEONFIR. Shorter outputs use the
+// pure-Go reference. len(dst) here is the number of valid outputs, or of one part of them in
+// a long call: the public FIRSymValidQ15 sees to that.
 const minNEONSymFIR = 4
 
 func firSymValidQ15I32(dst, x []int32, center int16, pairs []int16) {
@@ -347,10 +345,15 @@ func clampI32(dst, a []int32, minVal, maxVal int32) {
 //go:noescape
 func clampNEON(dst, a []int32, minVal, maxVal int32)
 
-// minNEONPCM is the 8-frame block of the kernels for PCM bytes. They store nothing for fewer
-// frames, so it cannot go below 8. They take 8.8 to 15.3 ns for 8 frames on a Cortex-A76, against
-// 14.6 to 49.1 ns with the kernels turned off.
-const minNEONPCM = 8
+// minNEONPCM is the 8-frame block of the kernels for PCM bytes, which take 8.8 to 15.3 ns for 8
+// frames on a Cortex-A76, against 14.6 to 49.1 ns with the kernels turned off. The kernels for one
+// channel and the saturating ones take 4 to 7 frames as two blocks of 4, so they start at
+// minNEONPCMHalf. In the others that made 4 frames up to 14% slower than Go on a Cortex-A72. No
+// kernel stores anything for fewer frames than its limit, so neither can go lower.
+const (
+	minNEONPCM     = 8
+	minNEONPCMHalf = 4
+)
 
 func interleave2Int16LEI32(dst []byte, a, b []int32) {
 	if hasNEON && len(a) >= minNEONPCM {
@@ -391,7 +394,7 @@ func shiftLeftI32(dst, a []int32, shift int) {
 func shiftLeftNEON(dst, a []int32, shift int)
 
 func packInt16LEI32(dst []byte, a []int32) {
-	if hasNEON && len(a) >= minNEONPCM {
+	if hasNEON && len(a) >= minNEONPCMHalf {
 		packInt16LENEON(dst, a)
 		return
 	}
@@ -399,7 +402,7 @@ func packInt16LEI32(dst []byte, a []int32) {
 }
 
 func packInt24LEI32(dst []byte, a []int32) {
-	if hasNEON && len(a) >= minNEONPCM {
+	if hasNEON && len(a) >= minNEONPCMHalf {
 		packInt24LENEON(dst, a)
 		return
 	}
@@ -407,7 +410,7 @@ func packInt24LEI32(dst []byte, a []int32) {
 }
 
 func unpackInt16LEI32(dst []int32, src []byte) {
-	if hasNEON && len(dst) >= minNEONPCM {
+	if hasNEON && len(dst) >= minNEONPCMHalf {
 		unpackInt16LENEON(dst, src)
 		return
 	}
@@ -415,7 +418,7 @@ func unpackInt16LEI32(dst []int32, src []byte) {
 }
 
 func unpackInt24LEI32(dst []int32, src []byte) {
-	if hasNEON && len(dst) >= minNEONPCM {
+	if hasNEON && len(dst) >= minNEONPCMHalf {
 		unpackInt24LENEON(dst, src)
 		return
 	}
@@ -457,7 +460,7 @@ func deinterleave2Int16LENEON(a, b []int32, src []byte)
 func deinterleave2Int24LENEON(a, b []int32, src []byte)
 
 func packInt16LESaturateI32(dst []byte, a []int32, shift int) {
-	if hasNEON && len(a) >= minNEONPCM {
+	if hasNEON && len(a) >= minNEONPCMHalf {
 		packInt16LESaturateNEON(dst, a, shift)
 		return
 	}
@@ -465,7 +468,7 @@ func packInt16LESaturateI32(dst []byte, a []int32, shift int) {
 }
 
 func interleave2Int16LESaturateI32(dst []byte, a, b []int32, shift int) {
-	if hasNEON && len(a) >= minNEONPCM {
+	if hasNEON && len(a) >= minNEONPCMHalf {
 		interleave2Int16LESaturateNEON(dst, a, b, shift)
 		return
 	}

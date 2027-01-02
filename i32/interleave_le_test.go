@@ -188,10 +188,16 @@ func TestPackLE_Shifts(t *testing.T) {
 			a := shiftRoundSat16Edges(shift)
 			b := slices.Concat(a[5:], a[:5])
 			for _, op := range saturateOps(shift) {
-				got := make([]byte, op.channels*op.width*len(a))
-				op.fn(got, a, b)
-				if want := op.want(a, b); !bytes.Equal(got, want) {
-					t.Errorf("%s of %d and %d:\n got %x\nwant %x", op.name, a, b, got, want)
+				frame := op.channels * op.width
+				for _, frames := range []int{len(a), 7} { // 7 at a time: less than a block
+					got := make([]byte, frame*len(a))
+					for i := 0; i < len(a); i += frames {
+						end := min(i+frames, len(a))
+						op.fn(got[frame*i:frame*end], a[i:end], b[i:end])
+					}
+					if want := op.want(a, b); !bytes.Equal(got, want) {
+						t.Errorf("%s of %d and %d, %d frames at a time:\n got %x\nwant %x", op.name, a, b, frames, got, want)
+					}
 				}
 			}
 		}
@@ -264,15 +270,15 @@ func TestPCM_AllocFree(t *testing.T) {
 	}
 }
 
-// checkPackLEShort calls kernels with fewer frames than their 8-frame block, which the
-// dispatcher never does. They have to return without a store.
-func checkPackLEShort(t *testing.T, kernels ...func(dst []byte, a, b []int32)) {
+// checkPackLEShort calls kernels with fewer frames than they start at, which the dispatcher never does.
+// They have to return without a store.
+func checkPackLEShort(t *testing.T, least int, kernels ...func(dst []byte, a, b []int32)) {
 	t.Helper()
 	const margin, frame = 64, 6
 	a, b := genI32(8, 107), genI32(8, 108)
 	untouched := bytes.Repeat([]byte{0xA5}, margin+8*frame+margin)
 	for i, kernel := range kernels {
-		for n := range 8 {
+		for n := range least {
 			buf := bytes.Clone(untouched)
 			kernel(buf[margin:margin+frame*n], a[:n], b[:n])
 			if !bytes.Equal(buf, untouched) {
@@ -283,13 +289,13 @@ func checkPackLEShort(t *testing.T, kernels ...func(dst []byte, a, b []int32)) {
 }
 
 // checkUnpackLEShort is checkPackLEShort for the kernels that read bytes.
-func checkUnpackLEShort(t *testing.T, kernels ...func(a, b []int32, src []byte)) {
+func checkUnpackLEShort(t *testing.T, least int, kernels ...func(a, b []int32, src []byte)) {
 	t.Helper()
 	const margin, frame = 16, 6
 	src := bytes.Repeat([]byte{0xA5}, frame*8)
 	untouched := genI32(margin+8+margin, 109)
 	for i, kernel := range kernels {
-		for n := range 8 {
+		for n := range least {
 			a, b := slices.Clone(untouched), slices.Clone(untouched)
 			kernel(a[margin:margin+n], b[margin:margin+n], src[:frame*n])
 			if !slices.Equal(a, untouched) || !slices.Equal(b, untouched) {

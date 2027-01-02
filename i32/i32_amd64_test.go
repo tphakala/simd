@@ -198,10 +198,11 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	for _, n := range tier3Lengths {
-		a := genI32(n, 62)
-		if n > 0 {
-			a[0] = math.MinInt32
+		if n < minAVX2Abs {
+			continue // the kernel takes the last block of the slice
 		}
+		a := genI32(n, 62)
+		a[0] = math.MinInt32
 		got := make([]int32, n)
 		want := make([]int32, n)
 		absAVX2(got, a)
@@ -219,7 +220,7 @@ func TestMinMaxAVX2_ParityWithGo(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	// A tame in-range body keeps the planted extremes the unique min/max, so a
-	// kernel that drops a vector lane or skips the scalar tail is caught: one
+	// kernel that drops a vector lane or skips the last block is caught: one
 	// variant plants the extremes in a mid-block lane and in the tail, the other
 	// swaps them, covering both a dropped lane and a dropped tail on both reduces.
 	for _, n := range paritySizes {
@@ -265,10 +266,10 @@ func TestPCMAVX2_ShortInput(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	checkPackLEShort(t, interleave2Int16LEAVX2, interleave2Int24LEAVX2, packMono(packInt16LEAVX2), packMono(packInt24LEAVX2),
+	checkPackLEShort(t, minAVX2PCM, interleave2Int16LEAVX2, interleave2Int24LEAVX2, packMono(packInt16LEAVX2), packMono(packInt24LEAVX2),
 		func(dst []byte, a, b []int32) { interleave2Int16LESaturateAVX2(dst, a, b, 9) },
 		func(dst []byte, a, _ []int32) { packInt16LESaturateAVX2(dst, a, 9) })
-	checkUnpackLEShort(t, deinterleave2Int16LEAVX2, deinterleave2Int24LEAVX2, unpackMono(unpackInt16LEAVX2), unpackMono(unpackInt24LEAVX2))
+	checkUnpackLEShort(t, minAVX2PCM, deinterleave2Int16LEAVX2, deinterleave2Int24LEAVX2, unpackMono(unpackInt16LEAVX2), unpackMono(unpackInt24LEAVX2))
 }
 
 func TestShiftLeftAVX2_ParityWithGo(t *testing.T) {

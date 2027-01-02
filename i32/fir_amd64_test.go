@@ -10,8 +10,8 @@ import (
 )
 
 // TestFIRValidQ15AVX2_ParityWithGo drives the kernel directly across output
-// lengths that force the 8-wide vector body plus every scalar-output-tail
-// remainder, over the combFilterConst tap count (5) and neighbors. MinInt16/
+// lengths that force the 8-wide vector body plus every remainder, and the block
+// of two halves for 4 to 7 outputs, over the combFilterConst tap count (5) and neighbors. MinInt16/
 // MaxInt16 ride the ends of taps and MinInt32/MaxInt32 the ends of x, so the
 // sign-extension into VPMULDQ and the wrap are exercised at every length.
 func TestFIRValidQ15AVX2_ParityWithGo(t *testing.T) {
@@ -19,7 +19,7 @@ func TestFIRValidQ15AVX2_ParityWithGo(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	tapCounts := []int{1, 2, 3, 5, 8, 16}
-	outLens := []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 31, 32, 33, 40}
+	outLens := []int{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 31, 32, 33, 40}
 	for _, kl := range tapCounts {
 		taps := genI16(kl, uint32(kl)*17+3)
 		taps[0] = math.MinInt16
@@ -62,7 +62,7 @@ func TestFIRValidQ15AVX2_OverRead(t *testing.T) {
 		for i := range taps {
 			taps[i] = 0x4000
 		}
-		for _, outLen := range []int{8, 9, 11, 13, 16, 17, 23, 31} {
+		for _, outLen := range []int{4, 7, 8, 9, 11, 13, 16, 17, 23, 31} {
 			xl := outLen + kl - 1
 			const slack = 16 // >= one widest output block worth of window
 			backing := make([]int32, xl+slack)
@@ -87,7 +87,7 @@ func TestFIRValidQ15AVX2_OverRead(t *testing.T) {
 	}
 }
 
-// TestFIRValidQ15AVX2_NoOverwrite guards the scalar-output tail: the kernel may
+// TestFIRValidQ15AVX2_NoOverwrite guards the last block: the kernel may
 // not write past n when n is not a multiple of the 8-output block.
 func TestFIRValidQ15AVX2_NoOverwrite(t *testing.T) {
 	if !cpu.X86.AVX2 {
@@ -123,8 +123,8 @@ func TestFIRValidQ15AVX2_AllocFree(t *testing.T) {
 }
 
 // TestFIRSymValidQ15AVX2_ParityWithGo drives the kernel directly across output
-// lengths that force the 8-wide vector body plus every scalar-output-tail
-// remainder, over the combFilterConst pair count (2) and neighbors including K=0.
+// lengths that force the 8-wide vector body plus every remainder, and the block
+// of two halves for 4 to 7 outputs, over the combFilterConst pair count (2) and neighbors including K=0.
 // MinInt16/MaxInt16 ride the center and pair extremes and MinInt32/MaxInt32 the
 // ends of x, so the sign-extension into VPMULDQ, the mirror fold and the wrap are
 // exercised at every length.
@@ -133,7 +133,7 @@ func TestFIRSymValidQ15AVX2_ParityWithGo(t *testing.T) {
 		t.Skip("AVX2 not available")
 	}
 	pairCounts := []int{0, 1, 2, 3, 5, 8}
-	outLens := []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 31, 32, 33, 40}
+	outLens := []int{4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23, 24, 31, 32, 33, 40}
 	for _, k := range pairCounts {
 		center := int16(math.MinInt16)
 		pairs := genI16(k, uint32(k)*19+5)
@@ -179,7 +179,7 @@ func TestFIRSymValidQ15AVX2_OverRead(t *testing.T) {
 		for i := range pairs {
 			pairs[i] = 0x4000
 		}
-		for _, outLen := range []int{8, 9, 11, 13, 16, 17, 23, 31} {
+		for _, outLen := range []int{4, 7, 8, 9, 11, 13, 16, 17, 23, 31} {
 			xl := outLen + 2*k
 			const slack = 16 // >= one widest output block worth of window
 			backing := make([]int32, xl+slack)
@@ -204,7 +204,7 @@ func TestFIRSymValidQ15AVX2_OverRead(t *testing.T) {
 	}
 }
 
-// TestFIRSymValidQ15AVX2_NoOverwrite guards the scalar-output tail: the kernel may
+// TestFIRSymValidQ15AVX2_NoOverwrite guards the last block: the kernel may
 // not write past n when n is not a multiple of the 8-output block.
 func TestFIRSymValidQ15AVX2_NoOverwrite(t *testing.T) {
 	if !cpu.X86.AVX2 {

@@ -11,7 +11,7 @@ import (
 // shift, libopus MULT16_16_P15) rather than truncation, and the narrowing
 // WRAP at the one input pair whose product exceeds int16 range. Both have
 // tiny discriminating inputs, pinned below at lengths that put the vector
-// bodies on the hook rather than just the Go path or a scalar tail.
+// bodies on the hook rather than just the Go path.
 
 // mulQ15Oracle computes one rounded Q15 product in int64, independent of
 // mulQ15Go: the widening, the rounding add and the shift cannot overflow
@@ -22,10 +22,10 @@ func mulQ15Oracle(a, b int16) int16 {
 }
 
 // tier3Lengths sweeps EVERY length 0..64, then a spread of larger ones. The
-// exhaustive low range covers each vector-block/scalar-tail split of the
+// exhaustive low range covers each split into blocks and a rest of the
 // 8-wide NEON and 16-wide AVX2 bodies (a hand-picked list of block boundaries
 // misses combinations, see dotLengths); the spread keeps non-multiples of
-// both widths so the tails also run at realistic lengths.
+// both widths so the rest also runs at realistic lengths.
 var tier3Lengths = func() []int {
 	lens := make([]int, 0, 76)
 	for n := range 65 {
@@ -54,7 +54,7 @@ func TestMulQ15(t *testing.T) {
 
 // TestMulQ15_Rounding pins the rounding form with the smallest discriminating
 // inputs, at n=19 so the vector bodies (one 16-wide AVX2 block, two 8-wide
-// NEON blocks) compute most positions and the scalar tails the rest.
+// NEON blocks) compute most positions and the last block the rest.
 // 1 * 16384 = 2^14 rounds up to 1 where a truncating shift gives 0, and
 // -1 * 16384 = -2^14 rounds up to 0 where a truncating (floor) shift gives -1.
 func TestMulQ15_Rounding(t *testing.T) {
@@ -88,7 +88,7 @@ func TestMulQ15_Rounding(t *testing.T) {
 // int16 range: (-32768)^2 rounds to +32768 and must wrap to -32768. A
 // saturating implementation (NEON SQRDMULH) returns 32767 here, which is why
 // that instruction is banned from the kernels. The sweep walks the pair
-// through every lane position and into the scalar tails.
+// through every lane position.
 func TestMulQ15_MinInt16(t *testing.T) {
 	// n=1 is below every dispatch threshold, pinning the reference itself.
 	one := []int16{math.MinInt16}

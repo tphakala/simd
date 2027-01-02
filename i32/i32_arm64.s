@@ -791,11 +791,12 @@ sumsq_neon_done:
     VDUP R2, V31.S4
 
 // func firValidQ15NEON(dst, x []int32, taps []int16)
-// Vectorized over the output index: 8 outputs per pass, then 4, then one at a time. The
-// window of tap j supplies its product for every output of the block, and each product is
-// truncated before it is added. At least one tap. The last window of a block of w outputs
-// ends at x[i+w-1 + len(taps)-1], so no load passes x[n-1 + len(taps)-1]. dst must not
-// overlap x.
+// Vectorized over the output index: 8 outputs per pass, then 4. 2 or 3 outputs that are left
+// step back and take the block of 4 again. A single one is done in scalar code, as is the whole
+// call for a tap of -32768. The window of tap j supplies its product for every output of the
+// block, and each product is truncated before it is added. At least 4 outputs and one tap. The
+// last window of a block of w outputs ends at x[i+w-1 + len(taps)-1], so no load passes
+// x[n-1 + len(taps)-1]. dst must not overlap x.
 TEXT ·firValidQ15NEON(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3           // outputs left
@@ -852,10 +853,16 @@ fir_neon_tap4:
     ADD  $16, R1
 
 fir_neon_rest:
-    AND  $3, R3
+    ANDS $3, R3
+    BEQ  fir_neon_done
+    CMP  $1, R3                      // one alone costs less than another block
+    BEQ  fir_neon_tail
+    SUB  $4, R3                      // step back: one more block of 4, which ends with the last output
+    ADD  R3<<2, R0, R0
+    ADD  R3<<2, R1, R1
+    MOVD $4, R3
+    B    fir_neon_block4
 fir_neon_tail:
-    CBZ  R3, fir_neon_done
-fir_neon_tail_out:
     MOVD $0, R11                // acc32 = 0
     MOVD R1, R7                 // R7 = window pointer for this output
     MOVD R6, R8                 // R8 = taps pointer
@@ -871,7 +878,7 @@ fir_neon_tail_tap:
     MOVW.P R11, 4(R0)          // store output
     ADD  $4, R1                // next output window base
     SUB  $1, R3
-    CBNZ R3, fir_neon_tail_out
+    CBNZ R3, fir_neon_tail
 
 fir_neon_done:
     RET
@@ -961,10 +968,16 @@ sym_neon_store4:
     ADD  $16, R7
 
 sym_neon_rest:
-    AND  $3, R3
+    ANDS $3, R3
+    BEQ  sym_neon_done
+    CMP  $1, R3                      // one alone costs less than another block
+    BEQ  sym_neon_tail
+    SUB  $4, R3                      // step back: one more block of 4, which ends with the last output
+    ADD  R3<<2, R0, R0
+    ADD  R3<<2, R7, R7
+    MOVD $4, R3
+    B    sym_neon_block4
 sym_neon_tail:
-    CBZ  R3, sym_neon_done
-sym_neon_tail_out:
     // center contribution
     MOVH center+48(FP), R2      // center, sign-extended
     MOVW (R7), R12              // int64(x[c]), sign-extended
@@ -992,7 +1005,7 @@ sym_neon_tail_store:
     MOVW.P R14, 4(R0)          // store output (low 32), post-inc dst
     ADD  $4, R7, R7            // next output center base
     SUB  $1, R3
-    CBNZ R3, sym_neon_tail_out
+    CBNZ R3, sym_neon_tail
 
 sym_neon_done:
     RET
@@ -1214,9 +1227,11 @@ clamp_neon_done:
 //
 // They work in blocks of 8 frames, a frame being one sample of each channel. The last block
 // ends at the last frame and overlaps the one before it when the length is not a multiple of
-// 8, so there is no scalar tail. That needs 8 frames: a kernel called with fewer returns
-// without a load or a store. The first []int32 argument gives the number of frames. b has to
-// hold as many samples, and dst or src the bytes of all frames.
+// 8, so there is no scalar tail. The kernels for one channel and the saturating ones take 4 to 7
+// frames as two blocks of 4, the second of which ends at the last frame. A kernel called with
+// fewer frames than that, or fewer than 8 in the others, returns without a store. The first
+// []int32 argument gives the number of frames. b has to hold as many samples, and dst or src
+// the bytes of all frames.
 
 // func interleave2Int16LENEON(dst []byte, a, b []int32)
 // Writes the low 16 bits of a[i] and of b[i] to dst[4*i:]. TRN1 on halfwords takes the even
@@ -1384,7 +1399,7 @@ TEXT ·packInt16LENEON(SB), NOSPLIT, $0-48
     MOVD a_base+24(FP), R1
     MOVD a_len+32(FP), R3
     CMP  $8, R3
-    BLT  pack16_neon_done
+    BLT  pack16_neon_halves
     SUBS $32, R3
     BLT  pack16_neon_tail
 
@@ -1427,6 +1442,18 @@ pack16_neon_last8:
 pack16_neon_done:
     RET
 
+pack16_neon_halves:
+    SUBS $4, R3                      // 4 to 7 frames: the first 4 and the last 4
+    BLT  pack16_neon_done
+    ADD  R3<<2, R1, R5
+    ADD  R3<<1, R0, R4
+    FMOVQ (R1), F0
+    FMOVQ (R5), F1
+    VUZP1 V1.H8, V0.H8, V0.H8
+    FMOVD F0, (R0)
+    VST1 V0.D[1], (R4)
+    RET
+
 // Byte indexes for packInt24LENEON. 16 samples are 48 bytes, or three registers: the first
 // takes its bytes from samples 0 to 5, the second from 5 to 10 and the third from 10 to 15.
 // Each TBL reads the two registers that hold those samples.
@@ -1444,10 +1471,10 @@ TEXT ·packInt24LENEON(SB), NOSPLIT, $0-48
     MOVD dst_base+0(FP), R0
     MOVD a_base+24(FP), R1
     MOVD a_len+32(FP), R3
-    CMP  $8, R3
-    BLT  pack24_neon_done
     MOVD $pack24_tbl<>(SB), R4
     VLD1 (R4), [V16.B16, V17.B16, V18.B16]
+    CMP  $8, R3
+    BLT  pack24_neon_halves
     SUBS $16, R3
     BLT  pack24_neon_tail
 
@@ -1489,6 +1516,22 @@ pack24_neon_last8:
 pack24_neon_done:
     RET
 
+pack24_neon_halves:
+    SUBS $4, R3                      // 4 to 7 frames: the first 4 and the last 4
+    BLT  pack24_neon_done
+    ADD  R3<<2, R1, R5
+    ADD  R3<<1, R0, R4
+    ADD  R3, R4, R4
+    FMOVQ (R1), F0
+    FMOVQ (R5), F1
+    VTBL V16.B16, [V0.B16], V4.B16   // 12 bytes
+    VTBL V16.B16, [V1.B16], V5.B16
+    FMOVD.P F4, 8(R0)
+    FMOVD.P F5, 8(R4)
+    VST1 V4.S[2], (R0)
+    VST1 V5.S[2], (R4)
+    RET
+
 // func unpackInt16LENEON(dst []int32, src []byte)
 // Sets dst[i] to the int16 at src[2*i:]. SADDL with zero sign-extends as SXTL does, but a
 // Cortex-A76 runs it on both vector pipes and shifts on one.
@@ -1496,9 +1539,9 @@ TEXT ·unpackInt16LENEON(SB), NOSPLIT, $0-48
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
     MOVD src_base+24(FP), R1
-    CMP  $8, R3
-    BLT  unpack16_neon_done
     VEOR V31.B16, V31.B16, V31.B16
+    CMP  $8, R3
+    BLT  unpack16_neon_halves
     SUBS $16, R3
     BLT  unpack16_neon_block8
 
@@ -1534,6 +1577,19 @@ unpack16_neon_last8:
 unpack16_neon_done:
     RET
 
+unpack16_neon_halves:
+    SUBS $4, R3                      // 4 to 7 frames: the first 4 and the last 4
+    BLT  unpack16_neon_done
+    ADD  R3<<1, R1, R5
+    ADD  R3<<2, R0, R4
+    FMOVD (R1), F0
+    FMOVD (R5), F1
+    WORD $0x0E7F0002                 // SADDL V2.4S, V0.4H, V31.4H
+    WORD $0x0E7F0024                 // SADDL V4.4S, V1.4H, V31.4H
+    FMOVQ F2, (R0)
+    FMOVQ F4, (R4)
+    RET
+
 // Byte indexes for unpackInt24LENEON. Each puts four samples into the top three bytes of their
 // lanes, and an arithmetic shift by 8 brings them down with their sign. The first is for samples
 // that start at byte 0 of a load. The second is for a load from 4 bytes before its samples, which
@@ -1550,10 +1606,10 @@ TEXT ·unpackInt24LENEON(SB), NOSPLIT, $0-48
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
     MOVD src_base+24(FP), R1
-    CMP  $8, R3
-    BLT  unpack24_neon_done
     MOVD $unpack24_tbl<>(SB), R4
     VLD1 (R4), [V16.B16, V17.B16]
+    CMP  $8, R3
+    BLT  unpack24_neon_halves
     SUBS $16, R3
     BLT  unpack24_neon_tail
 
@@ -1602,6 +1658,24 @@ unpack24_neon_last8:
     B    unpack24_neon_block8
 
 unpack24_neon_done:
+    RET
+
+unpack24_neon_halves:
+    SUBS $4, R3                      // 4 to 7 frames: the first 4 and the last 4
+    BLT  unpack24_neon_done
+    ADD  R3<<1, R1, R5
+    ADD  R3, R5, R5
+    ADD  R3<<2, R0, R4
+    FMOVD.P 8(R1), F0
+    FMOVD.P 8(R5), F1
+    VLD1 (R1), V0.S[2]               // 12 bytes
+    VLD1 (R5), V1.S[2]
+    VTBL V16.B16, [V0.B16], V4.B16
+    VTBL V16.B16, [V1.B16], V5.B16
+    WORD $0x4F380484                 // SSHR V4.4S, V4.4S, #8
+    WORD $0x4F3804A5                 // SSHR V5.4S, V5.4S, #8
+    FMOVQ F4, (R0)
+    FMOVQ F5, (R4)
     RET
 
 // func deinterleave2Int16LENEON(a, b []int32, src []byte)
@@ -1705,13 +1779,13 @@ TEXT ·packInt16LESaturateNEON(SB), NOSPLIT, $0-56
     MOVD a_base+24(FP), R1
     MOVD a_len+32(FP), R3
     MOVD shift+48(FP), R4
-    SUBS $8, R3
-    BLT  satpack16_neon_done
     MOVD $16, R5
     SUB  R4, R5, R5
     VDUP R5, V16.S4                  // 16 - shift in every lane
     MOVD $0x8000, R5
     VDUP R5, V17.S4
+    SUBS $8, R3
+    BLT  satpack16_neon_halves
 
 satpack16_neon_loop8:
     FLDPQ.P 32(R1), (F0, F1)
@@ -1734,6 +1808,22 @@ satpack16_neon_loop8:
 satpack16_neon_done:
     RET
 
+satpack16_neon_halves:
+    ADDS $4, R3                      // 4 to 7 frames: the first 4 and the last 4
+    BLT  satpack16_neon_done
+    ADD  R3<<2, R1, R5
+    ADD  R3<<1, R0, R4
+    FMOVQ (R1), F0
+    FMOVQ (R5), F1
+    WORD $0x4EB04C00                 // SQSHL V0.4S, V0.4S, V16.4S
+    WORD $0x4EB04C21                 // SQSHL V1.4S, V1.4S, V16.4S
+    WORD $0x4EB10C00                 // SQADD V0.4S, V0.4S, V17.4S
+    WORD $0x4EB10C21                 // SQADD V1.4S, V1.4S, V17.4S
+    VUZP2 V1.H8, V0.H8, V0.H8
+    FMOVD F0, (R0)
+    VST1 V0.D[1], (R4)
+    RET
+
 // func interleave2Int16LESaturateNEON(dst []byte, a, b []int32, shift int)
 // Writes a[i] and b[i], each one as packInt16LESaturateNEON does it, to dst[4*i:]. TRN2 on
 // halfwords takes the odd ones of both sources in turn, and those are the upper halves. The order of
@@ -1744,13 +1834,13 @@ TEXT ·interleave2Int16LESaturateNEON(SB), NOSPLIT, $0-80
     MOVD a_len+32(FP), R3
     MOVD b_base+48(FP), R2
     MOVD shift+72(FP), R4
-    SUBS $8, R3
-    BLT  satint16_neon_done
     MOVD $16, R5
     SUB  R4, R5, R5
     VDUP R5, V16.S4                  // 16 - shift in every lane
     MOVD $0x8000, R5
     VDUP R5, V17.S4
+    SUBS $8, R3
+    BLT  satint16_neon_halves
 
 satint16_neon_loop8:
     FLDPQ.P 32(R1), (F0, F1)
@@ -1778,6 +1868,30 @@ satint16_neon_loop8:
     B    satint16_neon_loop8
 
 satint16_neon_done:
+    RET
+
+satint16_neon_halves:
+    ADDS $4, R3                      // 4 to 7 frames: the first 4 and the last 4
+    BLT  satint16_neon_done
+    ADD  R3<<2, R1, R5
+    ADD  R3<<2, R2, R6
+    ADD  R3<<2, R0, R4
+    FMOVQ (R1), F0
+    FMOVQ (R5), F1
+    FMOVQ (R2), F2
+    FMOVQ (R6), F3
+    WORD $0x4EB04C00                 // SQSHL V0.4S, V0.4S, V16.4S
+    WORD $0x4EB04C21                 // SQSHL V1.4S, V1.4S, V16.4S
+    WORD $0x4EB04C42                 // SQSHL V2.4S, V2.4S, V16.4S
+    WORD $0x4EB04C63                 // SQSHL V3.4S, V3.4S, V16.4S
+    WORD $0x4EB10C00                 // SQADD V0.4S, V0.4S, V17.4S
+    WORD $0x4EB10C21                 // SQADD V1.4S, V1.4S, V17.4S
+    WORD $0x4EB10C42                 // SQADD V2.4S, V2.4S, V17.4S
+    WORD $0x4EB10C63                 // SQADD V3.4S, V3.4S, V17.4S
+    VTRN2 V2.H8, V0.H8, V0.H8
+    VTRN2 V3.H8, V1.H8, V1.H8
+    FMOVQ F0, (R0)
+    FMOVQ F1, (R4)
     RET
 
 // The byte indexes that reverse four 32-bit lanes.

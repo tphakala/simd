@@ -61,7 +61,7 @@ func TestAbs_MinInt16(t *testing.T) {
 
 // TestAbs_TailUntouched plants sentinels past the clamp point at n=19: one
 // 16-wide AVX2 block plus a 3-tail, and two 8-wide NEON blocks plus the same
-// tail, so both vector bodies run and both scalar tails must stop exactly
+// tail, so both vector bodies run and both last blocks must stop exactly
 // at n.
 func TestAbs_TailUntouched(t *testing.T) {
 	const n = 19
@@ -178,8 +178,7 @@ func TestMaxAbs(t *testing.T) {
 }
 
 // TestMaxAbs_MinInt16 pins the widened result: a planted -32768 must report
-// 32768 (not 32767 and not -32768) from every lane position and from the
-// scalar tail, at lengths that reach the vector bodies.
+// 32768 (not 32767 and not -32768) from every lane position, at lengths that reach the vector bodies.
 func TestMaxAbs_MinInt16(t *testing.T) {
 	for _, n := range []int{1, 7, 8, 9, 15, 16, 17, 19, 24, 31, 32, 33, 64, 100} {
 		for pos := range n {

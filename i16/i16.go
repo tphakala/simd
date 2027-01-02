@@ -38,9 +38,10 @@
 // The two element-wise operations may be used fully in place: the destination
 // may alias an input exactly, element for element. Abs accepts dst equal to a;
 // MulQ15 accepts dst equal to a, to b, or to both. Each SIMD block reads its
-// whole block of inputs into registers before storing any output lane, and the
-// scalar tail reads each element before it writes that element, so an exact
-// overlay is well defined on the AVX2 and NEON kernels and the pure-Go fallback.
+// whole block of inputs into registers before storing any output lane. A last
+// block that overlaps the one before it is read before the first store. So an
+// exact overlay is well defined on the AVX2 and NEON kernels and the pure-Go
+// fallback.
 //
 // A destination must not overlap an input at a shifted offset: a SIMD load pulls
 // a whole block of an input ahead of the stores, so a shifted overlay clobbers

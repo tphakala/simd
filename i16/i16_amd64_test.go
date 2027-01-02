@@ -43,7 +43,7 @@ func TestInterleave2_ParityWithGo(t *testing.T) {
 			if !k.available {
 				t.Skipf("%s not available", k.name)
 			}
-			for _, n := range paritySizes {
+			for _, n := range tier3Lengths {
 				a := make([]int16, n)
 				b := make([]int16, n)
 				fillPattern(a, b)
@@ -69,7 +69,7 @@ func TestDeinterleave2_ParityWithGo(t *testing.T) {
 			if !k.available {
 				t.Skipf("%s not available", k.name)
 			}
-			for _, n := range paritySizes {
+			for _, n := range tier3Lengths {
 				src := make([]int16, n*2)
 				for i := range src {
 					src[i] = int16(i) ^ math.MinInt16
@@ -392,19 +392,21 @@ func TestXCorr4AMD64_ShortWindowIsBounded(t *testing.T) {
 // TestMinAVXVNNIXCorr pins the threshold of the AVX-VNNI tier, because TestRoutes sees it only on a CPU with
 // AVX-VNNI. The kernel takes one block of 16 like the AVX2 one.
 func TestMinAVXVNNIXCorr(t *testing.T) {
-	if minAVXVNNIXCorr > 16 {
-		t.Errorf("minAVXVNNIXCorr is %d, want at most 16", minAVXVNNIXCorr)
+	if minAVXVNNIXCorr != 16 {
+		t.Errorf("minAVXVNNIXCorr is %d, want 16", minAVXVNNIXCorr)
 	}
 }
 
-// TestMulQ15AVX2_ParityWithGo drives the kernel directly, over lengths the
-// dispatcher would never route to it, so a threshold change cannot quietly
-// reduce this to a test of the Go reference against itself.
+// TestMulQ15AVX2_ParityWithGo drives the kernel directly at every length from its
+// floor up, so it cannot quietly become a test of the Go reference against itself.
 func TestMulQ15AVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
 	for _, n := range tier3Lengths {
+		if n < minAVX2MulQ15 {
+			continue // the kernel takes the last block of the slice
+		}
 		a, b := genI16(n, 141), genI16(n, 142)
 		got := make([]int16, n)
 		want := make([]int16, n)
@@ -419,15 +421,15 @@ func TestMulQ15AVX2_ParityWithGo(t *testing.T) {
 }
 
 // TestMulQ15AVX2_MinInt16 pins VPMULHRSW's wrap at the one product outside
-// int16 range: (-32768)^2 rounds to +32768 and must land as -32768 in the
-// vector lanes and in the scalar tail. This is the load-bearing runtime check
-// for the instruction's non-saturating behavior; a saturating substitute
-// would return 32767 in every position.
+// int16 range: (-32768)^2 rounds to +32768 and must land as -32768 in
+// every lane. This is the load-bearing runtime check for the instruction's
+// non-saturating behavior; a saturating substitute would return 32767 in every
+// position.
 func TestMulQ15AVX2_MinInt16(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
-	for n := 1; n <= 48; n++ {
+	for n := minAVX2MulQ15; n <= 48; n++ {
 		a := make([]int16, n)
 		for i := range a {
 			a[i] = math.MinInt16
@@ -443,16 +445,17 @@ func TestMulQ15AVX2_MinInt16(t *testing.T) {
 }
 
 // TestAbsAVX2_ParityWithGo drives the kernel directly across the full sweep;
-// the wrap input MinInt16 rides at index 0 of every non-empty case.
+// the wrap input MinInt16 rides at index 0.
 func TestAbsAVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
 	for _, n := range tier3Lengths {
-		a := genI16(n, 143)
-		if n > 0 {
-			a[0] = math.MinInt16
+		if n < minAVX2Abs {
+			continue // the kernel takes the last block of the slice
 		}
+		a := genI16(n, 143)
+		a[0] = math.MinInt16
 		got := make([]int16, n)
 		want := make([]int16, n)
 		absAVX2(got, a)
@@ -467,18 +470,21 @@ func TestAbsAVX2_ParityWithGo(t *testing.T) {
 
 // TestMaxAbsAVX2_ParityWithGo drives the kernel directly across the sweep,
 // then pins the widened extreme: a planted -32768 must come back as 32768
-// from every lane position and from the scalar tail.
+// from every lane position.
 func TestMaxAbsAVX2_ParityWithGo(t *testing.T) {
 	if !cpu.X86.AVX2 {
 		t.Skip("AVX2 not available")
 	}
 	for _, n := range tier3Lengths {
+		if n < minAVX2MaxAbs {
+			continue // the kernel takes the last block of the slice
+		}
 		a := genI16(n, 144)
 		if got, want := maxAbsAVX2(a), maxAbsGo(a); got != want {
 			t.Errorf("maxAbsAVX2 n=%d: got %d, want %d", n, got, want)
 		}
 	}
-	for _, n := range []int{16, 17, 24, 32, 33} {
+	for _, n := range []int{8, 9, 15, 16, 17, 24, 32, 33} {
 		for pos := range n {
 			a := make([]int16, n)
 			a[pos] = math.MinInt16
@@ -501,7 +507,7 @@ func TestMaxAbsAVX2_NoOverRead(t *testing.T) {
 	for i := range backing {
 		backing[i] = math.MinInt16
 	}
-	for _, n := range []int{1, 7, 15, 16, 17, 24, 31, 32, 33, 64} {
+	for _, n := range []int{8, 15, 16, 17, 24, 31, 32, 33, 64} {
 		a := backing[:n]
 		for i := range a {
 			a[i] = int16(i%50 - 25)
@@ -609,7 +615,7 @@ func TestMinMaxAVX2_ParityWithGo(t *testing.T) {
 
 // TestMinMaxAVX2_NoOverRead hands the kernel a prefix of a longer allocation
 // whose tail alternates the two type extremes. The overlapping final block reads
-// a[n-16 .. n), all in bounds for n >= 16; an over-read past a[n) would pull a
+// a[n-16 .. n), or a[n-8 .. n) for n < 16; an over-read past a[n) would pull a
 // planted extreme into the min or max and diverge from the reference.
 func TestMinMaxAVX2_NoOverRead(t *testing.T) {
 	if !cpu.X86.AVX2 {
@@ -626,7 +632,7 @@ func TestMinMaxAVX2_NoOverRead(t *testing.T) {
 		}
 	}
 	poison()
-	for _, n := range []int{16, 17, 24, 31, 32, 33, 64} {
+	for _, n := range []int{8, 9, 15, 16, 17, 24, 31, 32, 33, 64} {
 		a := backing[:n]
 		for i := range a {
 			a[i] = int16(i%50 - 25)
@@ -685,8 +691,8 @@ func TestTier3AVX2Kernels_AllocFree(t *testing.T) {
 // passes ParityWithGo across the whole sweep and dies here.
 //
 // Neither test detects a pure over-READ, a widened load whose extra lanes never
-// reach the sum. That needs a guard page: TestXCorr_StaysInBounds has one, for the kernel that
-// the host dispatches to.
+// reach the sum. That needs a guard page: TestXCorr_StaysInBounds has one, for the kernel of
+// every tier.
 func TestXCorr4AMD64_LongWindowIsClamped(t *testing.T) {
 	for _, k := range xcorr4Kernels() {
 		t.Run(k.name, func(t *testing.T) {

@@ -265,10 +265,12 @@ func TestPCMNEON_ShortInput(t *testing.T) {
 	if !cpu.ARM64.NEON {
 		t.Skip("NEON not available")
 	}
-	checkPackLEShort(t, interleave2Int16LENEON, interleave2Int24LENEON, packMono(packInt16LENEON), packMono(packInt24LENEON),
+	checkPackLEShort(t, minNEONPCM, interleave2Int16LENEON, interleave2Int24LENEON)
+	checkPackLEShort(t, minNEONPCMHalf, packMono(packInt16LENEON), packMono(packInt24LENEON),
 		func(dst []byte, a, b []int32) { interleave2Int16LESaturateNEON(dst, a, b, 9) },
 		func(dst []byte, a, _ []int32) { packInt16LESaturateNEON(dst, a, 9) })
-	checkUnpackLEShort(t, deinterleave2Int16LENEON, deinterleave2Int24LENEON, unpackMono(unpackInt16LENEON), unpackMono(unpackInt24LENEON))
+	checkUnpackLEShort(t, minNEONPCM, deinterleave2Int16LENEON, deinterleave2Int24LENEON)
+	checkUnpackLEShort(t, minNEONPCMHalf, unpackMono(unpackInt16LENEON), unpackMono(unpackInt24LENEON))
 }
 
 func TestWindowOverlapAddQ31NEON_ShortInput(t *testing.T) {
