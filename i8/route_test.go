@@ -9,7 +9,7 @@ import (
 func TestRoutes(t *testing.T) {
 	x, y, dst := make([]int8, 128), make([]int8, 128), make([]int8, 128)
 	wide16, wide32, floats := make([]int16, 128), make([]int32, 128), make([]float32, 128)
-	rows := [][]int8{x[:65], x[:65], x[:65], x[:65], x[:65], x[:65], x[:65], x[:65]}
+	rows := [][]int8{x, x, x, x, x, x, x, x}
 	forTiers(t, func(t *testing.T) {
 		t.Helper()
 		steptest.Check(t, "AddSaturate", "AVX2 8 addSatAVX2", "NEON 8 addSatNEON", func(n int) { AddSaturate(dst[:n], x[:n], y[:n]) })
@@ -29,12 +29,13 @@ func TestRoutes(t *testing.T) {
 		steptest.Check(t, "Sum", "AVX2 8 sumAVX2", "NEON 64 sumNEON, NEON 8 sumNEON", func(n int) { Sum(x[:n]) })
 		steptest.Check(t, "ToInt16", "AVX2 8 toI16AVX2", "NEON 8 toI16NEON", func(n int) { ToInt16(wide16[:n], x[:n]) })
 		steptest.Check(t, "ToInt32", "AVX2 4 toI32AVX2", "NEON 8 toI32NEON", func(n int) { ToInt32(wide32[:n], x[:n]) })
-		steptest.Check(t, "Quantize", "AVX2 8 quantizeAVX2", "NEON 4 quantizeNEON", func(n int) { Quantize(dst[:n], floats[:n], 0.5, 1) })
+		steptest.Check(t, "Quantize", "AVX2 8 quantizeAVX2", "NEON 16 quantizeNEON, NEON 4 quantizeNEON", func(n int) { Quantize(dst[:n], floats[:n], 0.5, 1) })
 		steptest.Check(t, "Dequantize", "AVX2 4 dequantizeAVX2", "NEON 8 dequantizeNEON", func(n int) { Dequantize(floats[:n], x[:n], 0.5, 1) })
 		steptest.Check(t, "Requantize, shift -31", "AVX2 4 requantizeAVX2", "NEON 4 requantizeNEON", func(n int) { Requantize(dst[:n], wide32[:n], 1<<30, -31, 1) })
 		steptest.Check(t, "Requantize, shift 30", "AVX2 4 requantizeAVX2", "NEON 4 requantizeNEON", func(n int) { Requantize(dst[:n], wide32[:n], 1<<30, 30, 1) })
 		steptest.Check(t, "DotProduct", "AVX2 8 dotAVX2", "DotProd 8 dotSDOT, NEON 8 dotNEON", func(n int) { DotProduct(x[:n], y[:n]) })
-		steptest.Check(t, "DotProductBatch, length", "AVXVNNI 64 dotProduct4AVXVNNI, AVX2 1 dotProduct4AVX2", "DotProd 1 dotProduct4SDOT, NEON 8 dotNEON", func(n int) { DotProductBatch(wide32, rows, y[:n]) })
+		// All of the AVX-VNNI kernel is new at 64. 65 adds the masked block, and nothing if single elements are all it runs.
+		steptest.Check(t, "DotProductBatch, length", "AVXVNNI 65 dotProduct4AVXVNNI, AVXVNNI 64 dotProduct4AVXVNNI, AVX2 16 dotProduct4AVX2, AVX2 1 dotProduct4AVX2", "DotProd 16 dotProduct4SDOT, DotProd 1 dotProduct4SDOT, NEON 8 dotNEON", func(n int) { DotProductBatch(wide32, rows, y[:n]) })
 		steptest.Check(t, "DotProductBatch, rows", "AVXVNNI 5 dotProduct4AVXVNNI dotAVX2, AVXVNNI 4 dotProduct4AVXVNNI, AVX2 5 dotProduct4AVX2 dotAVX2, AVX2 4 dotProduct4AVX2, AVX2 1 dotAVX2", "DotProd 5 dotProduct4SDOT dotSDOT, DotProd 4 dotProduct4SDOT, DotProd 1 dotSDOT, NEON 1 dotNEON", func(n int) { DotProductBatch(wide32, rows[:n], y[:65]) })
 	})
 }
