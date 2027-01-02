@@ -4847,6 +4847,47 @@ vecMatBlock16NEON_last:
     FSTPQ (F22, F23), 96(R0)
     RET
 
+// func vecMatBlock8NEON(dst, x, m []float64, stride int)
+// dst[0:8] = sum over r in [0, len(x)) of x[r]*m[r*stride+0:8]. Requires len(x) >= 1,
+// len(dst) >= 8 and m covering 8 columns of every row. Lane per output column:
+// each accumulator is zeroed (+0.0), then every row adds x[r] times the row's
+// contiguous columns, in ascending r. Separate FMUL and FADD (WORD encoded), never
+// FMLA, to keep the double rounding of the scalar sum. FPCR is not touched.
+//
+// x[r] is a scalar for FMUL by element, as in vecMatBlock16NEON. The split loop of that
+// kernel gains nothing here on a Cortex-A53 and A72, and on an A76 only from about 12 rows.
+TEXT ·vecMatBlock8NEON(SB), NOSPLIT, $0-80
+    MOVD dst_base+0(FP), R0
+    MOVD x_base+24(FP), R1
+    MOVD x_len+32(FP), R2
+    MOVD m_base+48(FP), R3
+    MOVD stride+72(FP), R4
+    LSL $3, R4, R4
+    VEOR V16.B16, V16.B16, V16.B16
+    VEOR V17.B16, V17.B16, V17.B16
+    VEOR V18.B16, V18.B16, V18.B16
+    VEOR V19.B16, V19.B16, V19.B16
+
+vecMatBlock8NEON_row:
+    FMOVD.P 8(R1), F0
+    FLDPQ (R3), (F24, F25)
+    FLDPQ 32(R3), (F26, F27)
+    ADD R4, R3, R3
+    WORD $0x4FC09301           // FMUL V1.2D, V24.2D, V0.D[0]
+    WORD $0x4FC09322           // FMUL V2.2D, V25.2D, V0.D[0]
+    WORD $0x4FC09343           // FMUL V3.2D, V26.2D, V0.D[0]
+    WORD $0x4FC09364           // FMUL V4.2D, V27.2D, V0.D[0]
+    WORD $0x4E61D610           // FADD V16.2D, V16.2D, V1.2D
+    WORD $0x4E62D631           // FADD V17.2D, V17.2D, V2.2D
+    WORD $0x4E63D652           // FADD V18.2D, V18.2D, V3.2D
+    WORD $0x4E64D673           // FADD V19.2D, V19.2D, V4.2D
+    SUB $1, R2, R2
+    CBNZ R2, vecMatBlock8NEON_row
+
+    FSTPQ (F16, F17), (R0)
+    FSTPQ (F18, F19), 32(R0)
+    RET
+
 // func vecMatBlock4NEON(dst, x, m []float64, stride int)
 // dst[0:4] = sum over r in [0, len(x)) of x[r]*m[r*stride+0:4]. Requires len(x) >= 1,
 // len(dst) >= 4 and m covering 4 columns of every row. Lane per output column:

@@ -177,7 +177,7 @@ func vecMatFill(r, c int, col func(row int) float64) []float64 {
 func TestVecMatSpecialValues(t *testing.T) {
 	same := func(v float64) func(int) float64 { return func(int) float64 { return v } }
 	negZero := math.Copysign(0, -1)
-	for _, c := range []int{1, 2, 3, 5, 17, 33, 62} {
+	for _, c := range []int{1, 2, 3, 5, 11, 14, 17, 33, 62} {
 		// A row of zeros does not change a sum. The rows in front and behind bring the values into the
 		// row pairs of arm64, which start behind the first one or two rows, as either row of a pair.
 		expect := func(t *testing.T, label string, x, m []float64, want func(col int) float64) {
@@ -228,7 +228,7 @@ func TestVecMatSpecialValues(t *testing.T) {
 		// A NaN in exactly one column of m makes exactly that column NaN, at the
 		// first column, the last, and the start of every block ladder's overlap.
 		cols := map[int]bool{0: true, c - 1: true}
-		for _, w := range []int{2, 4, 16, 32} {
+		for _, w := range []int{2, 4, 8, 16, 32} {
 			if c >= w {
 				cols[c-w] = true
 			}
