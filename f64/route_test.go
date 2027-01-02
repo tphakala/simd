@@ -83,7 +83,7 @@ func TestRoutes(t *testing.T) {
 		steptest.Check(t, "DeinterleaveN, 4 streams", "AVX 4 deinterleave4AVX", "NEON 2 deinterleave4NEON", func(n int) { DeinterleaveN(outs[:4], x[:4*n]) })
 		steptest.Check(t, "DeinterleaveN, 6 streams", "AVX2 4 deinterleave6AVX", "", func(n int) { DeinterleaveN(outs[:6], x[:6*n]) })
 		steptest.Check(t, "DeinterleaveN, 8 streams", "AVX 4 deinterleave8AVX", "", func(n int) { DeinterleaveN(outs[:8], x[:8*n]) })
-		steptest.Check(t, "DotProductBatch, length", "AVXFMA 16 dotProduct4AVX, AVXFMA 4 dotProduct4AVX, AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 1 dotProduct4NEON", func(n int) { DotProductBatch(dst[:8], rows, y[:n]) })
+		steptest.Check(t, "DotProductBatch, length", "AVXFMA 16 dotProduct4AVX, AVXFMA 4 dotProduct4AVX, AVXFMA 1 dotProduct4AVX, SSE2 1 dotProductSSE2", "NEON 1 dotProduct4NEON", func(n int) { DotProductBatch(dst[:8], rows, y[:n]) })
 		steptest.Check(t, "DotProductBatch, rows", "AVXFMA 5 dotProduct4AVX dotProductAVX, AVXFMA 4 dotProduct4AVX, AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 5 dotProduct4NEON dotProductNEON, NEON 4 dotProduct4NEON, NEON 1 dotProductNEON", func(n int) { DotProductBatch(dst[:n], rows[:n], y[:64]) })
 		steptest.Check(t, "ConvolveValid, outputs", "AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 9 convolveValidNEON convolveDecimateNEON, NEON 8 convolveValidNEON, NEON 1 convolveDecimateNEON", func(n int) { ConvolveValid(dst[:n], x[:n+15], y[:16]) })
 		steptest.Check(t, "ConvolveValid, long", "", "NEON 8 convolveValidPart convolveValidNEON, NEON 1 convolveDecimateNEON", func(n int) { ConvolveValid(dst[:n], x[:n+8999], y[:9000]) })

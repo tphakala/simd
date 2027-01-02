@@ -11,13 +11,13 @@ func TestDotProductRowMajorAMD64ThresholdPredicates(t *testing.T) {
 	// The SIMD-vs-fallback gate is monotone in (rows, dims): small shapes use
 	// the batched kernel, and shapes fall back once they cross a dim/row size.
 	// Boundaries: dims < 768 always SIMD; 768 <= dims < 2048 needs rows < 256;
-	// dims >= 2048 needs rows < 64. Plus rows >= 4, dims >= 64, queryLen >= dims,
+	// dims >= 2048 needs rows < 64. Plus rows >= 4, dims >= 1, queryLen >= dims,
 	// and (for strided) stride > 0.
 	indexedEnabled := []struct {
 		rows int
 		dims int
 	}{
-		{4, 64}, {256, 64}, {4, 128}, {256, 128}, {64, 768}, {255, 768}, {32, 2048}, {63, 2048},
+		{4, 1}, {4, 64}, {256, 64}, {4, 128}, {256, 128}, {64, 768}, {255, 768}, {32, 2048}, {63, 2048},
 	}
 	for _, tc := range indexedEnabled {
 		if !batchDotIndexedSIMDEligible(tc.rows, tc.dims, tc.dims) {
@@ -29,7 +29,7 @@ func TestDotProductRowMajorAMD64ThresholdPredicates(t *testing.T) {
 		rows int
 		dims int
 	}{
-		{1, 64}, {4, 63}, {256, 768}, {64, 2048}, {256, 2048},
+		{1, 64}, {4, 0}, {256, 768}, {64, 2048}, {256, 2048},
 	}
 	for _, tc := range indexedGated {
 		if batchDotIndexedSIMDEligible(tc.rows, tc.dims, tc.dims) {
@@ -45,7 +45,7 @@ func TestDotProductRowMajorAMD64ThresholdPredicates(t *testing.T) {
 		dims   int
 		stride int
 	}{
-		{4, 64, 64}, {256, 64, 80}, {13, 128, 128}, {13, 128, 144},
+		{4, 1, 1}, {4, 64, 64}, {256, 64, 80}, {13, 128, 128}, {13, 128, 144},
 		{255, 768, 768}, {255, 768, 784}, {32, 2048, 2048}, {63, 2048, 2064},
 	}
 	for _, tc := range stridedEnabled {
@@ -59,7 +59,7 @@ func TestDotProductRowMajorAMD64ThresholdPredicates(t *testing.T) {
 		dims   int
 		stride int
 	}{
-		{1, 64, 64}, {4, 63, 63}, {256, 768, 768}, {256, 768, 784},
+		{1, 64, 64}, {4, 0, 64}, {256, 768, 768}, {256, 768, 784},
 		{64, 2048, 2048}, {64, 2048, 2064}, {256, 2048, 2064},
 	}
 	for _, tc := range stridedGated {

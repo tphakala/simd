@@ -11,6 +11,8 @@ import (
 // Minimum number of float32 elements required for SIMD operations.
 // AVX processes 8 float32 values per 256-bit register.
 // AVX-512 processes 16 float32 values per 512-bit register.
+// The kernels of Min, Max and MaxAbs load a full vector first, so shorter slices go to a smaller
+// kernel or to the Go loop.
 const (
 	minAVXElements    = 8
 	minAVX512Elements = 16
@@ -34,15 +36,6 @@ var (
 	hasAVX    = cpu.X86.AVX
 	hasSSE2   = cpu.X86.SSE2
 )
-
-// minSIMDElements returns the length below which Min, Max and MaxAbs run the Go loop: the kernels
-// load a full vector first.
-func minSIMDElements() int {
-	if hasAVX512 {
-		return minAVX512Elements
-	}
-	return minAVXElements
-}
 
 func dotProduct(a, b []float32) float32 {
 	switch {
@@ -172,9 +165,9 @@ func sum(a []float32) float32 {
 
 func min32(a []float32) float32 {
 	switch {
-	case len(a) < minSIMDElements():
+	case len(a) < minAVXElements:
 		return minGo(a)
-	case hasAVX512:
+	case hasAVX512 && len(a) >= minAVX512Elements:
 		return minAVX512(a)
 	case hasAVXFMA:
 		return minAVX(a)
@@ -187,9 +180,9 @@ func min32(a []float32) float32 {
 
 func max32(a []float32) float32 {
 	switch {
-	case len(a) < minSIMDElements():
+	case len(a) < minAVXElements:
 		return maxGo(a)
-	case hasAVX512:
+	case hasAVX512 && len(a) >= minAVX512Elements:
 		return maxAVX512(a)
 	case hasAVXFMA:
 		return maxAVX(a)
@@ -202,7 +195,7 @@ func max32(a []float32) float32 {
 
 func maxAbs32(a []float32) float32 {
 	switch {
-	case len(a) < minSIMDElements():
+	case len(a) < minAVXElements:
 		return maxAbsGo(a)
 	case hasAVX512, hasAVXFMA:
 		return maxAbsAVX(a)
@@ -428,9 +421,9 @@ func dotProductBatch32(results []float32, rows [][]float32, vec []float32) {
 		return
 	}
 	switch {
-	case hasAVX512 && len(rows) >= 4 && vecLen >= minAVX512Elements:
+	case hasAVX512 && len(rows) >= batchDotRows && vecLen >= minAVX512Elements:
 		dotProductBatchKernel(true, results, rows, vec, vecLen)
-	case hasAVXFMA && len(rows) >= 4 && vecLen >= minAVXElements:
+	case hasAVXFMA && len(rows) >= batchDotRows:
 		dotProductBatchKernel(false, results, rows, vec, vecLen)
 	default:
 		for i, row := range rows {
@@ -451,7 +444,7 @@ func dotProductBatch32(results []float32, rows [][]float32, vec []float32) {
 // rows are each at least vecLen long takes the fused 4-row kernel; any shorter
 // or trailing row falls back to the per-row dotProduct dispatch (scoring 0 when
 // empty). The caller guarantees the selected ISA is available, len(rows) >= 4,
-// and vecLen meets the kernel's minimum width.
+// and vecLen >= 1.
 func dotProductBatchKernel(useAVX512 bool, results []float32, rows [][]float32, vec []float32, vecLen int) {
 	i := 0
 	for i+3 < len(rows) {
@@ -525,7 +518,7 @@ func dotProductIndexed(dst, base, query []float32, rowIDs []uint32, dims int) bo
 		dotProductIndexedFallback(dst[:n], base, query, rowIDs[:n], dims)
 		return false
 	}
-	useAVX512 := hasAVX512
+	useAVX512 := hasAVX512 && dims >= minAVX512Elements
 	useAVX := !useAVX512 && hasAVXFMA
 	if !useAVX512 && !useAVX {
 		dotProductIndexedFallback(dst[:n], base, query, rowIDs[:n], dims)
@@ -570,7 +563,7 @@ func dotProductStrided(dst, base, query []float32, rowCount, dims, stride int) b
 		dotProductStridedFallback(dst[:n], base, query, n, dims, stride)
 		return false
 	}
-	useAVX512 := hasAVX512
+	useAVX512 := hasAVX512 && dims >= minAVX512Elements
 	useAVX := !useAVX512 && hasAVXFMA
 	if !useAVX512 && !useAVX {
 		dotProductStridedFallback(dst[:n], base, query, n, dims, stride)

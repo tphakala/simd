@@ -11,6 +11,8 @@ import (
 // Minimum number of float64 elements required for SIMD operations.
 // AVX processes 4 float64 values per 256-bit register.
 // AVX-512 processes 8 float64 values per 512-bit register.
+// The kernels of Min, Max and MaxAbs load a full vector first, so shorter slices go to a smaller
+// kernel or to the Go loop.
 const (
 	minAVXElements    = 4
 	minAVX512Elements = 8
@@ -32,15 +34,6 @@ var (
 	hasAVX    = cpu.X86.AVX
 	hasSSE2   = cpu.X86.SSE2
 )
-
-// minSIMDElements returns the length below which Min, Max and MaxAbs run the Go loop: the kernels
-// load a full vector first.
-func minSIMDElements() int {
-	if hasAVX512 {
-		return minAVX512Elements
-	}
-	return minAVXElements
-}
 
 func dotProduct(a, b []float64) float64 {
 	switch {
@@ -178,9 +171,9 @@ func sum(a []float64) float64 {
 
 func min64(a []float64) float64 {
 	switch {
-	case len(a) < minSIMDElements():
+	case len(a) < minAVXElements:
 		return minGo(a)
-	case hasAVX512:
+	case hasAVX512 && len(a) >= minAVX512Elements:
 		return minAVX512(a)
 	case hasAVX:
 		return minAVX(a)
@@ -193,9 +186,9 @@ func min64(a []float64) float64 {
 
 func max64(a []float64) float64 {
 	switch {
-	case len(a) < minSIMDElements():
+	case len(a) < minAVXElements:
 		return maxGo(a)
-	case hasAVX512:
+	case hasAVX512 && len(a) >= minAVX512Elements:
 		return maxAVX512(a)
 	case hasAVX:
 		return maxAVX(a)
@@ -208,7 +201,7 @@ func max64(a []float64) float64 {
 
 func maxAbs64(a []float64) float64 {
 	switch {
-	case len(a) < minSIMDElements():
+	case len(a) < minAVXElements:
 		return maxAbsGo(a)
 	case hasAVX:
 		return maxAbsAVX(a)
@@ -350,9 +343,9 @@ func dotProductBatch64(results []float64, rows [][]float64, vec []float64) {
 		return
 	}
 	switch {
-	case hasAVX512 && len(rows) >= 4 && vecLen >= minAVX512Elements:
+	case hasAVX512 && len(rows) >= batchDotRows && vecLen >= minAVX512Elements:
 		dotProductBatchKernel(true, results, rows, vec, vecLen)
-	case hasAVXFMA && len(rows) >= 4 && vecLen >= minAVXElements:
+	case hasAVXFMA && len(rows) >= batchDotRows:
 		dotProductBatchKernel(false, results, rows, vec, vecLen)
 	default:
 		for i, row := range rows {

@@ -163,10 +163,9 @@ func dotProductBatch32(results []float32, rows [][]float32, vec []float32) {
 		}
 		return
 	}
-	// Mirror dotProduct's NEON length threshold (>= 4): the batch-of-4 kernel
-	// keeps the query vector resident across the group instead of reloading it
-	// per row, which is the only win here since the per-row path is already NEON.
-	if hasNEON && len(rows) >= batchDotRows && vecLen >= 4 {
+	// The batch-of-4 kernel keeps the query vector resident across the group instead of
+	// reloading it per row, and it makes one call for four rows.
+	if hasNEON && len(rows) >= batchDotRows {
 		if (len(rows)-batchDotRows)*vecLen > dotProductBatchMaxProducts {
 			dotProductBatchLong(results, rows, vec)
 			return
