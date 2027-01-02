@@ -207,9 +207,10 @@ tasks:
       - go build ./...
 
   lint:
-    desc: Run golangci-lint
+    desc: Run golangci-lint for every target that CI lints
     cmds:
-      - golangci-lint run ./...
+      - for: [amd64, arm64, arm, '386']
+        cmd: GOOS=linux GOARCH={{.ITEM}} CGO_ENABLED=0 golangci-lint run ./...
 
   lint:fix:
     desc: Run golangci-lint with auto-fix

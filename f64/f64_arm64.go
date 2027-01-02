@@ -246,12 +246,16 @@ const (
 	// loops are faster.
 	minAutocorrNEON = 9
 
+	autocorrLanesNEON   = 2  // lags in one accumulator of autocorrStepNEON
 	autocorrMaxLagsNEON = 14 // most lags in one autocorrStepNEON pass
+
+	autocorrLags2NEON = 2 // lags in one autocorrPass2NEON pass
+	autocorrLags4NEON = 4 // lags in one autocorrPass4NEON pass
 )
 
 func autocorrelate64(autoc, x []float64) {
 	if hasNEON && len(x) >= minAutocorrNEON {
-		if len(autoc) <= 2 {
+		if len(autoc) <= autocorrLags2NEON {
 			autocorrPass2NEON(autoc, x, x) // one call less, a sixth of the time at n = 16
 			return
 		}
@@ -272,23 +276,24 @@ func autocorrelateNEON(autoc, x []float64) {
 			return
 		}
 		y := x[base:]
-		if len(out) <= 2 {
+		if len(out) <= autocorrLags2NEON {
 			autocorrPass2NEON(out, x, y)
 			return
 		}
-		if len(out) <= 4 && len(y) >= 4 {
+		if len(out) <= autocorrLags4NEON && len(y) >= autocorrLags4NEON {
 			autocorrPass4NEON(out, x, y)
 			return
 		}
 		regs := autocorrRegsNEON(len(out))
-		autocorrPassNEON(out[:min(2*regs, len(out))], x, y, regs)
-		base += 2 * regs
+		lags := regs * autocorrLanesNEON
+		autocorrPassNEON(out[:min(lags, len(out))], x, y, regs)
+		base += lags
 	}
 }
 
 // autocorrPass2NEON writes the first len(out) <= 2 lags of y against x.
 func autocorrPass2NEON(out, x, y []float64) {
-	acc := [2]float64{0, 0 + float64(y[0]*x[0])}
+	acc := [autocorrLags2NEON]float64{0, 0 + float64(y[0]*x[0])}
 	if len(y) > 1 {
 		autocorrStepNEON(&acc[0], &y[1], &x[0], len(y)-1, 1)
 	}
@@ -301,9 +306,9 @@ func autocorrPass2NEON(out, x, y []float64) {
 // autocorrPass4NEON writes the first len(out) <= 4 lags of y against x. It needs
 // len(y) >= 4.
 func autocorrPass4NEON(out, x, y []float64) {
-	const h = 3
+	const h = autocorrLags4NEON - 1
 	acc := autocorrHead4(x, y)
-	autocorrStepNEON(&acc[0], &y[h], &x[0], len(y)-h, 2)
+	autocorrStepNEON(&acc[0], &y[h], &x[0], len(y)-h, autocorrLags4NEON/autocorrLanesNEON)
 	for lag := range out {
 		out[lag] = acc[(h-lag)&h]
 	}
@@ -312,13 +317,14 @@ func autocorrPass4NEON(out, x, y []float64) {
 // autocorrRegsNEON returns the number of two-lane accumulators for a wide pass with this
 // many lags to go: the smallest one autocorrStepNEON has a loop for, or its largest.
 func autocorrRegsNEON(lags int) int {
+	const narrow, middle, wide = 4, 5, autocorrMaxLagsNEON / autocorrLanesNEON
 	switch {
-	case lags <= 8:
-		return 4
-	case lags <= 10:
-		return 5
+	case lags <= narrow*autocorrLanesNEON:
+		return narrow
+	case lags <= middle*autocorrLanesNEON:
+		return middle
 	default:
-		return autocorrMaxLagsNEON / 2
+		return wide
 	}
 }
 
@@ -331,7 +337,7 @@ func autocorrRegsNEON(lags int) int {
 func autocorrPassNEON(out, x, y []float64, regs int) {
 	var acc [autocorrMaxLagsNEON]float64 // acc[h-lag]
 	var head [2 * (autocorrMaxLagsNEON - 1)]float64
-	h := 2*regs - 1
+	h := regs*autocorrLanesNEON - 1
 	copy(head[h:2*h], x)
 	n := min(len(y), h)
 	autocorrStepNEON(&acc[0], &y[0], &head[0], n, regs)
@@ -907,11 +913,12 @@ func vecMat(dst, x, m []float64, stride int) {
 // They have at most vecMatMaxProducts products, so vecMat does not count them as long. It requires
 // len(x) >= 1.
 func vecMatLong(dst, x, m []float64, stride int) {
-	first := 2 - len(x)&1
+	const pair = 2 // rows
+	first := pair - len(x)&1
 	for len(dst) > 0 {
-		c := min(len(dst), vecMatMaxProducts/2)
+		c := min(len(dst), vecMatMaxProducts/pair)
 		vecMatPart(dst[:c], x[:first], m, stride)
-		for r := first; r < len(x); r += 2 {
+		for r := first; r < len(x); r += pair {
 			vecMatRowPair(dst[:c], m[r*stride:], m[(r+1)*stride:], x[r], x[r+1])
 		}
 		dst, m = dst[c:], m[c:]

@@ -9,7 +9,7 @@ Thank you for your interest in contributing to the SIMD library! This document p
 3. Create a feature branch: `git checkout -b feature/your-feature-name`
 4. Make your changes
 5. Run tests: `go test ./...`
-6. Run linter: `golangci-lint run`
+6. Run linter: `task lint`
 7. Commit your changes with a descriptive message
 8. Push to your fork and submit a pull request
 
@@ -19,6 +19,7 @@ Thank you for your interest in contributing to the SIMD library! This document p
 
 - Go 1.26 or later
 - golangci-lint (for linting)
+- [Task](https://taskfile.dev) (for `task lint`)
 
 ### Building and Testing
 
@@ -33,8 +34,8 @@ go test -v ./...
 go test ./f64 -bench=. -benchmem
 go test ./f32 -bench=. -benchmem
 
-# Run linter
-golangci-lint run
+# Run linter for amd64, arm64, arm and 386, as CI does
+task lint
 
 # Differential fuzzing: each SIMD path is fuzzed against a reference
 # (`*/fuzz_test.go`). The seed corpus runs as part of `go test ./...`; to actively

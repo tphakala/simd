@@ -66,14 +66,18 @@ var gainShifts = []struct{ pre, post int }{
 	{0, 0}, {0, 1}, {5, 2}, {9, 12}, {30, 15}, {31, 0}, {0, 31}, {31, 31},
 }
 
-// TestGainQ31 sweeps every tier-3 length against both the pure-Go reference and
+// TestGainQ31 runs the sweep through the dispatcher.
+func TestGainQ31(t *testing.T) {
+	checkGainQ31(t, GainQ31)
+}
+
+// checkGainQ31 sweeps every tier-3 length against both the pure-Go reference and
 // the arbitrary-precision oracle across the gain and shift matrices, so a fault
 // cannot hide by agreeing with the reference alone. MinInt32 rides index 0 and
 // MaxInt32 the last index so the wraps are exercised at every length and in the
 // tail.
-//
-//nolint:dupl // The dispatched/AVX2/NEON parity sweeps are intentionally identical bar the entry point under test.
-func TestGainQ31(t *testing.T) {
+func checkGainQ31(t *testing.T, gainQ31 func(dst, a []int32, gain int32, preShift, postShift int)) {
+	t.Helper()
 	gains := []int32{math.MinInt32, math.MaxInt32, 1, -1, 0x40000000, 0x2BADF00D}
 	for _, n := range tier3Lengths {
 		a := genI32(n, 51)
@@ -85,14 +89,14 @@ func TestGainQ31(t *testing.T) {
 			for _, s := range gainShifts {
 				dst := make([]int32, n)
 				ref := make([]int32, n)
-				GainQ31(dst, a, g, s.pre, s.post)
+				gainQ31(dst, a, g, s.pre, s.post)
 				gainQ31Go(ref, a, g, s.pre, s.post)
 				for i := range dst {
 					if dst[i] != ref[i] {
-						t.Fatalf("GainQ31 n=%d g=%d pre=%d post=%d: dst[%d] = %d, want %d (reference)", n, g, s.pre, s.post, i, dst[i], ref[i])
+						t.Fatalf("n=%d g=%d pre=%d post=%d: dst[%d] = %d, want %d (reference)", n, g, s.pre, s.post, i, dst[i], ref[i])
 					}
 					if want := gainQ31Oracle(a[i], g, s.pre, s.post); dst[i] != want {
-						t.Fatalf("GainQ31 n=%d g=%d pre=%d post=%d: dst[%d] = %d, want %d (oracle)", n, g, s.pre, s.post, i, dst[i], want)
+						t.Fatalf("n=%d g=%d pre=%d post=%d: dst[%d] = %d, want %d (oracle)", n, g, s.pre, s.post, i, dst[i], want)
 					}
 				}
 			}
