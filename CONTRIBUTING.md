@@ -34,7 +34,7 @@ go test -v ./...
 go test ./f64 -bench=. -benchmem
 go test ./f32 -bench=. -benchmem
 
-# Run linter for amd64, arm64, arm and 386, as CI does
+# Run linter for every target that CI lints
 task lint
 
 # Differential fuzzing: each SIMD path is fuzzed against a reference

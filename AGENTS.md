@@ -266,5 +266,5 @@ VEX form is `VMOVQ`; `VMOVD` moves 32 bits.
   (`internal/stoptest`).
 - `golangci-lint run ./...` runs with `new: false` (lints the whole tree), so
   dupl/goconst/mnd/modernize all apply to new code. It reads only the files that the
-  target builds, so CI also runs it with `GOARCH` set to arm64, arm and 386, as `task lint` does.
+  target builds, so CI runs it once per target, as `task lint` does.
 - Issues are tracked on GitHub (this repo), not elsewhere.
