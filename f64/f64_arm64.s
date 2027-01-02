@@ -1107,7 +1107,7 @@ cubic_neon_done:
 
 // func sigmoidNEON64(dst, src []float64)
 // Computes accurate sigmoid: sigmoid(x) = 1 / (1 + e^(-x)).
-// Uses the same exp range reduction + degree-5 polynomial core as tanhNEON64,
+// Uses the same exp range reduction + degree-5 polynomial core as expNEON64,
 // replacing the previous fast rational approximation (0.5 + 0.5*x/(1+|x|)),
 // which was far less accurate than the f32 kernel. Inputs are clamped via
 // z = -x in [-709, 709] so the 2^k reconstruction stays in range.
@@ -1305,8 +1305,12 @@ relu64_neon_done:
     RET
 
 // func tanhNEON64(dst, src []float64)
-// Computes accurate tanh: tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-// Uses range reduction and polynomial approximation for exp.
+// Computes tanh(x) = E / (E + 2) with E = e^(2x) - 1. Range reduction gives 2x = k*ln2 + r, and
+// E = 2^k*q - (1 - 2^k), where the polynomial q = e^r - 1 has no constant term. So nothing
+// cancels for a small x, where k = 0 and E = q.
+// Two steps keep the sign of a zero: k goes through an integer, which has no -0, so that
+// r = -0 - (+0) = -0, and 1 - 2^k is subtracted, because adding 2^k - 1 = +0 would give +0.
+// c4 is not 1/24, because with this value the largest relative error is 1.1e-6 and not 9.2e-6.
 TEXT ·tanhNEON64(SB), NOSPLIT, $0-48
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R3
@@ -1332,7 +1336,7 @@ TEXT ·tanhNEON64(SB), NOSPLIT, $0-48
     FMOVD $1.0, F22
     VDUP V22.D[0], V22.D2             // V22 = 1.0
 
-    // Polynomial coefficients: c2=0.5, c3=1/6, c4=1/24, c5=1/120
+    // Polynomial coefficients: c2=0.5, c3=1/6, c4, c5=1/120
     FMOVD $0.5, F23
     VDUP V23.D[0], V23.D2             // V23 = c2 = 0.5
 
@@ -1341,17 +1345,17 @@ TEXT ·tanhNEON64(SB), NOSPLIT, $0-48
     VMOV R10, V24.D[0]
     VDUP V24.D[0], V24.D2             // V24 = c3 = 1/6
 
-    // c4 = 1/24 = 0x3FA5555555555555
-    MOVD $0x3FA5555555555555, R10
+    // c4 = 0.0418063 = 0x3FA567A2A6889565
+    MOVD $0x3FA567A2A6889565, R10
     VMOV R10, V25.D[0]
-    VDUP V25.D[0], V25.D2             // V25 = c4 = 1/24
+    VDUP V25.D[0], V25.D2             // V25 = c4
 
     // c5 = 1/120 = 0x3F81111111111111
     MOVD $0x3F81111111111111, R10
     VMOV R10, V26.D[0]
     VDUP V26.D[0], V26.D2             // V26 = c5 = 1/120
 
-    // Clamp thresholds for -2x: ±20.0 (tanh saturates at ~±10)
+    // Clamp thresholds for 2x: ±20.0 (tanh saturates at ~±10)
     // 20.0 = 0x4034000000000000
     MOVD $0x4034000000000000, R10
     VMOV R10, V27.D[0]
@@ -1369,21 +1373,20 @@ TEXT ·tanhNEON64(SB), NOSPLIT, $0-48
 tanh64_neon_loop2:
     VLD1.P 16(R1), [V0.D2]            // V0 = x
 
-    // Compute -2x: negate then multiply by 2
-    WORD $0x6EE0F800                  // FNEG V0.2D, V0.2D           V0 = -x
-    WORD $0x6E73DC00                  // FMUL V0.2D, V0.2D, V19.2D   V0 = -2x
+    WORD $0x4E60D400                  // FADD V0.2D, V0.2D, V0.2D    V0 = 2x
 
-    // Clamp -2x to [-20, 20]
+    // Clamp 2x to [-20, 20]
     WORD $0x4EFBF400                  // FMIN V0.2D, V0.2D, V27.2D   clamp upper to 20
     WORD $0x4E7CF400                  // FMAX V0.2D, V0.2D, V28.2D   clamp lower to -20
 
-    // Range reduction: k = round(-2x * log2e), r = -2x - k * ln2
-    WORD $0x6E74DC01                  // FMUL V1.2D, V0.2D, V20.2D   V1 = -2x * log2e
-    WORD $0x4E618822                  // FRINTN V2.2D, V1.2D         V2 = k = round(V1)
+    // Range reduction: k = round(2x * log2e), r = 2x - k * ln2
+    WORD $0x6E74DC01                  // FMUL V1.2D, V0.2D, V20.2D   V1 = 2x * log2e
+    WORD $0x4E61A821                  // FCVTNS V1.2D, V1.2D         V1 = int(k)
+    WORD $0x4E61D822                  // SCVTF V2.2D, V1.2D          V2 = k
     WORD $0x6E75DC44                  // FMUL V4.2D, V2.2D, V21.2D   V4 = k * ln2
-    WORD $0x4EE4D403                  // FSUB V3.2D, V0.2D, V4.2D    V3 = r = -2x - k * ln2
+    WORD $0x4EE4D403                  // FSUB V3.2D, V0.2D, V4.2D    V3 = r = 2x - k * ln2
 
-    // Polynomial: exp(r) ≈ 1 + r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
+    // Polynomial: q = exp(r) - 1 ≈ r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
     // Horner's method
     WORD $0x6E7ADC64                  // FMUL V4.2D, V3.2D, V26.2D   V4 = r * c5
     WORD $0x4E79D484                  // FADD V4.2D, V4.2D, V25.2D   V4 = c4 + r*c5
@@ -1393,19 +1396,17 @@ tanh64_neon_loop2:
     WORD $0x4E77D484                  // FADD V4.2D, V4.2D, V23.2D   V4 = c2 + r*(...)
     WORD $0x6E63DC84                  // FMUL V4.2D, V4.2D, V3.2D    V4 = r*(c2 + ...)
     WORD $0x4E76D484                  // FADD V4.2D, V4.2D, V22.2D   V4 = 1 + r*(...)
-    WORD $0x6E63DC84                  // FMUL V4.2D, V4.2D, V3.2D    V4 = r*(1 + ...)
-    WORD $0x4E76D484                  // FADD V4.2D, V4.2D, V22.2D   V4 = exp(r)
+    WORD $0x6E63DC84                  // FMUL V4.2D, V4.2D, V3.2D    V4 = q = r*(1 + ...)
 
-    // Reconstruct: exp(-2x) = exp(r) * 2^k
-    // For float64: shift by 52 bits (mantissa size), add 0x3FF0... (1.0's bits)
-    WORD $0x4EE1B841                  // FCVTZS V1.2D, V2.2D         V1 = int(k)
+    // E = 2^k*q - (1 - 2^k)
     WORD $0x4F745421                  // SHL V1.2D, V1.2D, #52       V1 = k << 52
     WORD $0x4EF68421                  // ADD V1.2D, V1.2D, V22.2D    V1 = 2^k (add 1.0's bits)
-    WORD $0x6E61DC84                  // FMUL V4.2D, V4.2D, V1.2D    V4 = e^(-2x)
+    WORD $0x6E61DC84                  // FMUL V4.2D, V4.2D, V1.2D    V4 = 2^k*q
+    WORD $0x4EE1D6C5                  // FSUB V5.2D, V22.2D, V1.2D   V5 = 1 - 2^k
+    WORD $0x4EE5D485                  // FSUB V5.2D, V4.2D, V5.2D    V5 = E
 
-    // tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-    WORD $0x4EE4D6C5                  // FSUB V5.2D, V22.2D, V4.2D   V5 = 1 - e^(-2x)
-    WORD $0x4E64D6C6                  // FADD V6.2D, V22.2D, V4.2D   V6 = 1 + e^(-2x)
+    // tanh(x) = E / (E + 2)
+    WORD $0x4E73D4A6                  // FADD V6.2D, V5.2D, V19.2D   V6 = E + 2
     WORD $0x6E66FCA0                  // FDIV V0.2D, V5.2D, V6.2D    V0 = tanh(x)
 
     VST1.P [V0.D2], 16(R0)            // store result
@@ -1420,11 +1421,7 @@ tanh64_neon_scalar:
 tanh64_neon_scalar_loop:
     // Scalar path for remaining element
     FMOVD (R1), F0                    // F0 = x
-    FNEGD F0, F0                      // F0 = -x
-
-    // Multiply by 2: -2x
-    FMOVD $2.0, F7
-    FMULD F7, F0, F0                  // F0 = -2x
+    FADDD F0, F0, F0                  // F0 = 2x
 
     // Clamp
     FMOVD $20.0, F1
@@ -1435,20 +1432,21 @@ tanh64_neon_scalar_loop:
     // Range reduction
     MOVD $0x3FF71547652B82FE, R10     // log2(e)
     FMOVD R10, F8
-    FMULD F8, F0, F1                  // F1 = -2x * log2e
-    FRINTND F1, F2                    // F2 = k = round(F1)
+    FMULD F8, F0, F1                  // F1 = 2x * log2e
+    WORD $0x5E61A821                  // FCVTNS D1, D1               F1 = int(k)
+    WORD $0x5E61D822                  // SCVTF D2, D1                F2 = k
 
     MOVD $0x3FE62E42FEFA39EF, R10     // ln(2)
     FMOVD R10, F9
     FMULD F9, F2, F3                  // F3 = k * ln2
-    FSUBD F3, F0, F0                  // F0 = r = -2x - k * ln2
+    FSUBD F3, F0, F0                  // F0 = r = 2x - k * ln2
 
     // Polynomial coefficients
     FMOVD $1.0, F10                   // c1 = 1.0
     FMOVD $0.5, F11                   // c2 = 0.5
     MOVD $0x3FC5555555555555, R10     // c3 = 1/6
     FMOVD R10, F12
-    MOVD $0x3FA5555555555555, R10     // c4 = 1/24
+    MOVD $0x3FA567A2A6889565, R10     // c4
     FMOVD R10, F13
     MOVD $0x3F81111111111111, R10     // c5 = 1/120
     FMOVD R10, F14
@@ -1462,20 +1460,17 @@ tanh64_neon_scalar_loop:
     FADDD F11, F4, F4                 // F4 = c2 + r*(...)
     FMULD F0, F4, F4
     FADDD F10, F4, F4                 // F4 = 1 + r*(...)
-    FMULD F0, F4, F4
-    FADDD F10, F4, F4                 // F4 = exp(r)
+    FMULD F0, F4, F4                  // F4 = q = exp(r) - 1
 
-    // Reconstruct 2^k (float64: shift by 52, add 0x3FF0000000000000)
-    FCVTZSD F2, R10
-    LSL $52, R10, R10
-    MOVD $0x3FF0000000000000, R11
-    ADD R11, R10, R10
-    FMOVD R10, F5
-    FMULD F5, F4, F4                  // F4 = e^(-2x)
+    // E = 2^k*q - (1 - 2^k)
+    WORD $0x5F745421                  // SHL D1, D1, #52             F1 = k << 52
+    WORD $0x5EF68421                  // ADD D1, D1, D22             F1 = 2^k
+    FMULD F1, F4, F4                  // F4 = 2^k*q
+    FSUBD F1, F10, F5                 // F5 = 1 - 2^k
+    FSUBD F5, F4, F5                  // F5 = E
 
-    // tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-    FSUBD F4, F10, F5                 // F5 = 1 - e^(-2x)
-    FADDD F4, F10, F6                 // F6 = 1 + e^(-2x)
+    // tanh(x) = E / (E + 2)
+    FADDD F19, F5, F6                 // F6 = E + 2
     FDIVD F6, F5, F0                  // F0 = tanh(x)
 
     FMOVD F0, (R0)                    // store result
@@ -1489,8 +1484,7 @@ tanh64_neon_done:
     RET
 
 // func expNEON64(dst, src []float64)
-// Computes e^x using range reduction and a degree-5 polynomial, the same exp
-// core as tanhNEON64 but without the -2x scaling and the tanh wrap. Inputs are
+// Computes e^x using range reduction and a degree-5 polynomial. Inputs are
 // clamped to [-709, 709] to match the pure-Go fallback: results stay finite
 // and large-negative inputs underflow to 0. Processes 2 elements per iteration.
 TEXT ·expNEON64(SB), NOSPLIT, $0-48

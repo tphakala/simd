@@ -4213,6 +4213,17 @@ DATA tanh32_two<>+0x18(SB)/4, $0x40000000
 DATA tanh32_two<>+0x1c(SB)/4, $0x40000000
 GLOBL tanh32_two<>(SB), RODATA|NOPTR, $32
 
+// The c4 of Tanh is not 1/24, because with this value its largest relative error is 1.3e-6 and not 9.3e-6.
+DATA tanh32_c4<>+0x00(SB)/4, $0x3d2b3d15  // 0.0418063
+DATA tanh32_c4<>+0x04(SB)/4, $0x3d2b3d15
+DATA tanh32_c4<>+0x08(SB)/4, $0x3d2b3d15
+DATA tanh32_c4<>+0x0c(SB)/4, $0x3d2b3d15
+DATA tanh32_c4<>+0x10(SB)/4, $0x3d2b3d15
+DATA tanh32_c4<>+0x14(SB)/4, $0x3d2b3d15
+DATA tanh32_c4<>+0x18(SB)/4, $0x3d2b3d15
+DATA tanh32_c4<>+0x1c(SB)/4, $0x3d2b3d15
+GLOBL tanh32_c4<>(SB), RODATA|NOPTR, $32
+
 DATA tanh32_clamp_hi<>+0x00(SB)/4, $0x41a00000  // 20.0
 DATA tanh32_clamp_hi<>+0x04(SB)/4, $0x41a00000
 DATA tanh32_clamp_hi<>+0x08(SB)/4, $0x41a00000
@@ -4602,8 +4613,11 @@ relu32_done:
     RET
 
 // func tanhAVX(dst, src []float32)
-// Computes accurate tanh: tanh(x) = (1 - e^(-2x)) / (1 + e^(-2x))
-// Uses range reduction and polynomial approximation for exp.
+// Computes tanh(x) = E / (E + 2) with E = e^(2x) - 1. Range reduction gives 2x = k*ln2 + r, and
+// E = 2^k*q - (1 - 2^k), where the polynomial q = e^r - 1 has no constant term. So nothing
+// cancels for a small x, where k = 0 and E = q.
+// Two steps keep the sign of a zero: k goes through an integer, which has no -0, so that
+// r = -0 - (+0) = -0, and 1 - 2^k is subtracted, because adding 2^k - 1 = +0 would give +0.
 TEXT ·tanhAVX(SB), NOSPLIT, $0-48
     MOVQ dst_base+0(FP), DX
     MOVQ dst_len+8(FP), CX
@@ -4616,7 +4630,7 @@ TEXT ·tanhAVX(SB), NOSPLIT, $0-48
     VMOVUPS exp_one<>(SB), Y11          // Y11 = 1.0
     VMOVUPS exp_c2<>(SB), Y12           // Y12 = c2 = 0.5
     VMOVUPS exp_c3<>(SB), Y13           // Y13 = c3 = 1/6
-    VMOVUPS exp_c4<>(SB), Y14           // Y14 = c4 = 1/24
+    VMOVUPS tanh32_c4<>(SB), Y14        // Y14 = c4
     VMOVUPS exp_c5<>(SB), Y15           // Y15 = c5 = 1/120
 
     // Process 8 elements per iteration
@@ -4627,10 +4641,7 @@ TEXT ·tanhAVX(SB), NOSPLIT, $0-48
 tanh32_loop8:
     VMOVUPS (SI), Y0                    // Y0 = x
 
-    // Compute z = -2x
-    VXORPS Y1, Y1, Y1                   // Y1 = 0
-    VSUBPS Y0, Y1, Y0                   // Y0 = -x
-    VMULPS Y8, Y0, Y0                   // Y0 = -2x = z
+    VADDPS Y0, Y0, Y0                   // Y0 = 2x = z
 
     // Clamp z to [-20, 20]. z is the second source, which Go writes first, because
     // VMINPS and VMAXPS return that one for a NaN.
@@ -4641,11 +4652,12 @@ tanh32_loop8:
 
     // Range reduction: k = round(z * log2e), r = z - k * ln2
     VMULPS Y9, Y0, Y1                   // Y1 = z * log2e
-    VROUNDPS $0, Y1, Y2                 // Y2 = k = round(Y1) (nearest)
+    VCVTPS2DQ Y1, Y5                    // Y5 = int32(k) (nearest)
+    VCVTDQ2PS Y5, Y2                    // Y2 = k
     VMULPS Y10, Y2, Y3                  // Y3 = k * ln2
     VSUBPS Y3, Y0, Y3                   // Y3 = r = z - k * ln2
 
-    // Polynomial: exp(r) ≈ 1 + r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
+    // Polynomial: q = exp(r) - 1 ≈ r*(1 + r*(c2 + r*(c3 + r*(c4 + r*c5))))
     // Horner's method
     VMULPS Y3, Y15, Y4                  // Y4 = r * c5
     VADDPS Y14, Y4, Y4                  // Y4 = c4 + r*c5
@@ -4655,20 +4667,18 @@ tanh32_loop8:
     VADDPS Y12, Y4, Y4                  // Y4 = c2 + r*(...)
     VMULPS Y3, Y4, Y4                   // Y4 = r*(c2 + ...)
     VADDPS Y11, Y4, Y4                  // Y4 = 1 + r*(...)
-    VMULPS Y3, Y4, Y4                   // Y4 = r*(1 + ...)
-    VADDPS Y11, Y4, Y4                  // Y4 = exp(r)
+    VMULPS Y3, Y4, Y4                   // Y4 = q = r*(1 + ...)
 
-    // Reconstruct exp(z) = exp(r) * 2^k
-    // For float32: convert k to int, shift left by 23, add to 1.0's bits
-    VCVTTPS2DQ Y2, Y5                   // Y5 = int32(k)
+    // E = 2^k*q - (1 - 2^k)
     VPSLLD $23, Y5, Y5                  // Y5 = k << 23
     VPADDD Y11, Y5, Y5                  // Y5 = 2^k (add 1.0's bit pattern)
-    VMULPS Y5, Y4, Y4                   // Y4 = exp(z) = exp(-2x)
+    VMULPS Y5, Y4, Y4                   // Y4 = 2^k*q
+    VSUBPS Y5, Y11, Y5                  // Y5 = 1 - 2^k
+    VSUBPS Y5, Y4, Y4                   // Y4 = E
 
-    // tanh(x) = (1 - exp(-2x)) / (1 + exp(-2x))
-    VSUBPS Y4, Y11, Y5                  // Y5 = 1 - exp(-2x)
-    VADDPS Y4, Y11, Y6                  // Y6 = 1 + exp(-2x)
-    VDIVPS Y6, Y5, Y0                   // Y0 = tanh(x)
+    // tanh(x) = E / (E + 2)
+    VADDPS Y8, Y4, Y6                   // Y6 = E + 2
+    VDIVPS Y6, Y4, Y0                   // Y0 = tanh(x)
 
     VMOVUPS Y0, (DX)                    // store result
     ADDQ $32, SI
@@ -4684,10 +4694,7 @@ tanh32_scalar:
     // Scalar path for remaining elements
     VMOVSS (SI), X0                     // X0 = x
 
-    // z = -2x
-    VXORPS X1, X1, X1
-    VSUBSS X0, X1, X0                   // X0 = -x
-    VMULSS X8, X0, X0                   // X0 = -2x
+    VADDSS X0, X0, X0                   // X0 = 2x = z
 
     // Clamp to [-20, 20]
     MOVL $0x41a00000, AX                // 20.0
@@ -4699,7 +4706,8 @@ tanh32_scalar:
 
     // Range reduction
     VMULSS X9, X0, X1                   // X1 = z * log2e
-    VROUNDSS $0, X1, X1, X2             // X2 = k = round(X1)
+    VCVTPS2DQ X1, X5                    // X5 = int32(k) (nearest)
+    VCVTDQ2PS X5, X2                    // X2 = k
     VMULSS X10, X2, X3                  // X3 = k * ln2
     VSUBSS X3, X0, X3                   // X3 = r = z - k * ln2
 
@@ -4712,21 +4720,18 @@ tanh32_scalar:
     VADDSS X12, X4, X4
     VMULSS X3, X4, X4
     VADDSS X11, X4, X4
-    VMULSS X3, X4, X4
-    VADDSS X11, X4, X4                  // X4 = exp(r)
+    VMULSS X3, X4, X4                   // X4 = q = exp(r) - 1
 
-    // Reconstruct 2^k
-    VCVTTSS2SI X2, AX                   // AX = int32(k)
-    SHLL $23, AX                        // AX = k << 23
-    MOVL $0x3f800000, BX                // 1.0's bits
-    ADDL BX, AX                         // AX = 2^k bits
-    VMOVD AX, X5
-    VMULSS X5, X4, X4                   // X4 = exp(-2x)
+    // E = 2^k*q - (1 - 2^k)
+    VPSLLD $23, X5, X5                  // X5 = k << 23
+    VPADDD X11, X5, X5                  // X5 = 2^k
+    VMULSS X5, X4, X4                   // X4 = 2^k*q
+    VSUBSS X5, X11, X5                  // X5 = 1 - 2^k
+    VSUBSS X5, X4, X4                   // X4 = E
 
-    // tanh = (1 - exp) / (1 + exp)
-    VSUBSS X4, X11, X5                  // X5 = 1 - exp
-    VADDSS X4, X11, X6                  // X6 = 1 + exp
-    VDIVSS X6, X5, X0                   // X0 = tanh
+    // tanh = E / (E + 2)
+    VADDSS X8, X4, X6                   // X6 = E + 2
+    VDIVSS X6, X4, X0                   // X0 = tanh
 
     VMOVSS X0, (DX)
     ADDQ $4, SI
