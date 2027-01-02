@@ -21,8 +21,9 @@ func TestRoutes(t *testing.T) {
 		streams[i], outs[i] = x[:16], make([]float64, 16)
 	}
 	rows, kernels := [][]float64{x[:64], x[:64], x[:64], x[:64], x[:64], x[:64], x[:64], x[:64]}, make([][]float64, 1)
-	const vecMatRows = 3<<15/32 - 2 // two rows more make a matrix of 32 columns large enough for row pairs
-	m, i32, widths, scales := make([]float64, 18*11000), make([]int32, 64), make([]int, 1), []float64{1}
+	const vecMatRows = 3<<15/32 - 2     // two rows more make a matrix of 32 columns large enough for row pairs
+	const vecMatCols8Rows = 3 << 15 / 8 // and so many make one of 8 columns large enough
+	m, i32, widths, scales := make([]float64, 18*vecMatCols8Rows), make([]int32, 64), make([]int, 1), []float64{1}
 	dft, _ := NewDFTPlan(128)
 	spec := make([]complex128, 64)
 	forTiers(t, func(t *testing.T) {
@@ -106,9 +107,9 @@ func TestRoutes(t *testing.T) {
 		steptest.Check(t, "QuantizePow34Bands", "SSE2 2 quantizePow34BandsSSE2, SSE2 1 quantizePow34BandsSSE2", "NEON 2 quantizePow34BandsNEON, NEON 1 quantizePow34BandsNEON", func(n int) { widths[0] = n; QuantizePow34Bands(i32[:n], x[:n], widths, scales, 0.4054, 8191) })
 		steptest.Check(t, "Autocorrelate, samples", "AVX 8 autocorrStep4AVX", "NEON 9 autocorrStepNEON", func(n int) { Autocorrelate(dst[:4], x[:n], 3) })
 		steptest.Check(t, "Autocorrelate, lags", "AVX 17 autocorrStep16AVX autocorrStep4AVX, AVX 5 autocorrStep16AVX, AVX 1 autocorrStep4AVX", "NEON 11 autocorrStepNEON, NEON 9 autocorrStepNEON, NEON 5 autocorrStepNEON, NEON 3 autocorrStepNEON, NEON 1 autocorrStepNEON", func(n int) { Autocorrelate(dst[:n], x[:32], n-1) })
-		steptest.Check(t, "VecMat", "AVX 49 vecMatBlock32AVX, AVX 37 vecMatBlock32AVX vecMatBlock16AVX, AVX 33 vecMatBlock32AVX vecMatBlock4AVX, AVX 32 vecMatBlock32AVX, AVX 21 vecMatBlock16AVX, AVX 17 vecMatBlock16AVX vecMatBlock4AVX, AVX 16 vecMatBlock16AVX, AVX 4 vecMatBlock4AVX", "NEON 21 vecMatBlock16NEON, NEON 17 vecMatBlock16NEON vecMatBlock4NEON, NEON 16 vecMatBlock16NEON, NEON 4 vecMatBlock4NEON, NEON 2 vecMatBlock2NEON", func(n int) { VecMat(dst[:n], x[:2], m[:2*n], n) })
+		steptest.Check(t, "VecMat", "AVX 49 vecMatBlock32AVX, AVX 41 vecMatBlock32AVX vecMatBlock16AVX, AVX 37 vecMatBlock32AVX vecMatBlock8AVX, AVX 33 vecMatBlock32AVX vecMatBlock4AVX, AVX 32 vecMatBlock32AVX, AVX 25 vecMatBlock16AVX, AVX 21 vecMatBlock16AVX vecMatBlock8AVX, AVX 17 vecMatBlock16AVX vecMatBlock4AVX, AVX 16 vecMatBlock16AVX, AVX 13 vecMatBlock8AVX, AVX 9 vecMatBlock8AVX vecMatBlock4AVX, AVX 8 vecMatBlock8AVX, AVX 4 vecMatBlock4AVX", "NEON 25 vecMatBlock16NEON, NEON 21 vecMatBlock16NEON vecMatBlock8NEON, NEON 17 vecMatBlock16NEON vecMatBlock4NEON, NEON 16 vecMatBlock16NEON, NEON 13 vecMatBlock8NEON, NEON 9 vecMatBlock8NEON vecMatBlock4NEON, NEON 8 vecMatBlock8NEON, NEON 4 vecMatBlock4NEON, NEON 2 vecMatBlock2NEON", func(n int) { VecMat(dst[:n], x[:2], m[:2*n], n) })
 		steptest.Check(t, "VecMat, long, rows", "", "NEON 2 vecMatBlock16NEON vecMatRowPair vecMatRowPairNEON, NEON 1 vecMatBlock16NEON", func(n int) { VecMat(dst[:32], x[:vecMatRows+n], m, 32) })
-		steptest.Check(t, "VecMat, long, columns", "", "NEON 17 vecMatBlock16NEON vecMatBlock4NEON vecMatRowPair vecMatRowPairNEON, NEON 16 vecMatBlock16NEON, NEON 10 vecMatBlock4NEON vecMatRowPair vecMatRowPairNEON, NEON 9 vecMatBlock4NEON vecMatRowPair vecMatRowPairNEON, NEON 4 vecMatBlock4NEON, NEON 2 vecMatBlock2NEON", func(n int) { VecMat(dst[:n], x[:11000], m, n) })
+		steptest.Check(t, "VecMat, long, columns", "", "NEON 17 vecMatBlock16NEON vecMatBlock4NEON vecMatRowPair vecMatRowPairNEON, NEON 16 vecMatBlock16NEON, NEON 13 vecMatBlock8NEON vecMatRowPair vecMatRowPairNEON, NEON 10 vecMatBlock8NEON vecMatBlock4NEON vecMatRowPair vecMatRowPairNEON, NEON 9 vecMatBlock8NEON vecMatBlock4NEON vecMatRowPair vecMatRowPairNEON, NEON 8 vecMatBlock8NEON, NEON 4 vecMatBlock4NEON, NEON 2 vecMatBlock2NEON", func(n int) { VecMat(dst[:n], x[:vecMatCols8Rows], m, n) })
 		steptest.Check(t, "DFTPlan.Forward, 2<<2n", "AVXFMA 2 butterflyComplexStage4AVX butterflyComplexStageAVX, AVX 1 butterflyComplexStageAVX, SSE2 1 butterflyComplexStageSSE2", "NEON 1 butterflyComplexStage4NEON butterflyComplexStageNEON", func(n int) { dft.Forward(re[:2<<(2*n)], im[:2<<(2*n)]) })
 		plans := map[int]*STFTPlan{}
 		steptest.Check(t, "STFTPlan.IRFFT, 8<<n", "AVX2 2 butterflyComplexStage4AVX realFFTUnpackAVX scaleAVX interleave2AVX, AVXFMA 2 butterflyComplexStage4AVX scaleAVX interleave2AVX, AVX 2 scaleAVX interleave2AVX, SSE2 2 scaleSSE2 interleave2SSE2, AVX 1 butterflyComplexStageAVX, SSE2 1 butterflyComplexStageSSE2", "NEON 2 butterflyComplexStage4NEON realFFTUnpackNEON scaleNEON interleave2NEON, NEON 1 butterflyComplexStage4NEON butterflyComplexStageNEON", func(n int) {

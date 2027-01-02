@@ -1260,6 +1260,7 @@ func int32ToFloat64MulSSE2(dst []float64, src []int32, b []float64)
 // VecMat block widths: columns per AVX kernel call.
 const (
 	vecMatBlock4  = 4
+	vecMatBlock8  = 8
 	vecMatBlock16 = 16
 	vecMatBlock32 = 32
 )
@@ -1291,47 +1292,55 @@ func vecMatLong(dst, x, m []float64, stride int) {
 	vecMatPart(dst, x, m, stride)
 }
 
-// vecMatAVX covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one
-// starting at len(dst)-w so it overlaps its predecessor. With w = 16 or 32, a tail that fits a
-// narrower block takes one of those instead, which costs less, and leaves a multiple of w
-// columns for the others. A column covered twice is recomputed to the same bits. It requires
-// len(dst) >= vecMatBlock4 and len(x) >= 1.
+// vecMatAVX covers the columns with blocks of the widest kernel that fits, and those left over with one block
+// of the narrowest kernel that holds them. That block ends at the last column. Columns it shares with the
+// block in front of it are recomputed to the same bits. The cases are written out because one loop for all
+// widths is slower for few columns. It requires len(dst) >= vecMatBlock4 and len(x) >= 1.
 func vecMatAVX(dst, x, m []float64, stride int) {
-	w := vecMatBlock4
-	switch c := len(dst); {
+	c := len(dst)
+	switch {
 	case c >= vecMatBlock32:
-		w = vecMatBlock32
+		vecMatBlock32AVX(dst, x, m, stride)
+		if c == vecMatBlock32 {
+			return // a single block skips the tests below
+		}
+		for c0 := vecMatBlock32; c0+vecMatBlock32 <= c; c0 += vecMatBlock32 {
+			vecMatBlock32AVX(dst[c0:], x, m[c0:], stride)
+		}
 		switch tail := c % vecMatBlock32; {
 		case tail == 0:
 		case tail <= vecMatBlock4:
 			vecMatBlock4AVX(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
-			dst = dst[:c-tail]
+		case tail <= vecMatBlock8:
+			vecMatBlock8AVX(dst[c-vecMatBlock8:], x, m[c-vecMatBlock8:], stride)
 		case tail <= vecMatBlock16:
 			vecMatBlock16AVX(dst[c-vecMatBlock16:], x, m[c-vecMatBlock16:], stride)
-			dst = dst[:c-tail]
+		default:
+			vecMatBlock32AVX(dst[c-vecMatBlock32:], x, m[c-vecMatBlock32:], stride)
 		}
 	case c >= vecMatBlock16:
-		w = vecMatBlock16
-		if tail := c % vecMatBlock16; tail > 0 && tail <= vecMatBlock4 {
+		switch {
+		case c > vecMatBlock16+vecMatBlock8:
+			vecMatBlock16AVX(dst[c-vecMatBlock16:], x, m[c-vecMatBlock16:], stride)
+		case c > vecMatBlock16+vecMatBlock4:
+			vecMatBlock8AVX(dst[c-vecMatBlock8:], x, m[c-vecMatBlock8:], stride)
+		case c > vecMatBlock16:
 			vecMatBlock4AVX(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
-			dst = dst[:c-tail]
 		}
-	}
-	last := len(dst) - w
-	for c0 := 0; ; c0 += w {
-		c0 = min(c0, last)
-		d, mm := dst[c0:c0+w], m[c0:]
-		switch w {
-		case vecMatBlock32:
-			vecMatBlock32AVX(d, x, mm, stride)
-		case vecMatBlock16:
-			vecMatBlock16AVX(d, x, mm, stride)
-		default:
-			vecMatBlock4AVX(d, x, mm, stride)
+		vecMatBlock16AVX(dst, x, m, stride)
+	case c >= vecMatBlock8:
+		switch {
+		case c > vecMatBlock8+vecMatBlock4:
+			vecMatBlock8AVX(dst[c-vecMatBlock8:], x, m[c-vecMatBlock8:], stride)
+		case c > vecMatBlock8:
+			vecMatBlock4AVX(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
 		}
-		if c0 == last {
-			return
+		vecMatBlock8AVX(dst, x, m, stride)
+	default:
+		if c > vecMatBlock4 {
+			vecMatBlock4AVX(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
 		}
+		vecMatBlock4AVX(dst, x, m, stride)
 	}
 }
 
@@ -1344,6 +1353,11 @@ func vecMatBlock32AVX(dst, x, m []float64, stride int)
 //
 //go:noescape
 func vecMatBlock16AVX(dst, x, m []float64, stride int)
+
+// vecMatBlock8AVX computes dst[0:8] of VecMat with two YMM accumulators.
+//
+//go:noescape
+func vecMatBlock8AVX(dst, x, m []float64, stride int)
 
 // vecMatBlock4AVX computes dst[0:4] of VecMat with one YMM accumulator.
 //

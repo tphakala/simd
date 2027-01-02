@@ -7905,6 +7905,40 @@ vecMatBlock16AVX_row:
     VZEROUPPER
     RET
 
+// func vecMatBlock8AVX(dst, x, m []float64, stride int)
+// dst[0:8] = sum over r in [0, len(x)) of x[r]*m[r*stride+0:8]. Requires len(x) >= 1,
+// len(dst) >= 8 and m covering 8 columns of every row. Lane per output column:
+// each accumulator is zeroed (+0.0), then every row adds broadcast(x[r]) times the
+// row's contiguous columns, in ascending r. Separate VMULPD and VADDPD, never a
+// VFMADD, so it runs on AVX CPUs without FMA3 and keeps the double rounding of the
+// scalar sum. The broadcast is memory-source (AVX1; the register form is AVX2).
+// MXCSR is not touched.
+TEXT ·vecMatBlock8AVX(SB), NOSPLIT, $0-80
+    MOVQ dst_base+0(FP), DI
+    MOVQ x_base+24(FP), SI
+    MOVQ x_len+32(FP), CX
+    MOVQ m_base+48(FP), DX
+    MOVQ stride+72(FP), BX
+    SHLQ $3, BX
+    VXORPD Y0, Y0, Y0
+    VXORPD Y1, Y1, Y1
+
+vecMatBlock8AVX_row:
+    VBROADCASTSD (SI), Y8
+    VMULPD 0(DX), Y8, Y9
+    VADDPD Y9, Y0, Y0
+    VMULPD 32(DX), Y8, Y10
+    VADDPD Y10, Y1, Y1
+    ADDQ $8, SI
+    ADDQ BX, DX
+    DECQ CX
+    JNZ  vecMatBlock8AVX_row
+
+    VMOVUPD Y0, 0(DI)
+    VMOVUPD Y1, 32(DI)
+    VZEROUPPER
+    RET
+
 // func vecMatBlock4AVX(dst, x, m []float64, stride int)
 // dst[0:4] = sum over r in [0, len(x)) of x[r]*m[r*stride+0:4]. Requires len(x) >= 1,
 // len(dst) >= 4 and m covering 4 columns of every row. Lane per output column:

@@ -901,18 +901,20 @@ func int32ToFloat64MulNEON(dst []float64, src []int32, b []float64)
 const (
 	vecMatBlock2  = 2
 	vecMatBlock4  = 4
+	vecMatBlock8  = 8
 	vecMatBlock16 = 16
 )
 
 // vecMatPairsFrom is the size of a matrix, in elements, from which vecMat takes row pairs. Every block goes
-// down all rows again, which is slow once the matrix does not fit the cache. The value is a compromise
-// between a Cortex-A53, A72 and A76. On these, blocks are the better choice at any size for 16 columns,
-// which take one block, and about as good on average for up to 8 columns, which take at most two.
+// down all rows again, which is slow once the matrix does not fit the cache. For 9 to 15 columns the row
+// pairs overtake the blocks at about this size on a Cortex-A53 and A72, and at several times the size on an
+// A76. On all three, blocks are the better choice at any size for 8 and 16 columns, which take one block,
+// and about as good on average for up to 7 columns, which take at most two.
 const vecMatPairsFrom = 3 << 15
 
 func vecMat(dst, x, m []float64, stride int) {
 	if hasNEON && len(dst) >= vecMatBlock2 {
-		if len(dst) > 2*vecMatBlock4 && len(dst) != vecMatBlock16 && len(dst)*len(x) >= vecMatPairsFrom {
+		if len(dst) > vecMatBlock8 && len(dst) != vecMatBlock16 && len(dst)*len(x) >= vecMatPairsFrom {
 			vecMatLong(dst, x, m, stride)
 			return
 		}
@@ -953,38 +955,50 @@ func vecMatRowPair(dst, a, b []float64, xa, xb float64) {
 //go:noescape
 func vecMatRowPairNEON(dst, a, b []float64, xa, xb float64)
 
-// vecMatNEON covers [0, len(dst)) with ceil(len(dst)/w) blocks of w columns, the last one
-// starting at len(dst)-w so it overlaps its predecessor. With w = 16, a tail of up to 4
-// columns takes one block of 4 instead, which costs less, and leaves a multiple of w columns
-// for the others. A column covered twice is recomputed to the same bits. It requires
+// vecMatNEON covers the columns with blocks of the widest kernel that fits, and those left over with one block
+// of the narrowest kernel that holds them, of at least 4 columns unless len(dst) < 4. That block ends at the
+// last column. Columns it shares with the block in front of it are recomputed to the same bits. The cases are
+// written out because one loop for all widths is slower for few columns. For 16 columns and more the block at
+// the end runs last, because running it first is slower on a Cortex-A76. It requires
 // len(dst) >= vecMatBlock2 and len(x) >= 1.
 func vecMatNEON(dst, x, m []float64, stride int) {
-	w := vecMatBlock2
-	switch c := len(dst); {
+	c := len(dst)
+	switch {
 	case c >= vecMatBlock16:
-		w = vecMatBlock16
-		if tail := c % vecMatBlock16; tail > 0 && tail <= vecMatBlock4 {
+		vecMatBlock16NEON(dst, x, m, stride)
+		if c == vecMatBlock16 {
+			return // a single block skips the tests below
+		}
+		for c0 := vecMatBlock16; c0+vecMatBlock16 <= c; c0 += vecMatBlock16 {
+			vecMatBlock16NEON(dst[c0:], x, m[c0:], stride)
+		}
+		switch tail := c % vecMatBlock16; {
+		case tail == 0:
+		case tail <= vecMatBlock4:
 			vecMatBlock4NEON(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
-			dst = dst[:c-tail]
-		}
-	case c >= vecMatBlock4:
-		w = vecMatBlock4
-	}
-	last := len(dst) - w
-	for c0 := 0; ; c0 += w {
-		c0 = min(c0, last)
-		d, mm := dst[c0:c0+w], m[c0:]
-		switch w {
-		case vecMatBlock16:
-			vecMatBlock16NEON(d, x, mm, stride)
-		case vecMatBlock4:
-			vecMatBlock4NEON(d, x, mm, stride)
+		case tail <= vecMatBlock8:
+			vecMatBlock8NEON(dst[c-vecMatBlock8:], x, m[c-vecMatBlock8:], stride)
 		default:
-			vecMatBlock2NEON(d, x, mm, stride)
+			vecMatBlock16NEON(dst[c-vecMatBlock16:], x, m[c-vecMatBlock16:], stride)
 		}
-		if c0 == last {
-			return
+	case c >= vecMatBlock8:
+		switch {
+		case c > vecMatBlock8+vecMatBlock4:
+			vecMatBlock8NEON(dst[c-vecMatBlock8:], x, m[c-vecMatBlock8:], stride)
+		case c > vecMatBlock8:
+			vecMatBlock4NEON(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
 		}
+		vecMatBlock8NEON(dst, x, m, stride)
+	case c >= vecMatBlock4:
+		if c > vecMatBlock4 {
+			vecMatBlock4NEON(dst[c-vecMatBlock4:], x, m[c-vecMatBlock4:], stride)
+		}
+		vecMatBlock4NEON(dst, x, m, stride)
+	default:
+		if c > vecMatBlock2 {
+			vecMatBlock2NEON(dst[c-vecMatBlock2:], x, m[c-vecMatBlock2:], stride)
+		}
+		vecMatBlock2NEON(dst, x, m, stride)
 	}
 }
 
@@ -992,6 +1006,11 @@ func vecMatNEON(dst, x, m []float64, stride int) {
 //
 //go:noescape
 func vecMatBlock16NEON(dst, x, m []float64, stride int)
+
+// vecMatBlock8NEON computes dst[0:8] of VecMat with four two-lane accumulators.
+//
+//go:noescape
+func vecMatBlock8NEON(dst, x, m []float64, stride int)
 
 // vecMatBlock4NEON computes dst[0:4] of VecMat with two two-lane accumulators.
 //
