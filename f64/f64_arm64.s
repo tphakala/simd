@@ -1,5 +1,6 @@
 //go:build arm64
 
+#include "go_asm.h"
 #include "textflag.h"
 
 // ARM64 NEON implementation for float64 operations
@@ -1727,10 +1728,9 @@ round_done:
 // Fused decimating valid convolution. For each output it computes the dot
 // product of signal[pos:pos+kLen] with kernel, then advances pos by factor.
 // The inner dot replicates dotProductNEON exactly (dual accumulators, 4/2/scalar
-// reduction) so results are bit-identical to a per-window DotProductUnsafe when
-// the kernel takes the NEON path (the Go dispatcher only calls this for
-// len(kernel) >= 2). Outer state lives in R9-R15; the inner dot uses R0-R4 and
-// V0-V5.
+// reduction) so results are bit-identical to a per-window DotProductUnsafe, except
+// for a NaN (see convolveValid64). Outer state lives in R9-R15; the inner dot uses
+// R0-R4 and V0-V5.
 TEXT ·convolveDecimateNEON(SB), NOSPLIT, $0-88
     MOVD dst_base+0(FP), R9
     MOVD dst_len+8(FP), R10
@@ -1803,7 +1803,7 @@ cd_neon_done:
 // window with the same 4 partial sums as dotProductNEON, added up in the same order with the same operand
 // order, so it has the same bits.
 //
-// R1 is the signal at the first output, R2 the kernel and R3 the number of taps, at least 2. The outputs
+// R1 is the signal at the first output, R2 the kernel and R3 the number of taps, at least 1. The outputs
 // come back in V16 to V19. R5 to R7, V0 to V11 and V20 to V31 are overwritten. A TEXT can use the macro
 // once, because of its labels.
 //
@@ -1988,11 +1988,13 @@ cv8_done:
 // func convolveValidMaxAbsNEON(signal, kernel []float64) float64
 //
 // The largest magnitude among the n = len(signal)-len(kernel)+1 outputs of the valid convolution. 8
-// outputs at a time come from CONVOLVE8, the 1 to 7 that are left from a loop with the sums of
-// dotProductNEON, so every output has the bits that convolveValidNEON gives it. A NaN output makes the
-// result NaN: FMAX and FMAXP pass it on, their NM forms would drop it.
+// outputs at a time come from CONVOLVE8. If 3 to 7 are left behind the blocks, one more block ends with the
+// last output and takes some of the outputs before it a second time. 1 or 2, or all outputs of a call with
+// fewer than 8, come from a loop with the sums of dotProductNEON, so every output has the bits that
+// convolveValidNEON gives it. A NaN output makes the result NaN: FMAX and FMAXP pass it on, their NM forms
+// would drop it.
 //
-// The caller guarantees len(kernel) >= 2 and len(signal) >= len(kernel), so n >= 1.
+// The caller guarantees len(kernel) >= 1 and len(signal) >= len(kernel), so n >= 1.
 TEXT ·convolveValidMaxAbsNEON(SB), NOSPLIT, $0-56
     LDP signal_base+0(FP), (R11, R10)  // R11 = &signal[pos], advances 8 bytes/output
     LDP kernel_base+24(FP), (R12, R13) // R13 = kLen
@@ -2082,11 +2084,20 @@ cvma_neon_block:
     ADD $64, R1
     SUB $1, R4
     CBNZ R4, cvma_neon_block
+    AND $7, R10                    // outputs that are left
+    CMP $const_convolveSingles, R10
+    BGT cvma_neon_overlap
     WORD $0x7e70f986             // FMAXP D6, V12.2D
     MOVD R1, R11
-    AND $7, R10
     CBNZ R10, cvma_neon_outer
     B cvma_neon_done
+
+cvma_neon_overlap:
+    SUB $8, R10                    // R10 = -(outputs to go back)
+    ADD R10<<3, R1
+    MOVD $1, R4
+    MOVD $0, R10
+    B cvma_neon_block
 
 // func autocorrStepNEON(acc, y, win *float64, n, regs int)
 // acc[j] += y[i]*win[i+j] for j in 0..2*regs-1, i ascending from 0 to n-1, n >= 1 and
@@ -5110,16 +5121,18 @@ q34neon_done:
 
 // func convolveValidNEON(dst, signal, kernel []float64)
 //
-// Valid convolution in blocks of 8 outputs, see CONVOLVE8. R0 is dst and R4 the number of blocks left.
+// Valid convolution in blocks of 8 outputs, see CONVOLVE8. R0 is dst, R4 the number of blocks left and R8 the
+// number of outputs behind them. One more block computes these. It ends with the last output, so it starts in
+// the block before it and computes some of its outputs again.
 //
-// The caller guarantees that len(dst) is a multiple of 8 and at least 8, len(kernel) >= 2 and
-// len(signal) >= len(dst)+len(kernel)-1. A block loads all of its windows before it stores.
+// The caller guarantees len(dst) >= 8, len(kernel) >= 1 and len(signal) >= len(dst)+len(kernel)-1.
 TEXT ·convolveValidNEON(SB), NOSPLIT, $0-72
     MOVD dst_base+0(FP), R0
     MOVD dst_len+8(FP), R4
     MOVD signal_base+24(FP), R1
     MOVD kernel_base+48(FP), R2
     MOVD kernel_len+56(FP), R3
+    AND $7, R4, R8
     LSR $3, R4                     // blocks of 8 outputs
 
 cv_neon_block:
@@ -5129,4 +5142,14 @@ cv_neon_block:
     ADD $64, R1
     SUB $1, R4
     CBNZ R4, cv_neon_block
+    CBZ R8, cv_neon_done
+
+    SUB $8, R8                     // R8 = -(outputs to go back)
+    ADD R8<<3, R0
+    ADD R8<<3, R1
+    MOVD $1, R4
+    MOVD $0, R8
+    B cv_neon_block
+
+cv_neon_done:
     RET

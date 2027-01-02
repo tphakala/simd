@@ -10,7 +10,7 @@ import (
 // kernel before its first transform.
 func TestRoutes(t *testing.T) {
 	const taps = 9000 // a call with so many is long from a few outputs on
-	x, y, dst, tw := make([]float64, 40000), make([]float64, taps), make([]float64, 128), make([]float64, 64)
+	x, y, dst, tw := make([]float64, 70000), make([]float64, taps), make([]float64, 128), make([]float64, 64)
 	for i := range x {
 		x[i] = float64(i%7) + 1
 	}
@@ -85,14 +85,14 @@ func TestRoutes(t *testing.T) {
 		steptest.Check(t, "DeinterleaveN, 8 streams", "AVX 4 deinterleave8AVX", "", func(n int) { DeinterleaveN(outs[:8], x[:8*n]) })
 		steptest.Check(t, "DotProductBatch, length", "AVXFMA 16 dotProduct4AVX, AVXFMA 4 dotProduct4AVX, AVXFMA 1 dotProduct4AVX, SSE2 1 dotProductSSE2", "NEON 1 dotProduct4NEON", func(n int) { DotProductBatch(dst[:8], rows, y[:n]) })
 		steptest.Check(t, "DotProductBatch, rows", "AVXFMA 5 dotProduct4AVX dotProductAVX, AVXFMA 4 dotProduct4AVX, AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 5 dotProduct4NEON dotProductNEON, NEON 4 dotProduct4NEON, NEON 1 dotProductNEON", func(n int) { DotProductBatch(dst[:n], rows[:n], y[:64]) })
-		steptest.Check(t, "ConvolveValid, outputs", "AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 9 convolveValidNEON convolveDecimateNEON, NEON 8 convolveValidNEON, NEON 1 convolveDecimateNEON", func(n int) { ConvolveValid(dst[:n], x[:n+15], y[:16]) })
+		steptest.Check(t, "ConvolveValid, outputs", "AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 11 convolveValidNEON, NEON 9 convolveValidNEON convolveDecimateNEON, NEON 8 convolveValidNEON, NEON 1 convolveDecimateNEON", func(n int) { ConvolveValid(dst[:n], x[:n+15], y[:16]) })
 		steptest.Check(t, "ConvolveValid, long", "", "NEON 8 convolveValidPart convolveValidNEON, NEON 1 convolveDecimateNEON", func(n int) { ConvolveValid(dst[:n], x[:n+8999], y[:9000]) })
-		steptest.Check(t, "ConvolveValidMulti, taps", "AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 8 convolveValidNEON, NEON 2 convolveValidNEON", func(n int) { kernels[0] = y[:n]; ConvolveValidMulti(outs[:1], x[:n+7], kernels) })
-		steptest.Check(t, "ConvolveDecimate, taps", "AVXFMA 16 convolveDecimateAVX, AVXFMA 4 convolveDecimateAVX, AVXFMA 1 convolveDecimateAVX, SSE2 1 convolveDecimateSSE2", "NEON 2 convolveDecimateNEON", func(n int) { ConvolveDecimate(dst[:4], x[:n+6], y[:n], 2, 0) })
+		steptest.Check(t, "ConvolveValidMulti, taps", "AVXFMA 1 dotProductAVX, SSE2 1 dotProductSSE2", "NEON 8 convolveValidNEON, NEON 1 convolveValidNEON", func(n int) { kernels[0] = y[:n]; ConvolveValidMulti(outs[:1], x[:n+7], kernels) })
+		steptest.Check(t, "ConvolveDecimate, taps", "AVXFMA 16 convolveDecimateAVX, AVXFMA 4 convolveDecimateAVX, AVXFMA 1 convolveDecimateAVX, SSE2 1 convolveDecimateSSE2", "NEON 1 convolveDecimateNEON", func(n int) { ConvolveDecimate(dst[:4], x[:n+6], y[:n], 2, 0) })
 		steptest.Check(t, "ConvolveValidMaxAbs, outputs", "AVXFMA 1 convolveValidMaxAbsAVX, SSE2 1 convolveValidMaxAbsSSE2", "NEON 8 convolveValidMaxAbsNEON, NEON 1 convolveValidMaxAbsNEON", func(n int) { ConvolveValidMaxAbs(x[:n+15], y[:16]) })
-		steptest.Check(t, "ConvolveValidMaxAbsMulti, taps", "AVXFMA 16 convolveValidMaxAbsAVX, AVXFMA 4 convolveValidMaxAbsAVX, AVXFMA 1 convolveValidMaxAbsAVX, SSE2 1 convolveValidMaxAbsSSE2", "NEON 8 convolveValidMaxAbsNEON, NEON 2 convolveValidMaxAbsNEON", func(n int) { kernels[0] = y[:n]; ConvolveValidMaxAbsMulti(x[:n+7], kernels) })
+		steptest.Check(t, "ConvolveValidMaxAbsMulti, taps", "AVXFMA 16 convolveValidMaxAbsAVX, AVXFMA 4 convolveValidMaxAbsAVX, AVXFMA 1 convolveValidMaxAbsAVX, SSE2 1 convolveValidMaxAbsSSE2", "NEON 8 convolveValidMaxAbsNEON, NEON 1 convolveValidMaxAbsNEON", func(n int) { kernels[0] = y[:n]; ConvolveValidMaxAbsMulti(x[:n+7], kernels) })
 		steptest.Check(t, "ConvolveValidMaxAbs, long, outputs", "", "NEON 9 convolveValidMaxAbsBlocksPart convolveValidMaxAbsNEON, NEON 1 convolveValidMaxAbsNEON", func(n int) { ConvolveValidMaxAbs(x[:n+8999], y[:9000]) })
-		steptest.Check(t, "ConvolveValidMaxAbs, long, taps", "", "NEON 2 convolveValidMaxAbsBlocksPart convolveValidMaxAbsNEON", func(n int) { ConvolveValidMaxAbs(x, y[:n]) })
+		steptest.Check(t, "ConvolveValidMaxAbs, long, taps", "", "NEON 1 convolveValidMaxAbsBlocksPart convolveValidMaxAbsNEON", func(n int) { ConvolveValidMaxAbs(x, y[:n]) })
 		steptest.Check(t, "ButterflyComplex", "AVXFMA 4 butterflyComplexAVX", "NEON 2 butterflyComplexNEON", func(n int) { ButterflyComplex(dst[:n], outs[0][:n], outs[1][:n], outs[2][:n], x[:n], y[:n]) })
 		steptest.Check(t, "ButterflyComplexStage, blocks of span 1", "AVX 4 butterflyComplexStageAVX, SSE2 4 butterflyComplexStageSSE2", "NEON 2 butterflyComplexStageNEON", func(n int) { ButterflyComplexStage(re[:2*n], im[:2*n], 1, tw, tw) })
 		steptest.Check(t, "ButterflyComplexStage, one block", "AVX 4 butterflyComplexStageAVX, SSE2 4 butterflyComplexStageSSE2", "NEON 2 butterflyComplexStageNEON", func(n int) { ButterflyComplexStage(re[:2*n], im[:2*n], n, tw, tw) })
