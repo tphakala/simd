@@ -4262,11 +4262,12 @@ sigmoid32_loop8:
     VXORPS Y1, Y1, Y1                   // Y1 = 0
     VSUBPS Y0, Y1, Y0                   // Y0 = -x
 
-    // Clamp -x to [-20, 20] to prevent overflow
+    // Clamp -x to [-20, 20] to prevent overflow. -x is the second source, which Go
+    // writes first, because VMINPS and VMAXPS return that one for a NaN.
     VMOVUPS sigmoid_clamp_hi<>(SB), Y1
     VMOVUPS sigmoid_clamp_lo<>(SB), Y2
-    VMINPS Y1, Y0, Y0                   // clamp upper
-    VMAXPS Y2, Y0, Y0                   // clamp lower
+    VMINPS Y0, Y1, Y0                   // clamp upper
+    VMAXPS Y0, Y2, Y0                   // clamp lower
 
     // Range reduction: k = round(-x * log2e), r = -x - k * ln2
     // Using magic number rounding: floor(x + magic) - magic
@@ -4331,8 +4332,8 @@ sigmoid32_scalar:
     // Clamp
     VMOVSS sigmoid_clamp_hi<>(SB), X1
     VMOVSS sigmoid_clamp_lo<>(SB), X2
-    VMINSS X1, X0, X0
-    VMAXSS X2, X0, X0
+    VMINSS X0, X1, X0
+    VMAXSS X0, X2, X0
 
     // Range reduction
     VMOVSS exp_log2e<>(SB), X8
@@ -4411,11 +4412,12 @@ TEXT ·expAVX(SB), NOSPLIT, $0-48
 exp32_loop8:
     VMOVUPS (SI), Y0                    // Y0 = x
 
-    // Clamp x to [-88, 88]
+    // Clamp x to [-88, 88]. x is the second source, which Go writes first, because
+    // VMINPS and VMAXPS return that one for a NaN.
     VMOVUPS exp_clamp_hi<>(SB), Y1
     VMOVUPS exp_clamp_lo<>(SB), Y2
-    VMINPS Y1, Y0, Y0                   // clamp upper
-    VMAXPS Y2, Y0, Y0                   // clamp lower
+    VMINPS Y0, Y1, Y0                   // clamp upper
+    VMAXPS Y0, Y2, Y0                   // clamp lower
 
     // Range reduction: k = round(x * log2e), r = x - k * ln2
     VMULPS Y8, Y0, Y1                   // Y1 = x * log2e
@@ -4468,8 +4470,8 @@ exp32_scalar:
     VMOVSS (SI), X0                     // X0 = x
 
     // Clamp
-    VMINSS X6, X0, X0
-    VMAXSS X7, X0, X0
+    VMINSS X0, X6, X0
+    VMAXSS X0, X7, X0
 
     // Range reduction
     VMULSS X8, X0, X1                   // X1 = x * log2e
@@ -4630,11 +4632,12 @@ tanh32_loop8:
     VSUBPS Y0, Y1, Y0                   // Y0 = -x
     VMULPS Y8, Y0, Y0                   // Y0 = -2x = z
 
-    // Clamp z to [-20, 20]
+    // Clamp z to [-20, 20]. z is the second source, which Go writes first, because
+    // VMINPS and VMAXPS return that one for a NaN.
     VMOVUPS tanh32_clamp_hi<>(SB), Y1   // Y1 = 20.0
     VMOVUPS tanh32_clamp_lo<>(SB), Y2   // Y2 = -20.0
-    VMINPS Y1, Y0, Y0                   // Y0 = min(z, 20)
-    VMAXPS Y2, Y0, Y0                   // Y0 = max(min(z, 20), -20)
+    VMINPS Y0, Y1, Y0                   // Y0 = min(z, 20)
+    VMAXPS Y0, Y2, Y0                   // Y0 = max(min(z, 20), -20)
 
     // Range reduction: k = round(z * log2e), r = z - k * ln2
     VMULPS Y9, Y0, Y1                   // Y1 = z * log2e
@@ -4691,8 +4694,8 @@ tanh32_scalar:
     VMOVD AX, X1
     MOVL $0xc1a00000, AX                // -20.0
     VMOVD AX, X2
-    VMINSS X1, X0, X0
-    VMAXSS X2, X0, X0
+    VMINSS X0, X1, X0
+    VMAXSS X0, X2, X0
 
     // Range reduction
     VMULSS X9, X0, X1                   // X1 = z * log2e

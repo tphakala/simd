@@ -901,6 +901,10 @@ func ConvolveValidMaxAbsMulti(signal []float64, kernels [][]float64) float64 {
 // This is commonly used as an activation function in neural networks.
 // Processes min(len(dst), len(src)) elements.
 //
+// The SIMD paths have a maximum relative error of about 3e-6 from src[i] = -709 on.
+// Elsewhere math.Exp is used. Every path gives 1.2e-308, the value there, for a smaller
+// one. NaN gives NaN.
+//
 // Uses AVX2 on AMD64 (4x float64), NEON on ARM64 (2x float64). FMA is not
 // used: the kernel reconstructs 2^k with 256-bit integer ops instead.
 func Sigmoid(dst, src []float64) {
@@ -959,8 +963,12 @@ func ClampScale(dst, src []float64, minVal, maxVal, scale float64) {
 }
 
 // Tanh computes the hyperbolic tangent: dst[i] = tanh(src[i]).
-// Uses fast approximation: tanh(x) ≈ x / (1 + |x|) for |x| < 1, sign(x) for |x| >= 2.5, polynomial otherwise.
 // Processes min(len(dst), len(src)) elements.
+//
+// The SIMD paths compute (1 - e^(-2x)) / (1 + e^(-2x)) with the polynomial of Exp. Their
+// maximum absolute error is about 2e-6, so the relative error grows towards x = 0, and
+// a tiny x gives 0. From |x| = 10 on they give 1-4e-9 or -1+4e-9. Elsewhere math.Tanh is
+// used. NaN gives NaN.
 //
 // Uses AVX2 on AMD64 (4x float64), NEON on ARM64 (2x float64).
 func Tanh(dst, src []float64) {
@@ -985,7 +993,7 @@ func TanhInPlace(a []float64) {
 // The SIMD paths use range reduction plus a degree-5 polynomial, giving a
 // maximum relative error of about 3e-6. Inputs are clamped to [-709, 709] so
 // results stay finite (exp(709) is near MaxFloat64); inputs below about -709
-// underflow to 0. This matches the pure-Go fallback's clamping.
+// underflow to 0. This matches the pure-Go fallback's clamping. NaN gives NaN.
 //
 // Uses AVX2 on AMD64, NEON on ARM64 (2x float64), and falls back
 // to math.Exp otherwise.
@@ -1087,8 +1095,8 @@ func Log10Floored(dst, src []float64, floor float64) {
 // (~3e-6); overflow yields +Inf and underflow 0, as in math.Pow, but a power
 // within that error of either limit can land on the other side of it. math.Pow
 // computes each element that is zero, negative, infinite, or NaN, and all of them
-// if the slice is shorter than one vector or exp is zero or not finite. A
-// subnormal base is normalized first, because math.Pow is wrong for one on amd64.
+// if exp is zero or not finite. A subnormal base is normalized first, because
+// math.Pow is wrong for one on amd64.
 // Allocation-free and safe for concurrent use on disjoint buffers.
 func Pow(dst, src []float64, exp float64) {
 	n := min(len(dst), len(src))
@@ -1109,7 +1117,7 @@ func PowInPlace(a []float64, exp float64) {
 // PowElem raises each base to its own exponent: dst[i] = base[i]**exp[i].
 // Processes min(len(dst), len(base), len(exp)) elements; edge cases match
 // math.Pow. The kernel computes each element with a positive finite base and a
-// finite exponent, and math.Pow the others; accuracy and short slices as in Pow.
+// finite exponent, and math.Pow the others; accuracy as in Pow.
 func PowElem(dst, base, exp []float64) {
 	n := min(len(dst), len(base), len(exp))
 	if n == 0 {

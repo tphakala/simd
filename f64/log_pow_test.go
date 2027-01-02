@@ -295,7 +295,7 @@ func checkPowSpecialValues(t *testing.T, name string, pow func(dst, base, exps [
 	want := make([]float64, len(base))
 	pow(want, cleanBase, cleanExps)
 	for i, x := range base {
-		if special[i] || len(base) < 2 { // less than one vector on every CPU
+		if special[i] {
 			want[i] = math.Pow(x, exps[i])
 		}
 		if exps[i] == 0 {
@@ -356,9 +356,18 @@ func TestPowSpecialValues(t *testing.T) {
 	})
 }
 
-// TestPowSubnormalBase checks subnormal bases in slices that are too short for the kernel and in longer
-// ones. The expected values are constants because math.Pow is wrong here on amd64, see refLn64. They
-// are too small for relErrF64, which takes the absolute error below 1e-12.
+// powBoth returns what Pow and PowElem give for n times base to the power exp.
+func powBoth(base, exp float64, n int) map[string][]float64 {
+	src, exps := slices.Repeat([]float64{base}, n), slices.Repeat([]float64{exp}, n)
+	dst, elem := make([]float64, n), make([]float64, n)
+	Pow(dst, src, exp)
+	PowElem(elem, src, exps)
+	return map[string][]float64{"Pow": dst, "PowElem": elem}
+}
+
+// TestPowSubnormalBase checks subnormal bases at each tier, with the kernels and with the Go loops, in
+// slices of different lengths. The expected values are constants because math.Pow is wrong here on amd64,
+// see refLn64. They are too small for relErrF64, which takes the absolute error below 1e-12.
 func TestPowSubnormalBase(t *testing.T) {
 	tests := []struct{ base, exp, want float64 }{
 		{1e-310, 0.3, 1e-93},
@@ -373,11 +382,7 @@ func TestPowSubnormalBase(t *testing.T) {
 		t.Helper()
 		for _, tt := range tests {
 			for n := 1; n <= 9; n++ {
-				src, exps := slices.Repeat([]float64{tt.base}, n), slices.Repeat([]float64{tt.exp}, n)
-				dst, elem := make([]float64, n), make([]float64, n)
-				Pow(dst, src, tt.exp)
-				PowElem(elem, src, exps)
-				for name, got := range map[string][]float64{"Pow": dst, "PowElem": elem} {
+				for name, got := range powBoth(tt.base, tt.exp, n) {
 					for i, g := range got {
 						if g != tt.want && !(math.Abs(g/tt.want-1) <= powRelTol64) {
 							t.Errorf("%s(%g, %g) of %d elements: element %d = %g, want %g", name, tt.base, tt.exp, n, i, g, tt.want)
@@ -390,8 +395,8 @@ func TestPowSubnormalBase(t *testing.T) {
 }
 
 // TestPowSubnormalEdgeExponents checks that a subnormal base gives the bits of math.Pow for the
-// exponents that math.Pow computes without math.Log. One element is less than one vector on every
-// CPU, and the Go loop computes a slice of any length if the exponent is zero or not finite.
+// exponents that math.Pow computes without math.Log. The Go loops do that for all of them, and Pow and
+// PowElem on each tier for an exponent that is zero or not finite.
 func TestPowSubnormalEdgeExponents(t *testing.T) {
 	inf := math.Inf(1)
 	forTiers(t, func(t *testing.T) {
@@ -400,22 +405,24 @@ func TestPowSubnormalEdgeExponents(t *testing.T) {
 			for _, p := range []float64{0, 1, -1, 0.5, -0.5, 2, -2, inf, -inf, math.NaN()} {
 				want := math.Pow(x, p)
 				got := make([]float64, 1)
-				Pow(got, []float64{x}, p)
+				powGo(got, []float64{x}, p)
 				if !bitsEqF64(got[0], want) {
-					t.Errorf("Pow(%g, %g) = %g, want %g", x, p, got[0], want)
+					t.Errorf("powGo(%g, %g) = %g, want %g", x, p, got[0], want)
 				}
-				PowElem(got, []float64{x}, []float64{p})
+				powElemGo(got, []float64{x}, []float64{p})
 				if !bitsEqF64(got[0], want) {
-					t.Errorf("PowElem(%g, %g) = %g, want %g", x, p, got[0], want)
+					t.Errorf("powElemGo(%g, %g) = %g, want %g", x, p, got[0], want)
 				}
 				if p != 0 && finiteRef(p) {
 					continue
 				}
-				long := slices.Repeat([]float64{x}, 9)
-				PowInPlace(long, p)
-				for i, g := range long {
-					if !bitsEqF64(g, want) {
-						t.Errorf("PowInPlace(%g, %g) of 9 elements: element %d = %g, want %g", x, p, i, g, want)
+				for _, n := range []int{1, 9} { // without and with a scan of the bases
+					for name, got := range powBoth(x, p, n) {
+						for i, g := range got {
+							if !bitsEqF64(g, want) {
+								t.Errorf("%s(%g, %g) of %d elements: element %d = %g, want %g", name, x, p, n, i, g, want)
+							}
+						}
 					}
 				}
 			}

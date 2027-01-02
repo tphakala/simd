@@ -1087,7 +1087,7 @@ func sigmoid32(dst, src []float32) {
 	// (VCVTPS2DQ/VPSLLD/VPADDD) that do not exist on AVX1-only CPUs. Gating on
 	// AVX+FMA let AVX1+FMA parts (e.g. AMD Piledriver) reach an AVX2-only kernel
 	// and fault with SIGILL. FMA is not used here, so AVX2 alone is correct.
-	if hasAVX2 && len(dst) >= minAVXElements && len(src) >= minAVXElements {
+	if hasAVX2 {
 		sigmoidAVX(dst, src)
 		return
 	}
@@ -1123,7 +1123,7 @@ func tanh32(dst, src []float32) {
 	// (VCVTPS2DQ/VPSLLD/VPADDD) that do not exist on AVX1-only CPUs. Gating on
 	// plain AVX let AVX1 parts reach an AVX2-only kernel and fault with SIGILL.
 	// FMA is not used here, so AVX2 alone is correct.
-	if hasAVX2 && len(dst) >= minAVXElements && len(src) >= minAVXElements {
+	if hasAVX2 {
 		tanhAVX(dst, src)
 		return
 	}
@@ -1137,7 +1137,7 @@ func exp32(dst, src []float32) {
 	// Requires AVX2: the 2^k reconstruction uses 256-bit integer ops
 	// (VPSLLD/VPADDD/VCVTPS2DQ on YMM) that are not available on AVX1-only
 	// CPUs. FMA is not used, so AVX2 alone is the correct guard.
-	if hasAVX2 && len(dst) >= minAVXElements && len(src) >= minAVXElements {
+	if hasAVX2 {
 		expAVX(dst, src)
 		return
 	}
@@ -1147,15 +1147,15 @@ func exp32(dst, src []float32) {
 //go:noescape
 func expAVX(dst, src []float32)
 
-// logSIMDOK32 reports whether the AVX log/pow kernels can run: they need
-// AVX2 (YMM integer ops for the exponent extraction) and FMA (polynomial
+// logSIMDOK32 reports whether the kernels of the logarithms, Pow, PowElem and ExpE1 can
+// run: they need AVX2 (YMM integer ops for the exponent extraction) and FMA (polynomial
 // evaluation). AVX1-only or FMA-less CPUs use the accurate Go path.
-func logSIMDOK32(n int) bool {
-	return hasAVX2 && hasAVXFMA && n >= minAVXElements
+func logSIMDOK32() bool {
+	return hasAVX2 && hasAVXFMA
 }
 
 func log32(dst, src []float32) {
-	if logSIMDOK32(len(dst)) {
+	if logSIMDOK32() {
 		logAVX(dst, src, logLn2Hi32, logLn2Lo32, 1.0)
 		return
 	}
@@ -1165,7 +1165,7 @@ func log32(dst, src []float32) {
 func log2_32(dst, src []float32) {
 	// log2(x) = e + ln(m)*log2(e): the e term is exact, so no hi/lo split is
 	// needed and exact powers of two come out exact.
-	if logSIMDOK32(len(dst)) {
+	if logSIMDOK32() {
 		logAVX(dst, src, 1.0, 0.0, logLog2E32)
 		return
 	}
@@ -1173,7 +1173,7 @@ func log2_32(dst, src []float32) {
 }
 
 func log10_32(dst, src []float32) {
-	if logSIMDOK32(len(dst)) {
+	if logSIMDOK32() {
 		logAVX(dst, src, logL102Hi32, logL102Lo32, logLog10E32)
 		return
 	}
@@ -1195,6 +1195,9 @@ func log10FlooredAffineSIMD32(dst, src []float32, floor, alpha, beta, k1hi, k1lo
 
 //go:noescape
 func log10FlooredAffineAVX2(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32)
+
+// powScanMin is the number of elements that posFiniteAVX2 and allFiniteAVX2 need.
+const powScanMin = minAVXElements
 
 // The names of the kernels for the code in log_dispatch.go.
 func powSIMD32(dst, src []float32, exp float32) { powAVX(dst, src, exp) }
@@ -1218,13 +1221,17 @@ func powAVX(dst, src []float32, exp float32)
 func powElemAVX(dst, base, exp []float32)
 
 func expE1_32(dst, src []float32) {
-	// logSIMDOK32 is AVX2 (256-bit integer exponent ops) and FMA (polynomials)
-	// with n >= minAVXElements; expE1AVX2 needs all three.
-	if logSIMDOK32(len(dst)) {
+	switch {
+	case logSIMDOK32() && len(dst) >= minAVXElements:
 		expE1AVX2(dst, src)
-		return
+	case logSIMDOK32(): // too short for the kernel, so the values go through it in a block of their own
+		var block [minAVXElements]float32
+		copy(block[:], src)
+		expE1AVX2(block[:], block[:])
+		copy(dst, block[:])
+	default:
+		expE1Go(dst, src)
 	}
-	expE1Go(dst, src)
 }
 
 //go:noescape

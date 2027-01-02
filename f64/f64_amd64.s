@@ -4501,9 +4501,11 @@ sigmoid64_loop4:
     VXORPD Y1, Y1, Y1                  // Y1 = 0
     VSUBPD Y0, Y1, Y0                  // Y0 = -x = z
 
-    // Clamp z to [-709, 709] so 2^k stays representable (Y7=709, Y8=-709)
-    VMINPD Y7, Y0, Y0                  // Y0 = min(z, 709)
-    VMAXPD Y8, Y0, Y0                  // Y0 = max(min(z, 709), -709)
+    // Clamp z to [-709, 709] so 2^k stays representable (Y7=709, Y8=-709). z is the
+    // second source, which Go writes first, because VMINPD and VMAXPD return that one
+    // for a NaN.
+    VMINPD Y0, Y7, Y0                  // Y0 = min(z, 709)
+    VMAXPD Y0, Y8, Y0                  // Y0 = max(min(z, 709), -709)
 
     // Range reduction: k = round(z * log2e), r = z - k * ln2
     VMULPD Y9, Y0, Y1                  // Y1 = z * log2e
@@ -4554,8 +4556,8 @@ sigmoid64_scalar:
     VSUBSD X0, X1, X0                  // X0 = -x
 
     // Clamp to [-709, 709] using the hoisted bounds (X7=709, X8=-709)
-    VMINSD X7, X0, X0
-    VMAXSD X8, X0, X0
+    VMINSD X0, X7, X0
+    VMAXSD X0, X8, X0
 
     // Range reduction
     VMULSD X9, X0, X1                  // X1 = z * log2e
@@ -4725,11 +4727,12 @@ tanh64_loop4:
     VSUBPD Y0, Y1, Y0                  // Y0 = -x
     VMULPD Y8, Y0, Y0                  // Y0 = -2x = z
 
-    // Clamp z to [-20, 20]
+    // Clamp z to [-20, 20]. z is the second source, which Go writes first, because
+    // VMINPD and VMAXPD return that one for a NaN.
     VMOVUPD tanh64_clamp_hi<>(SB), Y1  // Y1 = 20.0
     VMOVUPD tanh64_clamp_lo<>(SB), Y2  // Y2 = -20.0
-    VMINPD Y1, Y0, Y0                  // Y0 = min(z, 20)
-    VMAXPD Y2, Y0, Y0                  // Y0 = max(min(z, 20), -20)
+    VMINPD Y0, Y1, Y0                  // Y0 = min(z, 20)
+    VMAXPD Y0, Y2, Y0                  // Y0 = max(min(z, 20), -20)
 
     // Range reduction: k = round(z * log2e), r = z - k * ln2
     VMULPD Y9, Y0, Y1                  // Y1 = z * log2e
@@ -4787,8 +4790,8 @@ tanh64_scalar:
     VMOVQ AX, X1
     MOVQ $0xC034000000000000, AX       // -20.0
     VMOVQ AX, X2
-    VMINSD X1, X0, X0
-    VMAXSD X2, X0, X0
+    VMINSD X0, X1, X0
+    VMAXSD X0, X2, X0
 
     // Range reduction
     VMULSD X9, X0, X1                  // X1 = z * log2e
@@ -4868,9 +4871,10 @@ TEXT ·expAVX(SB), NOSPLIT, $0-48
 exp64_loop4:
     VMOVUPD (SI), Y0                   // Y0 = 4 x float64
 
-    // Clamp x to [-709, 709] (Y7=709, Y8=-709)
-    VMINPD Y7, Y0, Y0
-    VMAXPD Y8, Y0, Y0
+    // Clamp x to [-709, 709] (Y7=709, Y8=-709). x is the second source, which Go
+    // writes first, because VMINPD and VMAXPD return that one for a NaN.
+    VMINPD Y0, Y7, Y0
+    VMAXPD Y0, Y8, Y0
 
     // Range reduction: k = round(x * log2e), r = x - k * ln2
     VMULPD Y9, Y0, Y1                  // Y1 = x * log2e
@@ -4912,8 +4916,8 @@ exp64_scalar:
     VMOVSD (SI), X0                    // X0 = x
 
     // Clamp to [-709, 709] using the hoisted bounds (X7=709, X8=-709)
-    VMINSD X7, X0, X0
-    VMAXSD X8, X0, X0
+    VMINSD X0, X7, X0
+    VMAXSD X0, X8, X0
 
     // Range reduction
     VMULSD X9, X0, X1

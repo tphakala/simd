@@ -773,7 +773,7 @@ func cubicInterpDotNEON(hist, a, b, c, d []float32, x float32) float32
 
 func sigmoid32(dst, src []float32) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 4 {
+	if hasNEON {
 		sigmoidNEON(dst, src)
 		return
 	}
@@ -809,7 +809,7 @@ func clampScaleNEON(dst, src []float32, minVal, maxVal, scale float32)
 
 func tanh32(dst, src []float32) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 4 {
+	if hasNEON {
 		tanhNEON(dst, src)
 		return
 	}
@@ -821,7 +821,7 @@ func tanhNEON(dst, src []float32)
 
 func exp32(dst, src []float32) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 4 {
+	if hasNEON {
 		expNEON(dst, src)
 		return
 	}
@@ -833,7 +833,7 @@ func expNEON(dst, src []float32)
 
 func log32(dst, src []float32) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 4 {
+	if hasNEON {
 		logNEON32(dst, src, logLn2Hi32, logLn2Lo32, 1.0)
 		return
 	}
@@ -843,7 +843,7 @@ func log32(dst, src []float32) {
 func log2_32(dst, src []float32) {
 	// log2(x) = e + ln(m)*log2(e): the e term is exact, so no hi/lo split is
 	// needed and exact powers of two come out exact.
-	if hasNEON && len(dst) >= 4 {
+	if hasNEON {
 		logNEON32(dst, src, 1.0, 0.0, logLog2E32)
 		return
 	}
@@ -851,7 +851,7 @@ func log2_32(dst, src []float32) {
 }
 
 func log10_32(dst, src []float32) {
-	if hasNEON && len(dst) >= 4 {
+	if hasNEON {
 		logNEON32(dst, src, logL102Hi32, logL102Lo32, logLog10E32)
 		return
 	}
@@ -874,10 +874,13 @@ func log10FlooredAffineSIMD32(dst, src []float32, floor, alpha, beta, k1hi, k1lo
 //go:noescape
 func log10FlooredAffineNEON(dst, src []float32, floor, alpha, beta, k1hi, k1lo, k2 float32)
 
-// logSIMDOK32 reports whether the pow kernels can run for n elements.
-func logSIMDOK32(n int) bool {
-	return hasNEON && n >= 4
+// logSIMDOK32 reports whether the pow kernels can run.
+func logSIMDOK32() bool {
+	return hasNEON
 }
+
+// powScanMin is the number of elements that posFiniteNEON and allFiniteNEON need.
+const powScanMin = 4
 
 // The names of the kernels for the code in log_dispatch.go.
 func powSIMD32(dst, src []float32, exp float32) { powNEON32(dst, src, exp) }
@@ -902,11 +905,17 @@ func powElemNEON32(dst, base, exp []float32)
 
 func expE1_32(dst, src []float32) {
 	// Assumes len(src) >= len(dst); caller ensures this via public API
-	if hasNEON && len(dst) >= 4 {
+	switch {
+	case hasNEON && len(dst) >= 4:
 		expE1NEON(dst, src)
-		return
+	case hasNEON && len(dst) > 1: // too short for the kernel, so the values go through it in a block of their own
+		var block [4]float32
+		copy(block[:], src)
+		expE1NEON(block[:], block[:])
+		copy(dst, block[:])
+	default: // one element too, for which the Go loop is faster
+		expE1Go(dst, src)
 	}
-	expE1Go(dst, src)
 }
 
 //go:noescape

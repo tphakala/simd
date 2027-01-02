@@ -1184,6 +1184,31 @@ func TestExpAccuracy(t *testing.T) {
 	}
 }
 
+// TestActivationsKeepNaN checks that a NaN gives a NaN in every lane of a vector and in the loop for single
+// elements, and that no other element becomes one.
+func TestActivationsKeepNaN(t *testing.T) {
+	forTiers(t, func(t *testing.T) {
+		t.Helper()
+		for _, f := range []struct {
+			name string
+			fn   func(dst, src []float64)
+		}{{"Sigmoid", Sigmoid}, {"Tanh", Tanh}, {"Exp", Exp}} {
+			for n := 1; n <= 9; n++ { // two AVX2 blocks and one element more
+				for at := range n {
+					src, dst := make([]float64, n), make([]float64, n)
+					src[at] = math.NaN()
+					f.fn(dst, src)
+					for i, got := range dst {
+						if (got != got) != (i == at) {
+							t.Errorf("%s: n=%d, NaN at %d: element %d = %v", f.name, n, at, i, got)
+						}
+					}
+				}
+			}
+		}
+	})
+}
+
 // TestExpLengths runs Exp over every length from 1 to 33 so the scalar
 // remainder loop is exercised alongside the SIMD body (the AVX body consumes
 // 4 elements at a time, the NEON body 2, for float64).

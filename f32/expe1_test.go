@@ -304,15 +304,12 @@ func expE1Edges(t *testing.T, fn expE1Func) {
 }
 
 // expE1ElementIndependence checks that a lane's result does not depend on
-// the lane position, the slice offset or the neighbours, and, once the slice is
-// at least one widest vector (8 lanes) long, not on the length either. Slices
-// shorter than a vector take the Go path on a SIMD host, which may differ from
-// the kernel in the last bit, so below 8 the reference is the same length with
-// the value at position 0; from 8 on it is position 0 of a 64-element slice. A
+// the lane position, the slice offset, the neighbours or the length: the reference
+// is position 0 of a 64-element slice. One element takes the Go path on arm64,
+// which may differ from the kernel in the last bit, so the lengths start at 2. A
 // kernel whose overlapping final block reads or writes the wrong lanes fails here.
 func expE1ElementIndependence(t *testing.T, fn expE1Func) {
 	t.Helper()
-	const wide = 8
 	r := rand.New(rand.NewPCG(311, 1))
 	probes := make([]float32, 0, 64)
 	for range 60 {
@@ -327,14 +324,8 @@ func expE1ElementIndependence(t *testing.T, fn expE1Func) {
 		base[0] = x
 		ref64 := make([]float32, 64)
 		fn(ref64, base)
-		for n := 4; n <= maxLen; n++ {
-			want := ref64[0]
-			if n < wide {
-				short := append([]float32{x}, expE1RandomInputs(r, n-1)...)
-				shortOut := make([]float32, n)
-				fn(shortOut, short)
-				want = shortOut[0]
-			}
+		want := ref64[0]
+		for n := 2; n <= maxLen; n++ {
 			for off := range 4 {
 				for p := 0; p < n; p++ {
 					src := backing[off : off+n]
