@@ -63,7 +63,9 @@ const minNEONXCorr = 4
 // and forces every caller of XCorr to heap-allocate. See xcorrWindow in
 // i16_go.go. TestXCorr_AllocFree catches it if that refactor returns.
 func xcorrI16(dst []int32, x, y []int16) {
-	if !hasNEON || len(x) < minNEONXCorr {
+	// With fewer lags than a block and fewer samples than minNEONDot no kernel would run, and
+	// xcorrGo gets to dotGo faster.
+	if !hasNEON || len(x) < minNEONXCorr || len(x) < minNEONDot && len(dst) < xcorrLagBlock {
 		xcorrGo(dst, x, y)
 		return
 	}
@@ -76,10 +78,13 @@ func xcorrI16(dst []int32, x, y []int16) {
 	for ; k+xcorrLagBlock <= m; k += xcorrLagBlock {
 		xcorr4NEON(dst[k:k+xcorrLagBlock], x, xcorrWindow(x, y, k))
 	}
-	// Remainder lags go through the dot dispatcher, not dotNEON directly, so
-	// they still honour minNEONDot, which is above minNEONXCorr.
+	// Remainder lags, as dotI16 computes them, but without a call in between.
 	for ; k < m; k++ {
-		dst[k] = dotI16(x, y[k:k+len(x)])
+		if len(x) >= minNEONDot {
+			dst[k] = dotNEON(x, y[k:k+len(x)])
+		} else {
+			dst[k] = dotGo(x, y[k:k+len(x)])
+		}
 	}
 }
 
