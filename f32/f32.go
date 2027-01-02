@@ -395,7 +395,8 @@ func DotProductBatch(results []float32, rows [][]float32, vec []float32) {
 // the available common prefix; out-of-range row IDs, non-positive dims, or an
 // empty query produce a zero score for that row. The function returns true when
 // at least one optimized platform SIMD batch kernel was used; false means the
-// per-row fallback handled the call.
+// per-row fallback handled the call. As in DotProductBatch, four rows at a time can
+// add in another order than DotProduct, which changes the last bits on AMD64.
 func DotProductIndexed(dst, base, query []float32, rowIDs []uint32, dims int) bool {
 	n := min(len(dst), len(rowIDs))
 	if n == 0 {
@@ -413,6 +414,7 @@ func DotProductIndexed(dst, base, query []float32, rowIDs []uint32, dims int) bo
 // non-positive rowCount/dims/stride or an empty query produce zero scores for
 // processed rows. The function returns true when at least one optimized platform
 // SIMD batch kernel was used; false means the per-row fallback handled the call.
+// The last bits can differ from those of DotProduct as in DotProductIndexed.
 func DotProductStrided(dst, base, query []float32, rowCount, dims, stride int) bool {
 	if rowCount <= 0 || len(dst) == 0 {
 		return false

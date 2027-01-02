@@ -31,7 +31,7 @@ func TestDotProductBatchKernelMatchesScalar(t *testing.T) {
 	}
 	// dims span the per-vector body plus assorted tails; rowCounts cross the
 	// batch-of-4 boundary so both the fused kernel and the scalar remainder run.
-	dims := []int{8, 15, 16, 31, 32, 64, 127, 128, 255, 256, 768}
+	dims := []int{1, 2, 7, 8, 15, 16, 31, 32, 64, 127, 128, 255, 256, 768}
 	rowCounts := []int{4, 5, 7, 8, 16, 17}
 	for _, useAVX512 := range modes {
 		for _, dim := range dims {

@@ -7,10 +7,11 @@ package f32
 // full-row range math, and the ragged-safe scalar fallback/tail paths.
 
 const (
-	batchDotRows    = 4
-	batchDotMinDims = 64
+	batchDotRows = 4
 
-	// SIMD-vs-fallback gate. Above these dim/row sizes the batched kernel stops
+	// SIMD-vs-fallback gate. It has no lower limit for dims, because the batched kernel is
+	// faster from 1 up (measured for up to 4096 rows on an i7-1260P, a Cortex-A76 and a
+	// Cortex-A72). Above these dim/row sizes the batched kernel stops
 	// beating the per-row fallback, so very large shapes stay on the scalar path.
 	// These are deliberately conservative monotone thresholds, not per-machine
 	// tuned cliffs. Validated on AVX2 (i7-1260P) and NEON (Cortex-A76) by the
@@ -109,14 +110,14 @@ func dotProductStridedTail(base, query, queryFull []float32, row, dims, stride, 
 }
 
 func batchDotIndexedSIMDEligible(rows, dims, queryLen int) bool {
-	if rows < batchDotRows || dims < batchDotMinDims || queryLen < dims {
+	if rows < batchDotRows || dims < 1 || queryLen < dims {
 		return false
 	}
 	return batchDotRowsWithinGate(rows, dims)
 }
 
 func batchDotStridedSIMDEligible(rows, dims, stride, queryLen int) bool {
-	if rows < batchDotRows || dims < batchDotMinDims || stride <= 0 || queryLen < dims {
+	if rows < batchDotRows || dims < 1 || stride <= 0 || queryLen < dims {
 		return false
 	}
 	return batchDotRowsWithinGate(rows, dims)
